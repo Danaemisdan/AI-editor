@@ -1,0 +1,32 @@
+{
+  "style_name": "hyper_viral_reels",
+  "title": "Hyper Viral Reels",
+  "description": "Ultra-fast pacing, high-contrast pop colors, sharp edges, and punch zooms",
+  "derived_metrics": {
+    "words_per_minute": 175.0,
+    "average_shot_length_sec": 1.6,
+    "average_pause_sec": 0.22
+  },
+  "video_editor": {
+    "color_grade": "eq=contrast=1.20:saturation=1.40:brightness=0.02,unsharp=3:3:1.2",
+    "punch_in_scale": 1.20,
+    "punch_in_interval_sec": 2.8,
+    "bgm_volume": 0.18,
+    "duck_ratio": 8.0,
+    "silence_threshold_db": -30.0,
+    "min_silence_duration": 0.22,
+    "padding_duration": 0.05,
+    "subtitles": {
+      "enabled": true,
+      "font_name": "Impact",
+      "font_size": 50,
+      "words_per_batch": 2,
+      "primary_color": "&H00FFFFFF",
+      "highlight_color": "&H0000FFFF",
+      "outline_color": "&H00000000",
+      "outline_width": 4.5,
+      "uppercase": true,
+      "position_vertical_percent": 68
+    }
+  }
+}

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="24dp"
+    android:gravity="center_horizontal"
+    android:background="#09090B">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="SlumArt Fleet Agent"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:textColor="#F4F4F5"
+        android:layout_marginBottom="6dp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="100% Autonomous Zero-Human Touch Social Media Distribution"
+        android:textSize="12sp"
+        android:textColor="#A1A1AA"
+        android:gravity="center"
+        android:layout_marginBottom="24dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#18181B"
+        android:padding="16dp"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="CENTRAL MASTER WEBSOCKET URL"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#71717A"
+            android:letterSpacing="0.05"
+            android:layout_marginBottom="8dp" />
+
+        <EditText
+            android:id="@+id/editServerUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="wss://reel-edited-digital-lamp.trycloudflare.com"
+            android:text="wss://reel-edited-digital-lamp.trycloudflare.com"
+            android:singleLine="true"
+            android:textColor="#F4F4F5"
+            android:textColorHint="#52525B"
+            android:background="#27272A"
+            android:padding="12dp"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnEnableAccessibility"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="1. Enable Auto-Clicker in Settings"
+        android:backgroundTint="#2563EB"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="10dp" />
+
+    <Button
+        android:id="@+id/btnStartAgent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="2. Connect to Production Hub"
+        android:backgroundTint="#18181B"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp"
+        android:layout_marginBottom="20dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#121215"
+        android:padding="16dp"
+        android:layout_marginBottom="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="DEVICE STATUS"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:textColor="#71717A"
+            android:letterSpacing="0.08"
+            android:layout_marginBottom="6dp" />
+
+        <TextView
+            android:id="@+id/txtStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Status: Connected / Zero-Human Mode Ready"
+            android:textSize="13sp"
+            android:textColor="#34D399" />
+
+        <TextView
+            android:id="@+id/txtDeviceId"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Device ID: Detecting..."
+            android:textSize="11sp"
+            android:textColor="#71717A"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:id="@+id/txtModelInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Hardware: Loading..."
+            android:textSize="11sp"
+            android:textColor="#71717A"
+            android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="ZERO-HUMAN MODE:\nWhen a task is dispatched, the phone wakes up, opens the target app (WhatsApp, Instagram, YouTube), automatically types the text, and clicks Send / Share with zero human interaction."
+        android:textSize="11sp"
+        android:textColor="#52525B"
+        android:lineSpacingExtra="4dp"
+        android:gravity="center" />
+
+</LinearLayout>

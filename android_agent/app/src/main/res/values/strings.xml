@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">SlumArt Fleet Agent</string>
+    <string name="accessibility_service_description">Enables automated remote social media posting for the Slum Art Fleet Farm.</string>
+</resources>

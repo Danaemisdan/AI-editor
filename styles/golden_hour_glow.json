@@ -1,0 +1,32 @@
+{
+  "style_name": "golden_hour_glow",
+  "title": "Golden Hour Glow",
+  "description": "Lush golden sunset highlights, sun-drenched warmth, and vibrant outdoor atmosphere",
+  "derived_metrics": {
+    "words_per_minute": 140.0,
+    "average_shot_length_sec": 3.0,
+    "average_pause_sec": 0.35
+  },
+  "video_editor": {
+    "color_grade": "eq=contrast=1.10:saturation=1.28:brightness=0.02,colorbalance=rh=0.16:gh=0.08:bh=-0.14",
+    "punch_in_scale": 1.10,
+    "punch_in_interval_sec": 5.0,
+    "bgm_volume": 0.15,
+    "duck_ratio": 5.5,
+    "silence_threshold_db": -33.0,
+    "min_silence_duration": 0.35,
+    "padding_duration": 0.07,
+    "subtitles": {
+      "enabled": true,
+      "font_name": "Montserrat",
+      "font_size": 42,
+      "words_per_batch": 3,
+      "primary_color": "&H00FEF08A",
+      "highlight_color": "&H00F59E0B",
+      "outline_color": "&H00000000",
+      "outline_width": 3.0,
+      "uppercase": false,
+      "position_vertical_percent": 74
+    }
+  }
+}

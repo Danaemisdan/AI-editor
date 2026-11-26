@@ -1,0 +1,32 @@
+{
+  "style_name": "cinematic_film",
+  "title": "Cinematic Film (35mm)",
+  "description": "Rich 35mm blacks, subtle organic film vignette, and dramatic orchestral mixing",
+  "derived_metrics": {
+    "words_per_minute": 130.0,
+    "average_shot_length_sec": 3.8,
+    "average_pause_sec": 0.40
+  },
+  "video_editor": {
+    "color_grade": "eq=contrast=1.12:saturation=0.94:brightness=-0.02,vignette=PI/4.5",
+    "punch_in_scale": 1.08,
+    "punch_in_interval_sec": 5.5,
+    "bgm_volume": 0.14,
+    "duck_ratio": 7.0,
+    "silence_threshold_db": -34.0,
+    "min_silence_duration": 0.45,
+    "padding_duration": 0.08,
+    "subtitles": {
+      "enabled": true,
+      "font_name": "Montserrat",
+      "font_size": 40,
+      "words_per_batch": 3,
+      "primary_color": "&H00FFFFFF",
+      "highlight_color": "&H00FFFF00",
+      "outline_color": "&H00000000",
+      "outline_width": 3.0,
+      "uppercase": false,
+      "position_vertical_percent": 75
+    }
+  }
+}

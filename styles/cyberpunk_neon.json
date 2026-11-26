@@ -1,0 +1,32 @@
+{
+  "style_name": "cyberpunk_neon",
+  "title": "Cyberpunk Neon",
+  "description": "Electric cyan & magenta split toning, deep shadows, and drift phonk mixing",
+  "derived_metrics": {
+    "words_per_minute": 150.0,
+    "average_shot_length_sec": 2.4,
+    "average_pause_sec": 0.30
+  },
+  "video_editor": {
+    "color_grade": "eq=contrast=1.22:saturation=1.45:brightness=-0.03,colorbalance=rs=0.1:gs=-0.05:bs=0.25:rm=0.12:gm=0:bm=0.2",
+    "punch_in_scale": 1.16,
+    "punch_in_interval_sec": 3.2,
+    "bgm_volume": 0.17,
+    "duck_ratio": 6.0,
+    "silence_threshold_db": -32.0,
+    "min_silence_duration": 0.28,
+    "padding_duration": 0.06,
+    "subtitles": {
+      "enabled": true,
+      "font_name": "Inter",
+      "font_size": 44,
+      "words_per_batch": 2,
+      "primary_color": "&H00FFFFFF",
+      "highlight_color": "&H00FF00FF",
+      "outline_color": "&H00000000",
+      "outline_width": 3.5,
+      "uppercase": true,
+      "position_vertical_percent": 72
+    }
+  }
+}

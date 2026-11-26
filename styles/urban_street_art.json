@@ -1,0 +1,32 @@
+{
+  "style_name": "urban_street_art",
+  "title": "Urban Street Art",
+  "description": "Vivid spray saturation, crisp texture contrast, and dynamic viral pacing",
+  "derived_metrics": {
+    "words_per_minute": 155.0,
+    "average_shot_length_sec": 2.2,
+    "average_pause_sec": 0.28
+  },
+  "video_editor": {
+    "color_grade": "eq=contrast=1.15:saturation=1.35:brightness=0.01,unsharp=5:5:0.8:5:5:0.0",
+    "punch_in_scale": 1.15,
+    "punch_in_interval_sec": 3.5,
+    "bgm_volume": 0.16,
+    "duck_ratio": 6.5,
+    "silence_threshold_db": -32.0,
+    "min_silence_duration": 0.30,
+    "padding_duration": 0.06,
+    "subtitles": {
+      "enabled": true,
+      "font_name": "Impact",
+      "font_size": 48,
+      "words_per_batch": 2,
+      "primary_color": "&H00FFFFFF",
+      "highlight_color": "&H0000FFFF",
+      "outline_color": "&H00000000",
+      "outline_width": 4.0,
+      "uppercase": true,
+      "position_vertical_percent": 70
+    }
+  }
+}
