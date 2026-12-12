@@ -11,6 +11,7 @@ def get_admin_panel_html() -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CineCut Admin &amp; Anti-Leak Licensing</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23fafafa'/%3E%3Cpath d='M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpath d='M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpolygon points='44,28.5 52,32 44,35.5' fill='%2309090b'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #09090b; --surface: #111114; --surface-2: #18181b;
@@ -81,7 +82,7 @@ def get_admin_panel_html() -> str:
 <body>
   <header class="topbar">
     <div class="container nav">
-      <div class="brand"><div class="mark">CC</div><span>CineCut Owner Admin</span></div>
+      <div class="brand"><svg width="26" height="26" viewBox="0 0 64 64" style="border-radius:6px;display:block;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg><span>CineCut Owner Admin</span></div>
       <div style="display:flex; gap:10px; align-items:center;">
         <span class="badge">Isolated Owner Console</span>
       </div>

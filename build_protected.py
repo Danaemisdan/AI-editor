@@ -23,7 +23,7 @@ if ROOT not in sys.path:
 
 DIST_PROTECTED = os.path.abspath("dist_protected")
 PACKAGES_TO_PROTECT = ["video_editor", "fleet_manager", "viral_scout", "phone_poster"]
-ASSETS_TO_COPY = ["assets", "styles", "config.yaml", "requirements.txt"]
+ASSETS_TO_COPY = ["assets", "public", "styles", "config.yaml", "requirements.txt"]
 
 
 _BUYER_ADMIN_STUB = '''"""Inert buyer stub: Owner Admin excluded from client release."""

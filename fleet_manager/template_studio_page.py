@@ -14,6 +14,8 @@ def get_template_studio_html() -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CineCut Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23fafafa'/%3E%3Cpath d='M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpath d='M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpolygon points='44,28.5 52,32 44,35.5' fill='%2309090b'/%3E%3C/svg%3E" />
+  <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -225,7 +227,7 @@ def get_template_studio_html() -> str:
   <!-- STAGE 0A: MONOCHROME SPLASH SCREEN -->
   <div class="gate-overlay" id="splashOverlay">
     <div class="gate-card" style="text-align:center;">
-      <div class="mark mark-lg">CC</div>
+      <div style="margin:0 auto 18px; display:flex; justify-content:center;"><svg width="46" height="46" viewBox="0 0 64 64" style="border-radius:10px;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg></div>
       <h1 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:6px;">CineCut Studio</h1>
       <p style="font-size:13px; color:var(--muted);">Loading CineCut 3B AI workspace...</p>
       <div class="splash-bar"><div class="splash-fill"></div></div>
@@ -236,7 +238,7 @@ def get_template_studio_html() -> str:
   <div class="gate-overlay" id="authGate" style="display:none;">
     <div class="gate-card">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
-        <div class="mark">CC</div>
+        <svg width="30" height="30" viewBox="0 0 64 64" style="border-radius:7px;flex-shrink:0;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
         <div>
           <div style="font-size:15px; font-weight:600;">Sign in to CineCut Studio</div>
           <div style="font-size:12px; color:var(--muted);">Enter your Name &amp; Certificate Key</div>
@@ -265,7 +267,7 @@ def get_template_studio_html() -> str:
       <aside class="sidebar">
         <div>
           <div class="brand">
-            <div class="mark">CC</div>
+            <svg width="30" height="30" viewBox="0 0 64 64" style="border-radius:7px;flex-shrink:0;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
             <div>
               <div style="font-size:14.5px; font-weight:600; line-height:1.15;">CineCut Studio</div>
               <div style="font-size:11px; color:var(--dim);">CineCut 3B AI</div>

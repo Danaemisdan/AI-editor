@@ -2319,6 +2319,20 @@ async def api_health():
     return {"status": "ok", "service": "cinecut_studio"}
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/favicon.svg", include_in_schema=False)
+@app.get("/favicon.png", include_in_schema=False)
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/logo.svg", include_in_schema=False)
+async def serve_brand_icon(request: Request):
+    fname = request.url.path.lstrip("/")
+    p = os.path.join("public", fname)
+    if os.path.exists(p):
+        mtype = "image/svg+xml" if fname.endswith(".svg") else ("image/x-icon" if fname.endswith(".ico") else "image/png")
+        return FileResponse(p, media_type=mtype)
+    raise HTTPException(status_code=404, detail="Icon not found")
+
+
 @app.get("/", response_class=HTMLResponse)
 @app.head("/", response_class=HTMLResponse)
 @app.get("/store", response_class=HTMLResponse)
