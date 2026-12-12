@@ -160,9 +160,17 @@ def get_template_studio_html() -> str:
 
     /* Step 2 Drop & Controls */
     .dropzone {
-      border: 1px dashed var(--border-hi); border-radius: 10px; padding: 16px;
-      background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px;
+      border: 1px dashed var(--border-hi); border-radius: 10px; padding: 18px;
+      background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      margin-bottom: 14px; transition: 0.15s border-color, 0.15s background; cursor: pointer;
     }
+    .dropzone.drag-active { border-color: var(--text); border-style: solid; background: var(--surface-2); }
+    .perm-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; border: 1px solid var(--border); background: var(--bg);
+    }
+    .perm-ok { color: var(--green); border-color: rgba(34, 197, 94, 0.4); }
+    .perm-warn { color: var(--red); border-color: rgba(239, 68, 68, 0.45); }
     .clips-grid {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 9px;
       max-height: 190px; overflow-y: auto; margin-bottom: 16px;
@@ -336,29 +344,53 @@ def get_template_studio_html() -> str:
           <div class="pane-title" id="step2Heading">Configure Clips &amp; Template Inputs</div>
           <div class="pane-sub" id="step2Sub">Upload your clips or provide a link matching this template.</div>
 
-          <div class="dropzone">
+          <div id="step2PermBanner" style="display:none; padding:12px 14px; border-radius:10px; border:1px solid var(--border-hi); background:var(--surface-2); margin-bottom:14px; align-items:center; justify-content:space-between; gap:12px;">
             <div>
-              <strong style="font-size:13.5px;" id="uploadTitle">Add Input Video Files</strong>
-              <div style="font-size:12px; color:var(--muted);" id="uploadSub">MP4, MKV, MOV supported</div>
+              <div style="font-size:12.5px; font-weight:600;">PC &amp; Folder Permissions Needed</div>
+              <div id="step2PermDesc" style="font-size:12px; color:var(--muted);">Allow local folder access &amp; render notifications so CineCut Studio can read dragged clips cleanly.</div>
             </div>
-            <input id="fileInput" type="file" accept="video/*" multiple style="display:none;" onchange="uploadClips(this.files)" />
-            <button class="btn" onclick="document.getElementById('fileInput').click()">Upload Files</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="requestAllPermissions()">Grant Permissions</button>
+          </div>
+
+          <div class="dropzone" id="dropzone" onclick="if(event.target.tagName!=='BUTTON') document.getElementById('fileInput').click()">
+            <div>
+              <strong style="font-size:13.5px;" id="uploadTitle">Drag &amp; Drop Multiple Clips or Upload from PC</strong>
+              <div style="font-size:12px; color:var(--muted);" id="uploadSub">Drop multiple MP4, MKV, MOV, WEBM, MP3, WAV files directly from Finder / Explorer</div>
+            </div>
+            <input id="fileInput" type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.webm,.avi" multiple style="display:none;" onchange="uploadClips(this.files)" />
+            <button type="button" class="btn" onclick="document.getElementById('fileInput').click()">Choose Files</button>
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:12px; font-weight:500; color:var(--muted);" id="selCountLabel">0 clip(s) selected</span>
-            <button class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
+            <button type="button" class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
           </div>
           <div class="clips-grid" id="clipsGrid"></div>
 
-          <div class="grid-2" style="margin-bottom:12px;">
-            <div class="field">
-              <label for="sourceLinkInput" id="sourceLinkLabel">Or Paste YouTube / Drive Link</label>
-              <input id="sourceLinkInput" class="input" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+          <div class="mode-box" style="margin-top:0; margin-bottom:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+              <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12.5px; font-weight:600; color:var(--text);">
+                Add Links (Public Google Drive, YouTube, Instagram, Direct MP4)
+              </label>
+              <span style="font-size:11px; color:var(--muted);">Public Drive links supported &bull; Private Drive links rejected</span>
             </div>
+            <textarea id="sourceLinkInput" class="input" rows="2" placeholder="Paste one or more links (one per line):&#10;https://drive.google.com/file/d/... (Public only) or https://www.youtube.com/watch?v=..."></textarea>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="importLinksToClips()">Import Link(s) to Clips</button>
+              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Download Drive via Browser</button>
+              <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste Link</button>
+              <span id="linkImportStatus" style="font-size:12px; color:var(--muted);"></span>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:12px;">
             <div class="field">
               <label for="movieTitleInput">Movie Title</label>
               <input id="movieTitleInput" class="input" type="text" placeholder="e.g. Hope, Kalki 2898 AD" />
+            </div>
+            <div class="field">
+              <label style="color:var(--dim);">Imported clips auto-appear in your list above</label>
+              <div style="font-size:12px; color:var(--muted); padding:9px 0;">Combine dragged PC clips + imported URLs freely.</div>
             </div>
           </div>
 
@@ -641,6 +673,19 @@ def get_template_studio_html() -> str:
               </div>
             </div>
           </div>
+
+          <div class="card" style="max-width:680px; margin-top:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:14.5px; font-weight:600;">PC &amp; Browser Permissions</div>
+                <div style="font-size:12px; color:var(--muted);">Required so drag &amp; drop, public link downloads, and render alerts work smoothly.</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="requestAllPermissions()">Request PC Permissions</button>
+            </div>
+            <div id="permsList" style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+              <div style="color:var(--muted);">Checking permissions...</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -751,7 +796,8 @@ def get_template_studio_html() -> str:
         document.getElementById('licOwnerBadge').textContent = licInfo.account_name || licInfo.license_key;
       }
       renderAccountPanel();
-      await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog()]);
+      await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog(), checkAllPermissions(false)]);
+      initDropzone();
       if (!window._hbTimer) {
         window._hbTimer = setInterval(async () => {
           try {
@@ -873,6 +919,182 @@ def get_template_studio_html() -> str:
         const data = await res.json();
         if (data.version) document.getElementById('setAppVersion').textContent = data.version;
       } catch (_) {}
+      await checkAllPermissions(false);
+    }
+
+    function initDropzone() {
+      const dz = document.getElementById('dropzone');
+      if (!dz || dz.dataset.bound) return;
+      dz.dataset.bound = '1';
+      ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
+        e.preventDefault(); e.stopPropagation();
+        dz.classList.add('drag-active');
+      }));
+      ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => {
+        e.preventDefault(); e.stopPropagation();
+        dz.classList.remove('drag-active');
+      }));
+      dz.addEventListener('drop', e => {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) uploadClips(files);
+      });
+    }
+
+    function _parseInputLinks() {
+      const raw = (document.getElementById('sourceLinkInput').value || '').trim();
+      if (!raw) return [];
+      return raw.split(/[\\r\\n]+/).map(s => s.trim()).filter(Boolean);
+    }
+
+    async function pasteLinksFromClipboard() {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (txt && txt.trim()) {
+          const box = document.getElementById('sourceLinkInput');
+          box.value = box.value.trim() ? (box.value.trim() + '\\n' + txt.trim()) : txt.trim();
+          showToast('Link pasted.');
+        }
+      } catch (_) {
+        showToast('Allow clipboard permission or press Cmd/Ctrl+V inside the link box.');
+      }
+    }
+
+    async function importLinksToClips() {
+      const links = _parseInputLinks();
+      const st = document.getElementById('linkImportStatus');
+      if (!links.length) { showToast('Paste at least one link first.'); return; }
+      let okCount = 0;
+      for (let i = 0; i < links.length; i++) {
+        const u = links[i];
+        st.style.color = 'var(--muted)';
+        st.textContent = `Checking & importing (${i + 1}/${links.length})...`;
+        try {
+          const chk = await fetch('/api/studio/check-media-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url_or_query: u })
+          });
+          const chkData = await chk.json();
+          if (!chk.ok) {
+            st.style.color = 'var(--red)';
+            st.textContent = chkData.detail || 'Rejected link.';
+            showToast(chkData.detail || 'Link rejected');
+            return;
+          }
+          st.textContent = `Downloading link (${i + 1}/${links.length})...`;
+          const res = await fetch('/api/studio/import-media-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url_or_query: u, folder: 'Imported Links' })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            st.style.color = 'var(--red)';
+            st.textContent = data.detail || 'Download failed';
+            showToast(data.detail || 'Download failed');
+            return;
+          }
+          if (data.file && data.file.name) selectedClips.add(data.file.name);
+          okCount += 1;
+        } catch (err) {
+          st.style.color = 'var(--red)';
+          st.textContent = 'Import error: ' + err;
+          return;
+        }
+      }
+      await loadClips();
+      st.style.color = 'var(--green)';
+      st.textContent = `Imported ${okCount} clip(s) into your list.`;
+      document.getElementById('sourceLinkInput').value = '';
+      showToast(`Imported ${okCount} clip(s)!`);
+    }
+
+    async function downloadPublicDriveInBrowser() {
+      const links = _parseInputLinks();
+      const st = document.getElementById('linkImportStatus');
+      if (!links.length) { showToast('Paste a Google Drive link first.'); return; }
+      const target = links[0];
+      st.style.color = 'var(--muted)';
+      st.textContent = 'Checking Google Drive visibility...';
+      const chk = await fetch('/api/studio/check-media-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url_or_query: target })
+      });
+      const data = await chk.json();
+      if (!chk.ok) {
+        st.style.color = 'var(--red)';
+        st.textContent = data.detail || 'Private Google Drive links are rejected.';
+        showToast(data.detail || 'Private link rejected');
+        return;
+      }
+      const dlUrl = data.direct_browser_url || target;
+      st.style.color = 'var(--green)';
+      st.textContent = 'Public link verified! Downloading via browser — drop saved file above.';
+      window.open(dlUrl, '_blank', 'noopener');
+    }
+
+    async function checkAllPermissions(askUser) {
+      const box = document.getElementById('permsList');
+      const banner = document.getElementById('step2PermBanner');
+      try {
+        const endpoint = askUser ? '/api/system/permissions/request' : '/api/system/permissions';
+        const res = await fetch(endpoint, { method: askUser ? 'POST' : 'GET' });
+        const sys = await res.json();
+        const items = [...(sys.permissions || [])];
+
+        let notifSt = ('Notification' in window) ? Notification.permission : 'granted';
+        if (askUser && 'Notification' in window && Notification.permission === 'default') {
+          try { notifSt = await Notification.requestPermission(); } catch (_) {}
+        }
+        items.push({
+          id: 'browser_notifications',
+          label: 'Render Completion Notifications',
+          description: 'Sends a desktop notification when long exports finish rendering.',
+          status: notifSt === 'granted' ? 'granted' : (notifSt === 'denied' ? 'denied' : 'needs_prompt'),
+          hint: notifSt === 'denied' ? 'Enable notifications for this app/localhost in your browser settings.' : ''
+        });
+
+        let clipSt = 'needs_prompt';
+        try {
+          if (navigator.permissions && navigator.permissions.query) {
+            const p = await navigator.permissions.query({ name: 'clipboard-read' });
+            clipSt = p.state === 'granted' ? 'granted' : (p.state === 'denied' ? 'denied' : 'needs_prompt');
+          }
+        } catch (_) { clipSt = 'granted'; }
+        items.push({
+          id: 'clipboard_access',
+          label: 'Clipboard Quick-Paste Permission',
+          description: 'Lets the Paste Link button read copied YouTube or Drive URLs directly.',
+          status: clipSt,
+          hint: clipSt === 'denied' ? 'Allow clipboard access in browser site permissions or paste with Cmd/Ctrl+V.' : ''
+        });
+
+        const osIssues = (sys.permissions || []).some(i => i.status !== 'granted');
+        if (banner) {
+          banner.style.display = (osIssues || notifSt === 'default') ? 'flex' : 'none';
+        }
+        if (box) {
+          box.innerHTML = items.map(i => `
+            <div style="padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--bg); display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+              <div>
+                <div style="font-weight:600; color:var(--text);">${i.label}</div>
+                <div style="font-size:12px; color:var(--muted); margin-top:2px;">${i.description}</div>
+                ${i.hint ? `<div style="font-size:11.5px; color:var(--red); margin-top:4px;">${i.hint}</div>` : ''}
+              </div>
+              <span class="perm-pill ${i.status === 'granted' ? 'perm-ok' : 'perm-warn'}">
+                ${i.status === 'granted' ? 'Granted' : (i.status === 'denied' ? 'Blocked' : 'Ask')}
+              </span>
+            </div>
+          `).join('');
+        }
+      } catch (_) {}
+    }
+
+    async function requestAllPermissions() {
+      showToast('Checking & requesting PC and browser permissions...');
+      await checkAllPermissions(true);
+      showToast('Permissions updated.');
     }
 
     async function logoutStudio() {
@@ -884,7 +1106,7 @@ def get_template_studio_html() -> str:
     async function loadClips() {
       const res = await fetch('/api/editor/raw-files');
       const data = await res.json();
-      allClips = (data.files || []).filter(f => f.media_type === 'video' || (f.name || '').match(/\\.(mp4|mov|mkv|webm)$/i));
+      allClips = (data.files || []).filter(f => f.media_type === 'video' || f.media_type === 'audio' || (f.name || '').match(/\\.(mp4|mov|mkv|webm|avi|m4v|mp3|wav)$/i));
       renderClips();
     }
 
@@ -918,13 +1140,13 @@ def get_template_studio_html() -> str:
       if (!fileList || !fileList.length) return;
       const fd = new FormData();
       for (const f of fileList) fd.append('files', f);
-      showToast('Uploading clip(s)...');
+      showToast(`Uploading ${fileList.length} clip(s)...`);
       const res = await fetch('/api/editor/upload-multiple', { method: 'POST', body: fd });
       if (res.ok) {
         const data = await res.json();
-        (data.uploaded || []).forEach(n => selectedClips.add(n));
+        (data.uploaded || []).forEach(u => selectedClips.add(typeof u === 'string' ? u : u.name));
         await loadClips();
-        showToast('Upload complete.');
+        showToast(`Added ${(data.uploaded || []).length} clip(s)!`);
       } else {
         showToast('Upload failed.');
       }
@@ -994,7 +1216,8 @@ def get_template_studio_html() -> str:
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
       const fgClip = Array.from(selectedClips)[0] || '';
-      const revUrl = document.getElementById('sourceLinkInput').value.trim();
+      const links = _parseInputLinks();
+      const revUrl = links[0] || '';
       showToast('Generating live caption preview...');
       const res = await fetch('/api/studio/preview-template', {
         method: 'POST',
@@ -1018,9 +1241,14 @@ def get_template_studio_html() -> str:
 
     async function renderVideo() {
       const clips = Array.from(selectedClips);
-      const revUrl = document.getElementById('sourceLinkInput').value.trim();
-      if (!clips.length && !revUrl) {
-        goStep(2); showToast('Select a clip or link in Step 2.'); return;
+      const links = _parseInputLinks();
+      const revUrl = links[0] || '';
+      if (!clips.length && !links.length) {
+        goStep(2); showToast('Drag clips or import links in Step 2.'); return;
+      }
+      if (links.length > 1) {
+        await importLinksToClips();
+        clips.push(...Array.from(selectedClips).filter(c => !clips.includes(c)));
       }
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';

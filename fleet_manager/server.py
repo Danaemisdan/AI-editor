@@ -3156,6 +3156,20 @@ async def api_promote_vault_troll(req: PromoteVaultTrollRequest):
     return {"status": "success", "troll": entry}
 
 
+@app.post("/api/studio/check-media-url")
+async def api_check_media_url(req: ImportMediaUrlRequest):
+    from video_editor.media_importer import inspect_media_url
+    try:
+        info = await asyncio.to_thread(inspect_media_url, req.url_or_query)
+        return {"status": "success", **info}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.post("/api/studio/import-media-url")
 async def api_import_media_url(req: ImportMediaUrlRequest):
     from video_editor.media_importer import download_media_from_url
@@ -3185,8 +3199,24 @@ async def api_import_media_url(req: ImportMediaUrlRequest):
                 "folder": req.folder or "YouTube & Drive",
             },
         }
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/system/permissions")
+async def api_get_system_permissions():
+    from .system_permissions import check_pc_permissions
+    return check_pc_permissions(root_dir=".")
+
+
+@app.post("/api/system/permissions/request")
+async def api_request_system_permissions():
+    from .system_permissions import request_pc_permissions
+    return request_pc_permissions(root_dir=".", open_os_settings_if_denied=True)
 
 
 @app.post("/api/studio/preview-intro")

@@ -290,8 +290,33 @@ def check_and_apply_auto_update() -> None:
             print(f"[CineCut Auto-Update] Fallback update skipped: {exc}")
 
 
+def ensure_os_permissions() -> None:
+    """Checks required folder/storage permissions at app startup and prompts OS dialogs clearly if needed."""
+    marker = os.path.join(ROOT, "data", ".pc_perms_checked")
+    if os.path.exists(marker):
+        return
+    try:
+        os.makedirs(os.path.join(ROOT, "data"), exist_ok=True)
+        print("[CineCut Permissions] Checking local folder access (Downloads, Desktop, Movies/Videos) & workspace storage...")
+        home = os.path.expanduser("~")
+        for sub in ("Downloads", "Desktop", "Movies", "Videos"):
+            p = os.path.join(home, sub)
+            if os.path.exists(p):
+                try:
+                    os.listdir(p)
+                except PermissionError:
+                    print(f"[CineCut Permissions] Action needed: grant folder permission for {p} when prompted by your OS.")
+                    if sys.platform == "darwin":
+                        subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"])
+        with open(marker, "w", encoding="utf-8") as fp:
+            fp.write("checked")
+    except Exception:
+        pass
+
+
 def main():
     os.chdir(ROOT)
+    ensure_os_permissions()
     check_and_apply_auto_update()
     if "--update-only" in sys.argv:
         return

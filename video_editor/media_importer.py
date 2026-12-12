@@ -84,7 +84,111 @@ def _parse_yt_vtt_sidecar(vtt_path: str, lang_code: str = "") -> Dict[str, Any]:
 
 def is_google_drive_url(url: str) -> bool:
     u = (url or "").strip().lower()
-    return ("drive.google.com" in u) or ("docs.google.com/file" in u)
+    return ("drive.google.com" in u) or ("docs.google.com/file" in u) or ("drive.usercontent.google.com" in u)
+
+
+def extract_google_drive_file_id(url: str) -> Optional[str]:
+    u = (url or "").strip()
+    patterns = (
+        r"/file/d/([a-zA-Z0-9_-]{10,})",
+        r"/d/([a-zA-Z0-9_-]{10,})",
+        r"[?&]id=([a-zA-Z0-9_-]{10,})",
+    )
+    for pat in patterns:
+        m = re.search(pat, u)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _is_private_drive_html(html_text: str, final_url: str = "") -> bool:
+    low_url = (final_url or "").lower()
+    if "accounts.google.com" in low_url or "ServiceLogin" in final_url:
+        return True
+    low = (html_text or "").lower()
+    markers = (
+        "you need access",
+        "request access",
+        "sign in to continue to google drive",
+        "access denied",
+        "accounts.google.com/servicelogin",
+        "don't have access",
+    )
+    return any(mk in low for mk in markers)
+
+
+def inspect_media_url(url_or_query: str) -> Dict[str, Any]:
+    """
+    Inspects a media URL before downloading:
+    - Public Google Drive links return `is_public=True` + `direct_browser_url`.
+    - Private / login-gated Google Drive links raise PermissionError immediately.
+    - Private or inaccessible video links raise PermissionError.
+    """
+    import requests
+
+    target = (url_or_query or "").strip()
+    if not target:
+        raise ValueError("Please provide a video link.")
+
+    if is_google_drive_url(target):
+        if "/folders/" in target.lower():
+            raise PermissionError("Google Drive folder links are not supported. Paste a single public Google Drive file link or drag & drop the video files.")
+        file_id = extract_google_drive_file_id(target)
+        if not file_id:
+            raise ValueError("Could not read Google Drive file ID. Copy the file's Share link (/file/d/...).")
+
+        direct_url = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t"
+        view_url = f"https://drive.google.com/file/d/{file_id}/view?usp=sharing"
+        headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
+
+        try:
+            resp = requests.get(direct_url, headers=headers, stream=True, allow_redirects=True, timeout=15)
+            ctype = (resp.headers.get("content-type") or "").lower()
+            sample = ""
+            if "text/html" in ctype or resp.status_code in (401, 403):
+                for chunk in resp.iter_content(chunk_size=8192):
+                    sample = chunk.decode("utf-8", errors="ignore")
+                    break
+            resp.close()
+
+            if resp.status_code in (401, 403) or _is_private_drive_html(sample, str(resp.url)):
+                raise PermissionError(
+                    "Rejected: This Google Drive file is private or requires sign-in. Change Drive sharing to 'Anyone with the link' and try again."
+                )
+            if resp.status_code == 404:
+                raise ValueError("Google Drive file not found (404). Check that the link is valid.")
+        except PermissionError:
+            raise
+        except ValueError:
+            raise
+        except Exception:
+            # Fallback check against view page
+            try:
+                vresp = requests.get(view_url, headers=headers, allow_redirects=True, timeout=12)
+                if vresp.status_code in (401, 403) or _is_private_drive_html(vresp.text[:16000], str(vresp.url)):
+                    raise PermissionError(
+                        "Rejected: This Google Drive file is private or requires sign-in. Change Drive sharing to 'Anyone with the link' and try again."
+                    )
+            except PermissionError:
+                raise
+            except Exception:
+                pass
+
+        return {
+            "is_drive": True,
+            "is_public": True,
+            "file_id": file_id,
+            "direct_browser_url": direct_url,
+            "provider": "google_drive",
+        }
+
+    is_url = target.startswith(("http://", "https://"))
+    return {
+        "is_drive": False,
+        "is_public": True,
+        "direct_browser_url": target if is_url else "",
+        "provider": "youtube" if ("youtube.com" in target.lower() or "youtu.be" in target.lower()) else ("direct_url" if is_url else "search"),
+    }
 
 
 def _ffprobe_duration(path: str, fallback: float = 0.0) -> float:
@@ -126,13 +230,58 @@ def download_media_from_url(
     title_label = target[:64]
 
     if is_google_drive_url(target):
-        import gdown
+        import requests
+
+        probe = inspect_media_url(target)
+        direct_url = probe["direct_browser_url"]
         dl_target = f"{raw_tmp}.mp4"
-        res_path = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
-        if not res_path or not os.path.exists(res_path):
-            raise RuntimeError("Google Drive download failed. Make sure the file link is set to 'Anyone with the link'.")
-        downloaded_path = res_path
-        title_label = os.path.basename(res_path)
+        headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
+
+        # First attempt fast direct public stream via drive.usercontent.google.com
+        stream_ok = False
+        try:
+            with requests.get(direct_url, headers=headers, stream=True, allow_redirects=True, timeout=60) as r:
+                ctype = (r.headers.get("content-type") or "").lower()
+                if r.status_code in (401, 403):
+                    raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
+                if r.status_code == 200 and "text/html" not in ctype:
+                    with open(dl_target, "wb") as out_fp:
+                        for chunk in r.iter_content(chunk_size=1024 * 256):
+                            if chunk:
+                                out_fp.write(chunk)
+                    stream_ok = os.path.exists(dl_target) and os.path.getsize(dl_target) > 32_768
+                elif "text/html" in ctype:
+                    html_head = r.text[:16000] if hasattr(r, "text") else ""
+                    if _is_private_drive_html(html_head, str(r.url)):
+                        raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
+        except PermissionError:
+            if os.path.exists(dl_target):
+                os.remove(dl_target)
+            raise
+        except Exception:
+            stream_ok = False
+
+        if not stream_ok:
+            import gdown
+            res_path = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
+            if not res_path or not os.path.exists(res_path):
+                raise PermissionError(
+                    "Google Drive download failed or link is private. Set sharing to 'Anyone with the link' or click 'Download in Browser'."
+                )
+            downloaded_path = res_path
+        else:
+            downloaded_path = dl_target
+
+        # Guard against an HTML error page saved with an .mp4 extension
+        with open(downloaded_path, "rb") as chk_fp:
+            head_bytes = chk_fp.read(512).lstrip()
+        if head_bytes.startswith((b"<!doctype html", b"<html", b"<HTML")):
+            txt = open(downloaded_path, "r", encoding="utf-8", errors="ignore").read(8000)
+            os.remove(downloaded_path)
+            if _is_private_drive_html(txt):
+                raise PermissionError("Rejected: This Google Drive file is private. Set sharing to 'Anyone with the link'.")
+            raise RuntimeError("Public Google Drive download returned a confirmation page; click 'Download in Browser' to save the file locally and drag it into Studio.")
+        title_label = os.path.basename(downloaded_path)
     else:
         import yt_dlp
         is_url = target.startswith(("http://", "https://"))
@@ -150,7 +299,7 @@ def download_media_from_url(
             "subtitleslangs": ["te-orig", "te", "hi-orig", "hi", "en"],
             "subtitlesformat": "vtt",
             "remote_components": ["ejs:github"],
-            "ignoreerrors": True,
+            "ignoreerrors": False,
         }
         if node_p:
             base_opts["js_runtimes"] = {"node": {"path": node_p}}
@@ -160,6 +309,7 @@ def download_media_from_url(
             base_opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(s_t, e_t)])
 
         info = None
+        last_err = None
         for attempt_cookies in (None, ("chrome",)):
             opts = dict(base_opts)
             if attempt_cookies is not None:
@@ -178,10 +328,35 @@ def download_media_from_url(
                 if downloaded_path and os.path.exists(downloaded_path):
                     break
             except Exception as dl_exc:
+                last_err = dl_exc
+                msg_low = str(dl_exc).lower()
+                if any(k in msg_low for k in ("private video", "this video is private", "members-only", "login required")):
+                    raise PermissionError("Rejected: This video is private or requires channel access.")
                 if attempt_cookies is None:
-                    logger.info("Anonymous YT fetch hit gate/error (%s); retrying with Chrome session...", str(dl_exc)[:120])
+                    logger.info("Anonymous link fetch hit gate/error (%s); retrying with Chrome session...", str(dl_exc)[:120])
                     continue
+
+        # Fallback for direct .mp4 / .mov / .mkv CDN links if yt-dlp could not extract
+        if (not downloaded_path or not os.path.exists(downloaded_path)) and is_url and target.lower().split("?")[0].endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
+            try:
+                import requests
+                dl_direct = f"{raw_tmp}.mp4"
+                with requests.get(target, stream=True, allow_redirects=True, timeout=45) as dr:
+                    if dr.status_code in (401, 403):
+                        raise PermissionError("Rejected: Direct video link returned access denied (401/403).")
+                    dr.raise_for_status()
+                    with open(dl_direct, "wb") as fp:
+                        for chunk in dr.iter_content(chunk_size=1024 * 256):
+                            if chunk:
+                                fp.write(chunk)
+                if os.path.exists(dl_direct) and os.path.getsize(dl_direct) > 32_768:
+                    downloaded_path = dl_direct
+            except PermissionError:
                 raise
+            except Exception:
+                pass
+        if (not downloaded_path or not os.path.exists(downloaded_path)) and last_err is not None:
+            raise RuntimeError(f"Could not import video link: {last_err}")
 
         vtt_files = sorted(
             os.path.join(dest_dir, fn)
