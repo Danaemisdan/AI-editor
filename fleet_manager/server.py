@@ -3749,7 +3749,7 @@ async def _run_volunteer_transform_job(
 
         VOLUNTEER_JOBS[job_id].update({
             "progress": 35,
-            "stage": "Tracking people (YuNet + YOLOv8) & reframing to 9:16..."
+            "stage": "Tracking subjects (CineCut Vision) & reframing to 9:16..."
         })
 
         for idx, c in enumerate(edited_clips):
@@ -6142,7 +6142,7 @@ async def web_dashboard():
                         
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                             <button class="btn btn-cyan btn-sm" id="btn-transcribe" onclick="generateAutoCaptions()" style="padding: 6px 14px;">
-                                Auto-Generate Captions with AI (Whisper)
+                                Auto-Generate Captions with CineCut Speech AI
                             </button>
                             <span id="transcribe-status" style="font-size: 11px; color: var(--text-muted);">Ready to transcribe</span>
                         </div>
@@ -6728,14 +6728,14 @@ async def web_dashboard():
 
                     <div class="ai-block">
                         <div class="ai-metric-row">
-                            <span>LOCAL AI HOOK (LLAMA-3.2-3B)</span>
+                            <span>LOCAL AI HOOK (CINECUT 3B)</span>
                             <span class="ai-score" id="diag-score">RETENTION: -- / 100</span>
                         </div>
                         <div id="diag-hook" style="font-weight: 600; color: var(--text); margin-bottom: 6px;">"No video analyzed yet"</div>
                         <div style="font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 6px;">
                             <span>Reasoning: </span><span id="diag-reason" style="color: #a1a1aa;">Add footage to timeline to generate AI hook and retention analysis.</span>
                         </div>
-                        <button class="btn btn-secondary btn-sm" id="btn-run-director" onclick="runAiDirector()" style="width: 100%; margin-top: 8px;">Run Local AI Director (Llama-3.2-3B)</button>
+                        <button class="btn btn-secondary btn-sm" id="btn-run-director" onclick="runAiDirector()" style="width: 100%; margin-top: 8px;">Run Local AI Director (CineCut 3B)</button>
                     </div>
 
                     <div class="field">
@@ -7211,7 +7211,7 @@ async def web_dashboard():
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
                         <label id="lbl-text" style="margin-bottom: 0;">Caption / Message</label>
                         <div style="display: flex; gap: 6px;">
-                            <button type="button" id="btn-ai-rewrite" onclick="rewriteCurrentMessageWithAI()" style="padding: 4px 10px; font-size: 11px; border-radius: 4px; background: #1e1b4b; color: #a5b4fc; border: 1px solid #6366f1; cursor: pointer; font-weight: 600;" title="Rewrite with local Llama-3.2-3B into short, authentic human text">
+                            <button type="button" id="btn-ai-rewrite" onclick="rewriteCurrentMessageWithAI()" style="padding: 4px 10px; font-size: 11px; border-radius: 4px; background: #1e1b4b; color: #a5b4fc; border: 1px solid #6366f1; cursor: pointer; font-weight: 600;" title="Rewrite with local CineCut 3B into short, authentic human text">
                                 AI Humanize & Rewrite (Short & Casual)
                             </button>
                             <button type="button" class="btn btn-secondary" onclick="toggleAIGenerator()" style="padding: 4px 10px; font-size: 11px; border-radius: 4px; background: #27272a; color: #38bdf8; border: 1px solid #38bdf8; cursor: pointer;">
@@ -7235,7 +7235,7 @@ async def web_dashboard():
                             </button>
                         </div>
                         <div id="ai-results-list" style="display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;">
-                            <div style="font-size: 11px; color: #71717a; text-align: center; padding: 8px;">Click 'Generate with AI' to write viral hooks, copy & hashtag clusters using local Llama-3.2-3B.</div>
+                            <div style="font-size: 11px; color: #71717a; text-align: center; padding: 8px;">Click 'Generate with AI' to write viral hooks, copy & hashtag clusters using local CineCut 3B.</div>
                         </div>
                     </div>
 
@@ -8602,7 +8602,7 @@ async def web_dashboard():
                 const placeBox = document.getElementById('caps-placement-box');
                 const placeTxt = document.getElementById('caps-placement-text');
 
-                btn.innerText = 'Transcribing with Faster-Whisper...';
+                btn.innerText = 'Transcribing with CineCut Speech AI...';
                 btn.disabled = true;
                 status.innerText = 'Analyzing speech & video content...';
 
@@ -8664,7 +8664,7 @@ async def web_dashboard():
                             if (d.ai_insights.caption) {
                                 document.getElementById('diag-caption').value = `${d.ai_insights.caption} ${(d.ai_insights.hashtags || []).join(' ')}`;
                             }
-                            logTerm(`Local AI Director (Llama-3.2-3B): Hook "${d.ai_insights.hook_text}" | Score ${d.ai_insights.retention_score}/100`);
+                            logTerm(`Local AI Director (CineCut 3B): Hook "${d.ai_insights.hook_text}" | Score ${d.ai_insights.retention_score}/100`);
                         }
 
                         renderCaptionLines();
@@ -8681,7 +8681,7 @@ async def web_dashboard():
 
             async function runAiDirector() {
                 const btn = document.getElementById('btn-run-director');
-                btn.innerText = 'Analyzing with Llama-3.2-3B...';
+                btn.innerText = 'Analyzing with CineCut 3B...';
                 btn.disabled = true;
 
                 try {
@@ -8713,12 +8713,12 @@ async def web_dashboard():
                         document.getElementById('diag-hook').innerText = `"${d.hook_text}"`;
                         document.getElementById('diag-reason').innerText = d.hook_reasoning;
                         document.getElementById('diag-caption').value = `${d.caption} ${(d.hashtags || []).join(' ')}`;
-                        logTerm(`AI Director (Llama-3.2-3B): Hook "${d.hook_text}" (Score: ${d.retention_score}/100)`);
+                        logTerm(`AI Director (CineCut 3B): Hook "${d.hook_text}" (Score: ${d.retention_score}/100)`);
                     }
                 } catch(e) {
                     logTerm(`AI Director error: ${e.message}`);
                 } finally {
-                    btn.innerText = 'Run Local AI Director (Llama-3.2-3B)';
+                    btn.innerText = 'Run Local AI Director (CineCut 3B)';
                     btn.disabled = false;
                 }
             }
@@ -11725,7 +11725,7 @@ function removeTransitionFromModal() {
                 const mainBtn = document.getElementById('btn-ai-auto-edit');
 
                 if (runBtn) {
-                    runBtn.innerHTML = 'Directing with Llama-3.2-3B...';
+                    runBtn.innerHTML = 'Directing with CineCut 3B...';
                     runBtn.disabled = true;
                 }
                 if (mainBtn) {
@@ -11733,7 +11733,7 @@ function removeTransitionFromModal() {
                     mainBtn.disabled = true;
                 }
 
-                logTerm(`Local AI Director (Llama-3.2-3B via MLX) analyzing footage for "${effectiveMood}" mood with ${aiPacingMode} pacing...`);
+                logTerm(`Local AI Director (CineCut 3B) analyzing footage for "${effectiveMood}" mood with ${aiPacingMode} pacing...`);
 
                 try {
                     const res = await fetch('/api/editor/ai-auto-edit', {
@@ -11853,7 +11853,7 @@ function removeTransitionFromModal() {
                             previewMediaInPlayer(`/media/${first.filename}`, first.media_type, first.filename, 0.0, false);
                         }
 
-                        logTerm(`AI Director (Llama-3.2-3B): ${d.reasoning}`);
+                        logTerm(`AI Director (CineCut 3B): ${d.reasoning}`);
                         logTerm(`AI Edit ready! ${timelineClips.length} cuts (${d.total_duration.toFixed(1)}s total). Soundtrack: ${d.music_track}`);
                     } else {
                         alert('AI Auto-Edit failed: ' + (d.detail || d.message || 'Unknown error'));
@@ -11862,7 +11862,7 @@ function removeTransitionFromModal() {
                     alert('AI Director error: ' + e.message);
                 } finally {
                     if (runBtn) {
-                        runBtn.innerHTML = 'Run AI Director (Llama-3.2-3B)';
+                        runBtn.innerHTML = 'Run AI Director (CineCut 3B)';
                         runBtn.disabled = false;
                     }
                     if (mainBtn) {
@@ -12335,7 +12335,7 @@ function removeTransitionFromModal() {
 
                 btn.disabled = true;
                 btn.innerText = 'Analyzing with LLM...';
-                list.innerHTML = '<div style="font-size:11px; color:#38bdf8; padding:8px; text-align:center;">Local Llama-3.2-3B running neural inference...</div>';
+                list.innerHTML = '<div style="font-size:11px; color:#38bdf8; padding:8px; text-align:center;">Local CineCut 3B running neural inference...</div>';
 
                 try {
                     const res = await fetch('/api/fleet/generate-captions', {
@@ -13219,7 +13219,7 @@ function removeTransitionFromModal() {
                 <div class="ai-modal-header">
                     <div class="ai-modal-title">
                         <span style="color: #38bdf8;">[LOCAL AI DIRECTOR]</span>
-                        <span>AI Video Director Studio (Llama-3.2-3B)</span>
+                        <span>AI Video Director Studio (CineCut 3B)</span>
                     </div>
                     <button type="button" class="ai-modal-close" onclick="closeAiSettingsModal()" title="Close">&times;</button>
                 </div>
@@ -13231,7 +13231,7 @@ function removeTransitionFromModal() {
                             <span>1. Video Mood & Creative Vibe</span>
                             <span id="modal-mood-badge" style="font-size: 11px; color: #38bdf8; font-weight: 700;">HYPE & ENERGETIC</span>
                         </div>
-                        <div class="ai-setting-desc">Direct your local Llama-3.2-3B neural model. The AI will evaluate all footage cuts, select the soundtrack, and pace storytelling to match this mood.</div>
+                        <div class="ai-setting-desc">Direct your local CineCut 3B neural model. The AI will evaluate all footage cuts, select the soundtrack, and pace storytelling to match this mood.</div>
                         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 8px;">
                             <div class="pacing-card active" id="mood-hype" onclick="selectVideoMood('Hype & Energetic')">
                                 <div class="pacing-title">Hype & Energetic</div>
@@ -13421,7 +13421,7 @@ function removeTransitionFromModal() {
                     <div style="display: flex; gap: 8px;">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="saveAiSettingsOnly()" style="border-color: #3f3f46;">Save Settings Only</button>
                         <button type="button" class="btn btn-cyan btn-sm" id="btn-modal-run-director" onclick="runAiDirectorFromModal()" style="background: #2563eb; color: #ffffff; font-weight: 700; border: 1px solid #3b82f6; border-radius: 6px; box-shadow: none; padding: 6px 18px;">
-                            Run AI Director (Llama-3.2-3B)
+                            Run AI Director (CineCut 3B)
                         </button>
                     </div>
                 </div>

@@ -111,8 +111,8 @@ DEFAULT_CATALOG: List[Dict[str, Any]] = [
         "aspect_ratios": ["9:16", "16:9"],
         "highlights": [
             "OCR Movie Title Screen finder synced to title announcement",
-            "Frame-by-frame OpenCV/YOLO moving character pan & 2-speaker cuts",
-            "Fast realistic Edge TTS voiceover + synchronized Indic captions",
+            "Frame-by-frame CineCut Vision moving character pan & 2-speaker cuts",
+            "Fast realistic CineCut Neural Voiceover + synchronized Indic captions",
             "Progressive blur Cliffhanger with animated Subscribe & Ringing Bell UI",
         ],
         "is_bundle": False,

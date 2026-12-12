@@ -334,9 +334,8 @@ def _generate_variation_hooks(
     lang_code, lang_instr = llm_director._language_directive(language, script_style)
     base_topic = (topic_prompt or "Inspiring visual story").strip()
 
-    if getattr(llm_director, "has_llm", False) and llm_director.model is not None and llm_director.tokenizer is not None:
+    if getattr(llm_director, "has_llm", False):
         try:
-            import mlx_lm
             prompt = (
                 "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
                 "You are an A/B variation copywriter for multilingual short-form videos.\n"
@@ -348,7 +347,7 @@ def _generate_variation_hooks(
                 f"Target Language: {lang_code} ({script_style})\nTopic / Prompt: {base_topic}\nCount: {count}\n"
                 "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
             )
-            raw = mlx_lm.generate(llm_director.model, llm_director.tokenizer, prompt=prompt, max_tokens=560, verbose=False)
+            raw = llm_director._generate_raw(prompt, max_tokens=560)
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 parsed = json.loads(m.group(0))

@@ -85,8 +85,8 @@ const STORE_CATALOG = [
     languages: ['Telugu', 'Hindi', 'Tamil', 'English'],
     highlights: [
       'OCR Movie Title Screen finder synced to title announcement',
-      'OpenCV/YOLO moving character pan & 2-speaker cuts',
-      'Fast realistic Edge TTS voiceover + synchronized captions',
+      'CineCut Vision moving character pan & 2-speaker cuts',
+      'Fast realistic CineCut Neural Voiceover + synchronized captions',
       'Progressive blur Cliffhanger with animated Subscribe & Bell UI'
     ],
     is_bundle: false
