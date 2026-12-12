@@ -310,7 +310,10 @@ def get_admin_panel_html() -> str:
       const res = await apiAdmin('/api/admin/dashboard');
       const data = await res.json();
       document.getElementById('nextCodeBox').textContent = data.admin_auth.current_code;
-      document.getElementById('rotInfo').textContent = `Rotations performed: ${data.admin_auth.rotations_count}`;
+      document.getElementById('rotInfo').textContent = `Rotations performed: ${data.admin_auth.rotations_count}` +
+        (data.admin_auth.cloud_synced
+          ? ` • Cloudflare D1 Sync: Active${data.admin_auth.cloud_admin_code ? ' • Web /admin Code: ' + data.admin_auth.cloud_admin_code : ''}`
+          : ' • Local Only (Cloudflare D1 not linked)');
 
       const st = data.settings || {};
       const ru = st.release_urls || {};

@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import secrets
+import subprocess
 import time
 import urllib.request
 import uuid
@@ -242,6 +243,157 @@ def manual_rotate_admin_code() -> str:
     return next_code
 
 
+def _d1_dir() -> str:
+    return os.path.abspath("cloudflare_free_host")
+
+
+def _d1_is_configured() -> bool:
+    toml_p = os.path.join(_d1_dir(), "wrangler.toml")
+    if not os.path.exists(toml_p):
+        return False
+    try:
+        txt = open(toml_p, "r", encoding="utf-8").read()
+        return ("database_id" in txt) and ("REPLACE_WITH_YOUR_D1_DATABASE_ID" not in txt)
+    except Exception:
+        return False
+
+
+def _sql_s(val: Any) -> str:
+    return "'" + str(val or "").replace("\x00", "").replace("'", "''") + "'"
+
+
+def _run_d1_sql(sql_stmt: str) -> Optional[List[Dict[str, Any]]]:
+    """Runs SQL directly against remote Cloudflare D1 using local authenticated Wrangler."""
+    if not _d1_is_configured():
+        return None
+    d1_dir = _d1_dir()
+    try:
+        local_bin = os.path.join(d1_dir, "node_modules", ".bin", "wrangler.cmd" if os.name == "nt" else "wrangler")
+        cmd = [local_bin] if os.path.exists(local_bin) else ["npx", "--yes", "wrangler"]
+        cmd.extend(["d1", "execute", "cinecut_licensing", "--remote", "-y", "--command", sql_stmt.strip(), "--json"])
+        out = subprocess.check_output(
+            cmd,
+            cwd=d1_dir,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+            text=True,
+        )
+        json_start = out.find("[")
+        if json_start == -1:
+            json_start = out.find("{")
+        if json_start > 0:
+            out = out[json_start:]
+        parsed = json.loads(out)
+        if isinstance(parsed, list) and parsed:
+            return parsed[0].get("results") or []
+        if isinstance(parsed, dict):
+            return parsed.get("results") or []
+        return []
+    except Exception as exc:
+        logger.debug(f"Cloudflare D1 sync skipped: {exc}")
+        return None
+
+
+def _sync_account_to_d1(acc: Dict[str, Any]) -> bool:
+    sql = (
+        "INSERT INTO accounts (account_id, name, email, license_key, one_time_pin_10, unlocked_templates, max_devices, revoked, usage_seconds, render_count, notes, created_at) "
+        f"VALUES ({_sql_s(acc['account_id'])}, {_sql_s(acc['name'])}, {_sql_s(acc['email'])}, {_sql_s(acc['license_key'])}, "
+        f"{_sql_s(acc['one_time_pin_10'])}, {_sql_s(json.dumps(acc.get('unlocked_templates') or []))}, "
+        f"{int(acc.get('max_devices', 1))}, {1 if acc.get('revoked') else 0}, "
+        f"{int(acc.get('usage_seconds', 0))}, {int(acc.get('render_count', 0))}, {_sql_s(acc.get('notes', 'Local Admin'))}, {int(acc.get('created_at') or int(time.time()))}) "
+        "ON CONFLICT(account_id) DO UPDATE SET "
+        "name=excluded.name, email=excluded.email, one_time_pin_10=excluded.one_time_pin_10, "
+        "unlocked_templates=excluded.unlocked_templates, max_devices=excluded.max_devices, revoked=excluded.revoked;"
+    )
+    return _run_d1_sql(sql) is not None
+
+
+def _pull_d1_into_db(db: Dict[str, Any]) -> bool:
+    """Pulls live accounts, devices, and alerts from Cloudflare D1 into the local Owner Admin snapshot."""
+    if not _d1_is_configured():
+        return False
+    accs_raw = _run_d1_sql("SELECT * FROM accounts ORDER BY created_at DESC LIMIT 200;")
+    if accs_raw is None:
+        return False
+    devs_raw = _run_d1_sql("SELECT * FROM devices;") or []
+    alerts_raw = _run_d1_sql("SELECT * FROM alerts ORDER BY created_at DESC LIMIT 80;") or []
+    auth_rows = _run_d1_sql("SELECT current_code FROM admin_auth WHERE id = 1;") or []
+
+    local_by_id = {a.get("account_id"): a for a in db.get("accounts", []) if a.get("account_id")}
+    merged_accounts: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for r in accs_raw:
+        aid = r.get("account_id")
+        if not aid:
+            continue
+        seen_ids.add(aid)
+        try:
+            ut = json.loads(r.get("unlocked_templates") or "[]")
+        except Exception:
+            ut = []
+        devs = [
+            {
+                "fingerprint": d.get("fingerprint", ""),
+                "hostname": d.get("hostname", ""),
+                "os_platform": d.get("os_platform", ""),
+                "cpu_arch": d.get("cpu_arch", ""),
+                "first_ip": d.get("first_ip", ""),
+                "last_ip": d.get("last_ip", ""),
+                "first_seen": int(d.get("first_seen") or 0),
+                "last_seen": int(d.get("last_seen") or 0),
+                "status": d.get("status", "approved"),
+            }
+            for d in devs_raw if d.get("account_id") == aid
+        ]
+        merged_accounts.append({
+            "account_id": aid,
+            "name": r.get("name", ""),
+            "email": r.get("email", ""),
+            "license_key": r.get("license_key", ""),
+            "one_time_pin_10": r.get("one_time_pin_10", ""),
+            "unlocked_templates": ut,
+            "max_devices": int(r.get("max_devices") or 1),
+            "devices": devs,
+            "revoked": bool(r.get("revoked")),
+            "notes": r.get("notes", ""),
+            "created_at": int(r.get("created_at") or 0),
+            "last_seen_at": r.get("last_seen_at"),
+            "last_ip": r.get("last_ip"),
+            "usage_seconds": int(r.get("usage_seconds") or 0),
+            "render_count": int(r.get("render_count") or 0),
+        })
+    for aid, loc in local_by_id.items():
+        if aid not in seen_ids:
+            merged_accounts.append(loc)
+
+    db["accounts"] = merged_accounts
+    if alerts_raw:
+        db["alerts"] = [
+            {
+                "alert_id": a.get("alert_id", ""),
+                "severity": a.get("severity", "info"),
+                "type": a.get("type", ""),
+                "account_id": a.get("account_id", ""),
+                "account_name": a.get("account_name", ""),
+                "email": a.get("email", ""),
+                "license_key": a.get("license_key", ""),
+                "old_ip": a.get("old_ip", "-"),
+                "known_device": a.get("known_device", "-"),
+                "new_ip": a.get("new_ip", ""),
+                "new_hostname": a.get("new_hostname", ""),
+                "new_os": a.get("new_os", ""),
+                "new_fingerprint": a.get("new_fingerprint", ""),
+                "created_at": int(a.get("created_at") or 0),
+                "resolved": bool(a.get("resolved")),
+            }
+            for a in alerts_raw
+        ]
+    _save_db(db)
+    if auth_rows:
+        db["_cloud_admin_code"] = str(auth_rows[0].get("current_code") or "")
+    return True
+
+
 def _make_license_key(email: str) -> str:
     seed = f"{uuid.uuid4().hex}:{email}:{time.time()}".encode("utf-8")
     h = hashlib.sha256(seed).hexdigest().upper()
@@ -280,6 +432,7 @@ def create_licensed_account(
                 acc["one_time_pin_10"] = _new_10_digit_code()
                 acc["name"] = clean_name
                 _save_db(db)
+                _sync_account_to_d1(acc)
                 return acc
 
     key_clean = (custom_license_key or "").strip().upper() or _make_license_key(email_clean)
@@ -305,6 +458,7 @@ def create_licensed_account(
     }
     db["accounts"].insert(0, acc)
     _save_db(db)
+    _sync_account_to_d1(acc)
     return acc
 
 
@@ -532,6 +686,7 @@ def _sync_unlocked_templates_into_studio(
 
 def admin_dashboard_snapshot() -> Dict[str, Any]:
     db = _load_db()
+    cloud_synced = _pull_d1_into_db(db)
     all_tpls: Dict[str, Dict[str, Any]] = {}
     for k, v in UNLOCKABLE_TEMPLATES.items():
         all_tpls[k] = {
@@ -554,6 +709,8 @@ def admin_dashboard_snapshot() -> Dict[str, Any]:
     return {
         "admin_auth": {
             "current_code": db["admin_auth"]["current_code"],
+            "cloud_admin_code": db.get("_cloud_admin_code", ""),
+            "cloud_synced": cloud_synced,
             "rotated_at": db["admin_auth"].get("rotated_at"),
             "rotations_count": db["admin_auth"].get("rotations_count", 0),
         },
@@ -587,6 +744,7 @@ def admin_update_account_templates(
             else:
                 acc["unlocked_templates"] = clean_ids
             _save_db(db)
+            _sync_account_to_d1(acc)
             return acc
     return None
 
@@ -691,6 +849,11 @@ def admin_approve_or_block_device(account_id: str, fingerprint: str, action: str
                 if alt.get("account_id") == account_id and alt.get("new_fingerprint") == fingerprint:
                     alt["resolved"] = True
             _save_db(db)
+            new_st = "approved" if action == "approve" else "blocked"
+            _run_d1_sql(
+                f"UPDATE devices SET status = {_sql_s(new_st)} WHERE account_id = {_sql_s(account_id)} AND fingerprint = {_sql_s(fingerprint)}; "
+                f"UPDATE alerts SET resolved = 1 WHERE account_id = {_sql_s(account_id)} AND new_fingerprint = {_sql_s(fingerprint)};"
+            )
             return True
     return False
 
@@ -701,6 +864,7 @@ def admin_toggle_revoke(account_id: str, revoked: bool) -> bool:
         if acc.get("account_id") == account_id:
             acc["revoked"] = bool(revoked)
             _save_db(db)
+            _run_d1_sql(f"UPDATE accounts SET revoked = {1 if revoked else 0} WHERE account_id = {_sql_s(account_id)};")
             return True
     return False
 
@@ -734,4 +898,18 @@ def admin_update_settings(
             if k in release_urls:
                 ru[k] = str(release_urls[k] or "").strip()
     _save_db(db)
+    ru = st.get("release_urls") or {}
+    _run_d1_sql(
+        "UPDATE settings SET "
+        f"github_repo = {_sql_s(st.get('github_repo', 'Danaemisdan/AI-editor'))}, "
+        f"github_branch = {_sql_s(st.get('github_branch', 'main'))}, "
+        f"private_templates_url = {_sql_s(st.get('private_templates_url', ''))}, "
+        f"app_version = {_sql_s(st.get('app_version', '1.0.0'))}, "
+        f"release_notes = {_sql_s(st.get('release_notes', ''))}, "
+        f"notify_webhook_url = {_sql_s(st.get('notify_webhook_url', ''))}, "
+        f"url_macos = {_sql_s(ru.get('macos', ''))}, "
+        f"url_windows = {_sql_s(ru.get('windows', ''))}, "
+        f"url_linux = {_sql_s(ru.get('linux', ''))} "
+        "WHERE id = 1;"
+    )
     return st
