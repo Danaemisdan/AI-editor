@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS settings (
   release_notes TEXT NOT NULL DEFAULT '',
   github_repo TEXT NOT NULL DEFAULT 'Danaemisdan/AI-editor',
   github_branch TEXT NOT NULL DEFAULT 'main',
+  private_templates_url TEXT NOT NULL DEFAULT '',
   notify_webhook_url TEXT NOT NULL DEFAULT '',
   url_macos TEXT NOT NULL DEFAULT '',
   url_windows TEXT NOT NULL DEFAULT '',

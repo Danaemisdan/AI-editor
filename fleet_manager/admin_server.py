@@ -11,10 +11,14 @@ from .admin_licensing import (
     admin_toggle_revoke,
     admin_update_account_templates,
     admin_update_settings,
+    check_license_revocation_status,
     create_licensed_account,
+    enforce_owner_local_laptop,
     get_current_admin_code_for_banner,
     manual_rotate_admin_code,
+    record_license_usage,
     validate_admin_token,
+    verify_and_bind_device,
     verify_and_rotate_admin_code,
 )
 from .admin_page import get_admin_panel_html
@@ -30,6 +34,10 @@ def _client_ip(request: Request) -> str:
 
 
 def _require_owner(request: Request) -> None:
+    try:
+        enforce_owner_local_laptop(_client_ip(request))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     tok = request.headers.get("x-admin-token") or ""
     if not validate_admin_token(tok):
         raise HTTPException(status_code=401, detail="Admin authentication required")
@@ -42,18 +50,91 @@ async def health():
 
 @app.get("/", response_class=HTMLResponse)
 @app.get("/admin", response_class=HTMLResponse)
-async def serve_owner_admin():
+async def serve_owner_admin(request: Request):
+    try:
+        enforce_owner_local_laptop(_client_ip(request))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     get_current_admin_code_for_banner()
     return HTMLResponse(get_admin_panel_html())
 
 
 @app.post("/api/admin/login")
 async def login(request: Request):
+    try:
+        enforce_owner_local_laptop(_client_ip(request))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     body = await request.json()
     res = verify_and_rotate_admin_code(str(body.get("code") or ""), client_ip=_client_ip(request))
     if not res:
         raise HTTPException(status_code=401, detail="Invalid 10-digit single-use passcode")
     return res
+
+
+@app.post("/api/license/verify")
+async def owner_license_verify(request: Request):
+    body = await request.json()
+    ok, res = verify_and_bind_device(
+        license_key_or_pin=str(body.get("license_key") or body.get("pin_10") or ""),
+        fingerprint=str(body.get("fingerprint") or request.headers.get("x-device-fingerprint") or ""),
+        client_ip=_client_ip(request),
+        hostname=str(body.get("hostname") or "Desktop Client"),
+        os_platform=str(body.get("os_platform") or "Desktop"),
+        cpu_arch=str(body.get("cpu_arch") or "x64"),
+        expected_name=str(body.get("name") or body.get("buyer_name") or ""),
+    )
+    if not ok:
+        raise HTTPException(status_code=403, detail=res.get("error") or "License verification failed.")
+    return {
+        "status": "activated",
+        "order_id": res["license_key"],
+        "account_name": res.get("account_name"),
+        "unlocked_templates": res.get("unlocked_templates") or [],
+        "unlocked_template_defs": res.get("unlocked_template_defs") or [],
+        "offline_token": res.get("offline_token"),
+    }
+
+
+@app.post("/api/license/check-status")
+async def owner_check_status(request: Request):
+    body = await request.json()
+    res = check_license_revocation_status(
+        str(body.get("license_key") or ""),
+        str(body.get("fingerprint") or ""),
+    )
+    if not res.get("active", True):
+        raise HTTPException(status_code=403, detail=res.get("reason") or "License revoked.")
+    return res
+
+
+@app.post("/api/license/heartbeat")
+async def owner_heartbeat(request: Request):
+    body = await request.json()
+    res = record_license_usage(
+        str(body.get("license_key") or ""),
+        fingerprint=str(body.get("fingerprint") or ""),
+        client_ip=_client_ip(request),
+        delta_seconds=int(body.get("delta_seconds") or 60),
+        rendered=bool(body.get("rendered", False)),
+    )
+    if not res.get("active", True):
+        raise HTTPException(status_code=403, detail=res.get("reason") or "License revoked.")
+    return res
+
+
+@app.get("/api/app/latest")
+async def owner_app_latest():
+    snap = admin_dashboard_snapshot()
+    st = snap.get("settings") or {}
+    ru = st.get("release_urls") or {}
+    return {
+        "version": st.get("app_version") or "1.0.0",
+        "release_notes": st.get("release_notes") or "",
+        "github_repo": st.get("github_repo") or "Danaemisdan/AI-editor",
+        "github_branch": st.get("github_branch") or "main",
+        "download_urls": ru,
+    }
 
 
 @app.get("/api/admin/dashboard")
@@ -134,5 +215,6 @@ async def update_settings(request: Request):
         release_notes=body.get("release_notes"),
         github_repo=body.get("github_repo"),
         github_branch=body.get("github_branch"),
+        private_templates_url=body.get("private_templates_url"),
     )
     return {"status": "ok", "settings": st}

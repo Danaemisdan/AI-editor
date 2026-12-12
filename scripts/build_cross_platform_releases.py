@@ -86,9 +86,10 @@ def _prepare_stage(stage_dir: str) -> None:
 
     data_dst = os.path.join(stage_dir, "data")
     os.makedirs(data_dst, exist_ok=True)
-    cat_src = os.path.join("data", "store_catalog.json")
-    if os.path.exists(cat_src):
-        shutil.copy2(cat_src, os.path.join(data_dst, "store_catalog.json"))
+    for stale in ("editor_templates.json", "licensing_db.json", "store_orders.json", "activated_licenses.json", "activated_licenses.enc", "templates_vault.enc"):
+        sp = os.path.join(data_dst, stale)
+        if os.path.exists(sp):
+            os.remove(sp)
 
     _stage_common_vision_whisper(stage_dir)
 
@@ -138,7 +139,7 @@ def _targz_dir(src_dir: str, tgz_path: str, extra_files: list = None) -> None:
 
 def build_all_releases() -> None:
     os.makedirs(RELEASES_DIR, exist_ok=True)
-    build_protected_release(use_pyarmor=False)
+    build_protected_release(use_pyarmor=False, sealed_buyer=True)
 
     stage = os.path.abspath(os.path.join("temp", "release_stage_one"))
     _prepare_stage(stage)

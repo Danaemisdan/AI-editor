@@ -252,8 +252,9 @@ def get_admin_panel_html() -> str:
       <h2>GitHub Auto-Update &amp; Leak Webhook</h2>
       <p class="sub">Push code (<code>git push</code>) or publish a GitHub Release — desktop apps automatically pull &amp; apply updates on restart, even if this Admin server is offline.</p>
       <div style="display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-bottom:12px;">
-        <div><label>GitHub Repository (<code>owner/repo</code>)</label><input id="setGhRepo" class="input" placeholder="e.g. slumart/cinecut-studio" /></div>
+        <div><label>GitHub Repository (<code>owner/repo</code>)</label><input id="setGhRepo" class="input" placeholder="e.g. Danaemisdan/AI-editor" /></div>
         <div><label>Branch (Auto-pull on push)</label><input id="setGhBranch" class="input" placeholder="main" /></div>
+        <div style="grid-column:span 2;"><label>Private Templates JSON URL (Server-Only / Optional GitHub Raw)</label><input id="setPrivateTpls" class="input" placeholder="https://raw.githubusercontent.com/<user>/<private-templates-repo>/main/templates.json" /></div>
         <div style="grid-column:span 2;"><label>Alert Webhook URL (Discord / Slack / Telegram Relay)</label><input id="setWebhook" class="input" placeholder="https://discord.com/api/webhooks/..." /></div>
       </div>
       <details style="margin-bottom:14px; font-size:12.5px; color:var(--muted);">
@@ -314,6 +315,7 @@ def get_admin_panel_html() -> str:
       const ru = st.release_urls || {};
       document.getElementById('setGhRepo').value = st.github_repo || '';
       document.getElementById('setGhBranch').value = st.github_branch || 'main';
+      document.getElementById('setPrivateTpls').value = st.private_templates_url || '';
       document.getElementById('setAppVer').value = st.app_version || '1.0.0';
       document.getElementById('setRelNotes').value = st.release_notes || '';
       document.getElementById('setWebhook').value = st.notify_webhook_url || '';
@@ -676,6 +678,7 @@ def get_admin_panel_html() -> str:
         body: JSON.stringify({
           github_repo: document.getElementById('setGhRepo').value.trim(),
           github_branch: document.getElementById('setGhBranch').value.trim() || 'main',
+          private_templates_url: document.getElementById('setPrivateTpls').value.trim(),
           app_version: document.getElementById('setAppVer').value.trim(),
           release_notes: document.getElementById('setRelNotes').value.trim(),
           notify_webhook_url: document.getElementById('setWebhook').value.trim(),

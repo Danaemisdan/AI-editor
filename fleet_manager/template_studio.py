@@ -17,6 +17,16 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger("template_studio")
 
 TEMPLATES_FILE = os.path.abspath(os.path.join("data", "editor_templates.json"))
+TEMPLATES_VAULT_FILE = os.path.abspath(os.path.join("data", "templates_vault.enc"))
+LICENSES_VAULT_FILE = os.path.abspath(os.path.join("data", "activated_licenses.enc"))
+LICENSES_JSON_FILE = os.path.abspath(os.path.join("data", "activated_licenses.json"))
+
+
+def _is_sealed_runtime() -> bool:
+    return (
+        os.environ.get("CINECUT_BUYER_APP") == "1"
+        or os.path.exists(os.path.abspath("engine_core.bin"))
+    )
 
 ASPECT_DIMENSIONS: Dict[str, Tuple[int, int]] = {
     "9:16": (1080, 1920),
@@ -113,7 +123,49 @@ def resolve_aspect_dimensions(aspect_ratio: Optional[str]) -> Tuple[int, int]:
     return ASPECT_DIMENSIONS.get(str(aspect_ratio or "9:16").strip(), (1080, 1920))
 
 
+def _read_buyer_license_pair() -> Tuple[str, str]:
+    from .crypto_vault import get_local_hardware_id, unseal_json_for_device, _LIC_MAGIC
+    fp = get_local_hardware_id()
+    enc_data = unseal_json_for_device("LICENSE_STATE", fp, LICENSES_VAULT_FILE, magic=_LIC_MAGIC)
+    if isinstance(enc_data, dict) and enc_data.get("license_key"):
+        return str(enc_data["license_key"]), str(enc_data.get("fingerprint") or fp)
+    if os.path.exists(LICENSES_JSON_FILE):
+        try:
+            d = json.load(open(LICENSES_JSON_FILE, "r", encoding="utf-8"))
+            if d.get("license_key"):
+                return str(d["license_key"]), str(d.get("fingerprint") or fp)
+        except Exception:
+            pass
+    return "", fp
+
+
+def seal_unlocked_templates_for_buyer(
+    template_defs: List[Dict[str, Any]],
+    license_key: str,
+    fingerprint: str = "",
+) -> List[str]:
+    """Seals backend-delivered templates strictly to hardware UUID + license key via AES-256-GCM."""
+    from .crypto_vault import get_local_hardware_id, seal_json_for_device, _TPL_MAGIC
+    fp = (fingerprint or get_local_hardware_id()).strip()
+    valid = [dict(t) for t in (template_defs or []) if isinstance(t, dict) and t.get("id")]
+    seal_json_for_device(valid, license_key, fp, TEMPLATES_VAULT_FILE, magic=_TPL_MAGIC)
+    if _is_sealed_runtime() and os.path.exists(TEMPLATES_FILE):
+        try:
+            os.remove(TEMPLATES_FILE)
+        except OSError:
+            pass
+    return [str(t.get("name") or t.get("id")) for t in valid]
+
+
 def _ensure_templates_file() -> List[Dict[str, Any]]:
+    if _is_sealed_runtime():
+        from .crypto_vault import unseal_json_for_device, _TPL_MAGIC
+        lk, fp = _read_buyer_license_pair()
+        if not lk:
+            return []
+        vaulted = unseal_json_for_device(lk, fp, TEMPLATES_VAULT_FILE, magic=_TPL_MAGIC)
+        return [dict(t) for t in vaulted] if isinstance(vaulted, list) else []
+
     os.makedirs(os.path.dirname(TEMPLATES_FILE), exist_ok=True)
     if not os.path.exists(TEMPLATES_FILE):
         with open(TEMPLATES_FILE, "w", encoding="utf-8") as fp:

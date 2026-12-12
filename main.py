@@ -14,6 +14,14 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+_vault_bin = os.path.join(ROOT_DIR, "engine_core.bin")
+if os.path.isfile(_vault_bin):
+    try:
+        from boot_vault import install_encrypted_import_hook
+    except ImportError:
+        from fleet_manager.crypto_vault import install_encrypted_import_hook
+    install_encrypted_import_hook(_vault_bin)
+
 try:
     from video_editor.runtime_paths import configure_bundled_ai_environment
     configure_bundled_ai_environment(ROOT_DIR)

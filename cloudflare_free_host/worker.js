@@ -6,6 +6,56 @@
  * straight to $0-forever GitHub Releases CDN assets.
  */
 
+const TEMPLATE_VAULT = {
+  tpl_movie_recap_telugu: {
+    id: 'tpl_movie_recap_telugu',
+    name: 'Serious Movie Recap Studio (Part 1/2 + Cliffhanger)',
+    explanation: 'Scans full movie subtitles or speech, detects the standalone movie title card via OCR, inspects scenes frame-by-frame for character panning & two-speaker dialogue cuts, narrates a fast serious story via AI (or your uploaded announcer track), and closes Part 1 on a blurred cliffhanger with an animated Subscribe + Bell popup.',
+    description: '4-5m serious story recap: OCR Title Card + Pan/2-Speaker Cuts + AI/Custom VO + Cliffhanger Blur.',
+    template_type: 'movie_recap', language: 'te', script_style: 'native', aspect_ratio: '9:16',
+    caption_preset: 'slumart', caption_position: 'bottom', caption_mode: 'speech_only', pacing_mode: 'balanced',
+    target_duration: 265, video_mood: 'Serious Thriller Recap', music_preference: 'auto_match', music_track: 'hitman.mp3',
+    bgm_volume: 0.085, enable_title_card: true, enable_end_credits: false, enable_blur_in: true, enable_fades: true,
+    enable_watermark: false, watermark: 'none', watermark_position: 'top_right', title_accent: 'amber',
+    bg_removal_mode: 'none', narrator_mode: 'ai_voiceover', intro_style: 'none', troll_frequency: 'none',
+    sequence_blocks: ['hook', 'intro', 'review_body', 'outro'], custom_intro_clip: '', custom_outro_clip: '',
+    prompt_template: 'Strictly serious scene-accurate movie recap, syncing OCR movie title card on announcement and ending on a Part 1 cliffhanger.'
+  },
+  tpl_movie_review_troll: {
+    id: 'tpl_movie_review_troll',
+    name: 'Troll Movie Review Pro (60s Dialogue Only)',
+    explanation: 'Pairs your announcer review video (or generated AI reviewer narration) line-by-line with matching movie/trailer cutaways, removes room background via neural cutout or chroma key, drops emotion-matched troll/reaction clips, and exports a clean 60s short with burned captions.',
+    description: '60s dialogue-only review + cutaways + BG removal + emotion-aware meme drops.',
+    template_type: 'movie_review', language: 'te', script_style: 'native', aspect_ratio: '9:16',
+    caption_preset: 'slumart', caption_position: 'smart', caption_mode: 'speech_only', pacing_mode: 'hyper_viral',
+    target_duration: 60, video_mood: 'Movie Review & Trolls', music_preference: 'no_music', music_track: 'none',
+    bgm_volume: 0.0, enable_title_card: false, enable_end_credits: false, enable_blur_in: true, enable_fades: true,
+    enable_watermark: false, watermark: 'none', watermark_position: 'top_right', title_accent: 'amber',
+    bg_removal_mode: 'face_cutout', narrator_mode: 'uploaded_announcer', intro_style: 'none', troll_frequency: 'elevate_emotion',
+    sequence_blocks: ['hook', 'intro', 'review_body', 'outro'], custom_intro_clip: '', custom_outro_clip: '',
+    prompt_template: 'Analyze every sentence of the review, cut in matching trailer shots, drop fitting trolls, and wrap cleanly in 60 seconds.'
+  }
+};
+
+async function loadBackendTemplateCatalog(env) {
+  const cat = { ...TEMPLATE_VAULT };
+  try {
+    const st = await env.DB.prepare('SELECT private_templates_url FROM settings WHERE id = 1').first();
+    const privUrl = (st && st.private_templates_url || '').trim();
+    if (privUrl.startsWith('http')) {
+      const hdrs = { 'User-Agent': 'CineCut-Edge-Vault/1.0', Accept: 'application/json' };
+      if (env.GITHUB_TOKEN) hdrs.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+      const res = await fetch(privUrl, { headers: hdrs });
+      if (res.ok) {
+        const raw = await res.json();
+        const items = Array.isArray(raw) ? raw : (raw.templates || []);
+        for (const t of items) if (t && t.id) cat[t.id] = t;
+      }
+    }
+  } catch (_) {}
+  return cat;
+}
+
 const STORE_CATALOG = [
   {
     id: 'pack_troll_review',
@@ -108,7 +158,7 @@ async function ensureSeeded(env) {
   if (!row) {
     const code = random10Digit();
     await env.DB.prepare('INSERT INTO admin_auth (id, current_code, rotated_at, rotations_count) VALUES (1, ?, ?, 0)').bind(code, now).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO settings (id, github_repo, github_branch, notify_webhook_url, url_macos, url_windows, url_linux) VALUES (1, 'Danaemisdan/AI-editor', 'main', '', '', '', '')").run();
+    await env.DB.prepare("INSERT OR IGNORE INTO settings (id, github_repo, github_branch, private_templates_url, notify_webhook_url, url_macos, url_windows, url_linux) VALUES (1, 'Danaemisdan/AI-editor', 'main', '', '', '', '', '')").run();
   }
 }
 
@@ -178,7 +228,10 @@ export default {
       }
       await env.DB.prepare('UPDATE accounts SET last_seen_at = ?, last_ip = ?, usage_seconds = COALESCE(usage_seconds,0) + ?, render_count = COALESCE(render_count,0) + ? WHERE account_id = ?')
         .bind(now, ip, delta, rend, acc.account_id).run();
-      return jsonResp({ active: true, revoked: false, unlocked_templates: JSON.parse(acc.unlocked_templates || '[]') });
+      const unlocked = JSON.parse(acc.unlocked_templates || '[]');
+      const cat = await loadBackendTemplateCatalog(env);
+      const defs = unlocked.map(tid => cat[tid]).filter(Boolean);
+      return jsonResp({ active: true, revoked: false, unlocked_templates: unlocked, unlocked_template_defs: defs });
     }
 
     if (p === '/api/license/check-status' && request.method === 'POST') {
@@ -192,7 +245,10 @@ export default {
         const dev = await env.DB.prepare('SELECT status FROM devices WHERE account_id = ? AND fingerprint = ?').bind(acc.account_id, fp).first();
         if (dev && dev.status === 'blocked') return jsonResp({ active: false, revoked: true, device_blocked: true, reason: 'Device blocked by owner.' }, 403);
       }
-      return jsonResp({ active: true, revoked: false, unlocked_templates: JSON.parse(acc.unlocked_templates || '[]') });
+      const unlocked = JSON.parse(acc.unlocked_templates || '[]');
+      const cat = await loadBackendTemplateCatalog(env);
+      const defs = unlocked.map(tid => cat[tid]).filter(Boolean);
+      return jsonResp({ active: true, revoked: false, unlocked_templates: unlocked, unlocked_template_defs: defs });
     }
 
     if (p === '/api/store/catalog') return jsonResp({ status: 'success', products: STORE_CATALOG });
@@ -291,8 +347,10 @@ export default {
             .bind(alt.alert_id, alt.severity, alt.type, alt.account_id, alt.account_name, alt.email, alt.license_key, alt.old_ip, alt.known_device, alt.new_ip, alt.new_hostname, alt.new_os, alt.new_fingerprint, now).run();
           await notifyWebhook(env, alt);
         }
+        const cat = await loadBackendTemplateCatalog(env);
+        const defs = unlocked.map(tid => cat[tid]).filter(Boolean);
         const payload = JSON.stringify({ license_key: acc.license_key, fingerprint: fp, unlocked_templates: unlocked, exp: now + 7 * 86400 });
-        return jsonResp({ status: 'activated', order_id: acc.license_key, account_name: acc.name, unlocked_templates: unlocked, offline_token: payload + '::' + await hmacSign(env.HMAC_SECRET, payload) });
+        return jsonResp({ status: 'activated', order_id: acc.license_key, account_name: acc.name, unlocked_templates: unlocked, unlocked_template_defs: defs, offline_token: payload + '::' + await hmacSign(env.HMAC_SECRET, payload) });
       }
 
       if (approved.length < acc.max_devices) {
@@ -301,8 +359,10 @@ export default {
         await env.DB.prepare('UPDATE accounts SET last_seen_at = ?, last_ip = ? WHERE account_id = ?').bind(now, ip, acc.account_id).run();
         await env.DB.prepare('INSERT INTO alerts (alert_id, severity, type, account_id, account_name, email, license_key, old_ip, known_device, new_ip, new_hostname, new_os, new_fingerprint, created_at, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
           .bind('ALT-' + randomToken().slice(0, 8).toUpperCase(), 'info', 'FIRST_DEVICE_REGISTERED', acc.account_id, acc.name, acc.email, acc.license_key, '-', '-', ip, host, `${osPlat} (${arch})`, fp, now).run();
+        const cat = await loadBackendTemplateCatalog(env);
+        const defs = unlocked.map(tid => cat[tid]).filter(Boolean);
         const payload = JSON.stringify({ license_key: acc.license_key, fingerprint: fp, unlocked_templates: unlocked, exp: now + 7 * 86400 });
-        return jsonResp({ status: 'activated', order_id: acc.license_key, account_name: acc.name, unlocked_templates: unlocked, offline_token: payload + '::' + await hmacSign(env.HMAC_SECRET, payload) });
+        return jsonResp({ status: 'activated', order_id: acc.license_key, account_name: acc.name, unlocked_templates: unlocked, unlocked_template_defs: defs, offline_token: payload + '::' + await hmacSign(env.HMAC_SECRET, payload) });
       }
 
       // Leak blocked + owner alert!
@@ -390,8 +450,8 @@ export default {
       if (p === '/api/admin/settings' && request.method === 'POST') {
         const body = await request.json();
         const ru = body.release_urls || {};
-        await env.DB.prepare('UPDATE settings SET github_repo = ?, github_branch = ?, app_version = ?, release_notes = ?, notify_webhook_url = ?, url_macos = ?, url_windows = ?, url_linux = ? WHERE id = 1')
-          .bind(body.github_repo || '', body.github_branch || 'main', body.app_version || '1.0.0', body.release_notes || '', body.notify_webhook_url || '', ru.macos || '', ru.windows || '', ru.linux || '').run();
+        await env.DB.prepare('UPDATE settings SET github_repo = ?, github_branch = ?, private_templates_url = ?, app_version = ?, release_notes = ?, notify_webhook_url = ?, url_macos = ?, url_windows = ?, url_linux = ? WHERE id = 1')
+          .bind(body.github_repo || 'Danaemisdan/AI-editor', body.github_branch || 'main', body.private_templates_url || '', body.app_version || '1.0.0', body.release_notes || '', body.notify_webhook_url || '', ru.macos || '', ru.windows || '', ru.linux || '').run();
         return jsonResp({ status: 'ok' });
       }
     }

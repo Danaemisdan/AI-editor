@@ -21,7 +21,53 @@ from .admin_licensing import (
 CATALOG_FILE = os.path.abspath(os.path.join("data", "store_catalog.json"))
 ORDERS_FILE = os.path.abspath(os.path.join("data", "store_orders.json"))
 LICENSES_FILE = os.path.abspath(os.path.join("data", "activated_licenses.json"))
+LICENSES_VAULT_FILE = os.path.abspath(os.path.join("data", "activated_licenses.enc"))
 RELEASES_DIR = os.path.abspath(os.path.join("dist", "releases"))
+
+
+def save_buyer_license_record(act_data: Dict[str, Any], fingerprint: str = "") -> None:
+    """Stores buyer license strictly inside hardware-bound AES-256-GCM vault (plaintext JSON only in dev)."""
+    from .crypto_vault import get_local_hardware_id, seal_json_for_device, _LIC_MAGIC
+    from .template_studio import _is_sealed_runtime
+    fp = (fingerprint or get_local_hardware_id()).strip()
+    seal_json_for_device(act_data, "LICENSE_STATE", fp, LICENSES_VAULT_FILE, magic=_LIC_MAGIC)
+    if _is_sealed_runtime():
+        if os.path.exists(LICENSES_FILE):
+            try:
+                os.remove(LICENSES_FILE)
+            except OSError:
+                pass
+        return
+    os.makedirs(os.path.dirname(LICENSES_FILE), exist_ok=True)
+    with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
+        json.dump(act_data, lfp, indent=2)
+
+
+def load_buyer_license_record(fingerprint: str = "") -> Optional[Dict[str, Any]]:
+    from .crypto_vault import get_local_hardware_id, unseal_json_for_device, _LIC_MAGIC
+    from .template_studio import _is_sealed_runtime
+    fp = (fingerprint or get_local_hardware_id()).strip()
+    enc = unseal_json_for_device("LICENSE_STATE", fp, LICENSES_VAULT_FILE, magic=_LIC_MAGIC)
+    if isinstance(enc, dict) and enc.get("license_key"):
+        return enc
+    if not _is_sealed_runtime() and os.path.exists(LICENSES_FILE):
+        try:
+            d = json.load(open(LICENSES_FILE, "r", encoding="utf-8"))
+            if isinstance(d, dict) and d.get("license_key"):
+                return d
+        except Exception:
+            pass
+    return None
+
+
+def clear_buyer_license_record() -> None:
+    from .template_studio import TEMPLATES_VAULT_FILE
+    for p in (LICENSES_VAULT_FILE, LICENSES_FILE, TEMPLATES_VAULT_FILE):
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
 
 DEFAULT_CATALOG: List[Dict[str, Any]] = [
     {
@@ -264,13 +310,12 @@ def activate_license_in_studio(
         "offline_token": res.get("offline_token"),
         "activated_at": int(time.time()),
     }
-    os.makedirs(os.path.dirname(LICENSES_FILE), exist_ok=True)
-    with open(LICENSES_FILE, "w", encoding="utf-8") as fp:
-        json.dump(act_data, fp, indent=2)
+    save_buyer_license_record(act_data, fingerprint=fingerprint)
     return {
         "status": "activated",
         "order_id": res["license_key"],
         "templates": imported_names,
+        "unlocked_template_defs": res.get("unlocked_template_defs") or [],
         "offline_token": res.get("offline_token"),
     }
 

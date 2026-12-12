@@ -30,6 +30,61 @@ logger = logging.getLogger("admin_licensing")
 
 LICENSING_DB_FILE = os.path.abspath(os.path.join("data", "licensing_db.json"))
 ADMIN_CODE_FILE = os.path.abspath(os.path.join("logs", "admin_current_code.txt"))
+OWNER_LOCK_FILE = os.path.abspath(os.path.join("logs", "owner_laptop_lock.json"))
+
+
+def enforce_owner_local_laptop(client_ip: str = "127.0.0.1") -> None:
+    """Pins local Owner Admin strictly to loopback AND this laptop's motherboard hardware ID."""
+    ip_clean = (client_ip or "").strip().lower()
+    if ip_clean not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise PermissionError("Local Owner Admin is restricted to 127.0.0.1 loopback only.")
+    from .crypto_vault import get_local_hardware_id
+    cur_hw = get_local_hardware_id()
+    os.makedirs(os.path.dirname(OWNER_LOCK_FILE), exist_ok=True)
+    if not os.path.exists(OWNER_LOCK_FILE):
+        with open(OWNER_LOCK_FILE, "w", encoding="utf-8") as fp:
+            json.dump({"owner_hw_hash": cur_hw, "pinned_at": int(time.time())}, fp, indent=2)
+        try:
+            os.chmod(OWNER_LOCK_FILE, 0o600)
+        except OSError:
+            pass
+        return
+    try:
+        pinned = json.load(open(OWNER_LOCK_FILE, "r", encoding="utf-8")).get("owner_hw_hash", "")
+    except Exception:
+        pinned = ""
+    if pinned and not secrets.compare_digest(pinned, cur_hw):
+        raise PermissionError("Owner Admin denied: this laptop does not match the creator's hardware lock.")
+
+
+def fetch_backend_template_catalog(db: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+    """Merges built-in / server templates + optional Private GitHub Repo JSON using server-only token."""
+    catalog: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in UNLOCKABLE_TEMPLATES.items()}
+    try:
+        for t in list_templates():
+            if isinstance(t, dict) and t.get("id"):
+                catalog[t["id"]] = dict(t)
+    except Exception:
+        pass
+
+    st = (db or {}).get("settings") or {}
+    priv_url = str(st.get("private_templates_url") or "").strip()
+    if priv_url.startswith(("http://", "https://")):
+        hdrs = {"User-Agent": "CineCut-Backend-Vault/1.0", "Accept": "application/json"}
+        tok = (os.environ.get("CINECUT_PRIVATE_TEMPLATES_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if tok:
+            hdrs["Authorization"] = f"Bearer {tok}"
+        try:
+            req = urllib.request.Request(priv_url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=4.5) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            items = raw if isinstance(raw, list) else (raw.get("templates") or [])
+            for t in items:
+                if isinstance(t, dict) and t.get("id"):
+                    catalog[t["id"]] = dict(t)
+        except Exception as exc:
+            logger.debug(f"Private templates fetch skipped: {exc}")
+    return catalog
 
 
 def _new_10_digit_code() -> str:
@@ -63,6 +118,7 @@ def _default_db() -> Dict[str, Any]:
             "release_notes": "Initial CineCut Studio Desktop Release (All-AI Bundled)",
             "github_repo": "Danaemisdan/AI-editor",
             "github_branch": "main",
+            "private_templates_url": "",
             "notify_webhook_url": "",
             "release_urls": {
                 "macos": "",
@@ -339,12 +395,16 @@ def verify_and_bind_device(
             db["alerts"].insert(0, alert)
             _send_webhook_alert(db["settings"].get("notify_webhook_url", ""), alert)
         _save_db(db)
-        _sync_unlocked_templates_into_studio(account["unlocked_templates"])
+        unlocked_ids = account.get("unlocked_templates") or []
+        cat = fetch_backend_template_catalog(db)
+        defs = [cat[tid] for tid in unlocked_ids if tid in cat]
+        _sync_unlocked_templates_into_studio(unlocked_ids, license_key=account["license_key"], fingerprint=fp_clean, template_defs=defs)
         return True, {
             "account_name": account["name"],
             "email": account["email"],
             "license_key": account["license_key"],
-            "unlocked_templates": account["unlocked_templates"],
+            "unlocked_templates": unlocked_ids,
+            "unlocked_template_defs": defs,
             "offline_token": sign_offline_token(db, account, fp_clean),
         }
 
@@ -382,12 +442,16 @@ def verify_and_bind_device(
         }
         db["alerts"].insert(0, alert)
         _save_db(db)
-        _sync_unlocked_templates_into_studio(account["unlocked_templates"])
+        unlocked_ids = account.get("unlocked_templates") or []
+        cat = fetch_backend_template_catalog(db)
+        defs = [cat[tid] for tid in unlocked_ids if tid in cat]
+        _sync_unlocked_templates_into_studio(unlocked_ids, license_key=account["license_key"], fingerprint=fp_clean, template_defs=defs)
         return True, {
             "account_name": account["name"],
             "email": account["email"],
             "license_key": account["license_key"],
-            "unlocked_templates": account["unlocked_templates"],
+            "unlocked_templates": unlocked_ids,
+            "unlocked_template_defs": defs,
             "offline_token": sign_offline_token(db, account, fp_clean),
         }
 
@@ -433,20 +497,34 @@ def verify_and_bind_device(
     }
 
 
-def _sync_unlocked_templates_into_studio(template_ids: List[str]) -> List[str]:
-    """Unlocks licensed templates into data/editor_templates.json cleanly."""
+def _sync_unlocked_templates_into_studio(
+    template_ids: List[str],
+    license_key: str = "",
+    fingerprint: str = "",
+    template_defs: Optional[List[Dict[str, Any]]] = None,
+) -> List[str]:
+    """Seals backend-delivered templates to hardware AES-256-GCM vault (or syncs dev JSON)."""
+    from .template_studio import _is_sealed_runtime, seal_unlocked_templates_for_buyer
+    defs = [dict(d) for d in (template_defs or []) if isinstance(d, dict) and d.get("id")]
+    if not defs:
+        for tid in (template_ids or []):
+            if tid in UNLOCKABLE_TEMPLATES:
+                defs.append(dict(UNLOCKABLE_TEMPLATES[tid]))
+    if _is_sealed_runtime() or (license_key and fingerprint):
+        names = seal_unlocked_templates_for_buyer(defs, license_key or "LOCAL_DEV", fingerprint)
+        if _is_sealed_runtime():
+            return names
     current = list_templates()
     existing_ids = {t.get("id") for t in current}
     names: List[str] = []
     dirty = False
-    for tid in template_ids:
-        tpl_def = UNLOCKABLE_TEMPLATES.get(tid)
-        if tpl_def:
-            names.append(tpl_def["name"])
-            if tid not in existing_ids:
-                current.append(dict(tpl_def))
-                existing_ids.add(tid)
-                dirty = True
+    for tpl_def in defs:
+        tid = tpl_def["id"]
+        names.append(tpl_def.get("name", tid))
+        if tid not in existing_ids:
+            current.append(dict(tpl_def))
+            existing_ids.add(tid)
+            dirty = True
     if dirty:
         _save_templates_file(current)
     return names
@@ -548,12 +626,16 @@ def record_license_usage(
                         if client_ip:
                             dev["last_ip"] = client_ip
             _save_db(db)
+            unlocked_ids = acc.get("unlocked_templates", [])
+            cat = fetch_backend_template_catalog(db)
+            defs = [cat[tid] for tid in unlocked_ids if tid in cat]
             return {
                 "active": True,
                 "revoked": False,
                 "usage_seconds": acc.get("usage_seconds", 0),
                 "render_count": acc.get("render_count", 0),
-                "unlocked_templates": acc.get("unlocked_templates", []),
+                "unlocked_templates": unlocked_ids,
+                "unlocked_template_defs": defs,
             }
     return {"active": True, "revoked": False}
 
@@ -582,11 +664,15 @@ def check_license_revocation_status(license_key: str, fingerprint: str = "") -> 
                             "device_blocked": True,
                             "reason": "This device has been blocked by administrator.",
                         }
+            unlocked_ids = acc.get("unlocked_templates", [])
+            cat = fetch_backend_template_catalog(db)
+            defs = [cat[tid] for tid in unlocked_ids if tid in cat]
             return {
                 "active": True,
                 "revoked": False,
                 "device_blocked": False,
-                "unlocked_templates": acc.get("unlocked_templates", []),
+                "unlocked_templates": unlocked_ids,
+                "unlocked_template_defs": defs,
             }
     return {"active": True, "revoked": False, "device_blocked": False, "reason": "Offline/standalone key"}
 
@@ -626,6 +712,7 @@ def admin_update_settings(
     release_notes: Optional[str] = None,
     github_repo: Optional[str] = None,
     github_branch: Optional[str] = None,
+    private_templates_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     db = _load_db()
     st = db.setdefault("settings", {})
@@ -639,6 +726,8 @@ def admin_update_settings(
         st["github_repo"] = github_repo.strip().strip("/").removeprefix("https://github.com/").removesuffix(".git")
     if github_branch is not None and github_branch.strip():
         st["github_branch"] = github_branch.strip()[:80]
+    if private_templates_url is not None:
+        st["private_templates_url"] = private_templates_url.strip()
     if isinstance(release_urls, dict):
         ru = st.setdefault("release_urls", {})
         for k in ("macos", "windows", "linux"):

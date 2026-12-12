@@ -2429,17 +2429,22 @@ async def api_license_verify(request: Request):
         try:
             with urllib.request.urlopen(req_r, timeout=10) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            names = _sync_unlocked_templates_into_studio(data.get("unlocked_templates") or [])
-            os.makedirs(os.path.dirname(LICENSES_FILE), exist_ok=True)
-            with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
-                json.dump({
-                    "license_key": data.get("order_id"),
-                    "account_name": data.get("account_name"),
-                    "fingerprint": fp_in,
-                    "offline_token": data.get("offline_token"),
-                    "activated_at": int(time.time()),
-                }, lfp, indent=2)
-            return {"status": "activated", "order_id": data.get("order_id"), "templates": names}
+            from .storefront import save_buyer_license_record
+            from .template_studio import seal_unlocked_templates_for_buyer
+            lic_key = str(data.get("order_id") or "")
+            defs = data.get("unlocked_template_defs") or []
+            if defs:
+                names = seal_unlocked_templates_for_buyer(defs, lic_key, fp_in)
+            else:
+                names = _sync_unlocked_templates_into_studio(data.get("unlocked_templates") or [], license_key=lic_key, fingerprint=fp_in)
+            save_buyer_license_record({
+                "license_key": lic_key,
+                "account_name": data.get("account_name"),
+                "fingerprint": fp_in,
+                "offline_token": data.get("offline_token"),
+                "activated_at": int(time.time()),
+            }, fingerprint=fp_in)
+            return {"status": "activated", "order_id": lic_key, "templates": names}
         except urllib.error.HTTPError as he:
             try:
                 err_d = json.loads(he.read().decode("utf-8")).get("detail", str(he))
@@ -2466,19 +2471,15 @@ async def api_license_verify(request: Request):
 
 def _evaluate_studio_license(fp_req: str = "") -> Dict[str, Any]:
     """
-    Validates local hardware-bound license AND checks revocation status online when reachable.
+    Validates encrypted hardware-bound license vault AND checks revocation status online when reachable.
     If Admin / License server is down/unreachable, FAILS OPEN for valid non-revoked buyers;
-    if explicitly revoked or blocked, locks Studio immediately.
+    if explicitly revoked or blocked, seals revocation state and locks Studio immediately.
     """
-    from .storefront import LICENSES_FILE
-    from .admin_licensing import check_license_revocation_status, _sync_unlocked_templates_into_studio
+    from .storefront import load_buyer_license_record, save_buyer_license_record
+    from .template_studio import seal_unlocked_templates_for_buyer
 
-    if not os.path.exists(LICENSES_FILE):
-        return {"licensed": False}
-    try:
-        with open(LICENSES_FILE, "r", encoding="utf-8") as fp:
-            data = json.load(fp)
-    except Exception:
+    data = load_buyer_license_record(fp_req)
+    if not data:
         return {"licensed": False}
 
     if data.get("revoked"):
@@ -2507,33 +2508,33 @@ def _evaluate_studio_license(fp_req: str = "") -> Dict[str, Any]:
                 reason = st.get("reason") or "License revoked or blocked by administrator."
                 data["revoked"] = True
                 data["revoked_reason"] = reason
-                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
-                    json.dump(data, lfp, indent=2)
+                save_buyer_license_record(data, fingerprint=effective_fp)
                 return {"licensed": False, "revoked": True, "reason": reason}
-            if st.get("unlocked_templates"):
-                _sync_unlocked_templates_into_studio(st["unlocked_templates"])
+            defs = st.get("unlocked_template_defs") or []
+            if defs:
+                seal_unlocked_templates_for_buyer(defs, lic_key, effective_fp)
+            elif st.get("unlocked_templates"):
+                from .admin_licensing import _sync_unlocked_templates_into_studio
+                _sync_unlocked_templates_into_studio(st["unlocked_templates"], license_key=lic_key, fingerprint=effective_fp)
         except urllib.error.HTTPError as he:
             if he.code in (401, 403):
                 reason = "License revoked or device blocked by administrator."
                 data["revoked"] = True
                 data["revoked_reason"] = reason
-                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
-                    json.dump(data, lfp, indent=2)
+                save_buyer_license_record(data, fingerprint=effective_fp)
                 return {"licensed": False, "revoked": True, "reason": reason}
-            # 5xx / backend outage -> fail-open so paid buyers stay unlocked!
             data["offline_grace"] = True
         except Exception:
-            # Connection refused / offline / admin backend down -> fail-open cleanly!
             data["offline_grace"] = True
     else:
         try:
+            from .admin_licensing import check_license_revocation_status
             st = check_license_revocation_status(lic_key, effective_fp)
             if not st.get("active", True):
                 reason = st.get("reason") or "License revoked by administrator."
                 data["revoked"] = True
                 data["revoked_reason"] = reason
-                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
-                    json.dump(data, lfp, indent=2)
+                save_buyer_license_record(data, fingerprint=effective_fp)
                 return {"licensed": False, "revoked": True, "reason": reason}
         except Exception:
             data["offline_grace"] = True
@@ -2557,20 +2558,17 @@ async def api_license_check_status(request: Request):
 @app.post("/api/license/heartbeat")
 async def api_license_heartbeat(request: Request):
     """Logs active studio usage duration & periodically checks revocation (fails open if backend is down)."""
-    from .storefront import LICENSES_FILE
-    from .admin_licensing import record_license_usage, _sync_unlocked_templates_into_studio
+    from .storefront import load_buyer_license_record, save_buyer_license_record
+    from .template_studio import seal_unlocked_templates_for_buyer
     body = await request.json()
     delta = int(body.get("delta_seconds") or 60)
     rendered = bool(body.get("rendered", False))
     fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or str(body.get("fingerprint") or request.headers.get("x-device-fingerprint") or "")
     lic_key = str(body.get("license_key") or "").strip()
 
-    if not lic_key and os.path.exists(LICENSES_FILE):
-        try:
-            with open(LICENSES_FILE, "r", encoding="utf-8") as fp:
-                lic_key = str(json.load(fp).get("license_key") or "")
-        except Exception:
-            pass
+    saved_rec = load_buyer_license_record(fp_req) or {}
+    if not lic_key:
+        lic_key = str(saved_rec.get("license_key") or "")
     if not lic_key:
         return {"licensed": False}
 
@@ -2588,37 +2586,37 @@ async def api_license_heartbeat(request: Request):
             req_r = urllib.request.Request(f"{remote}/api/license/heartbeat", data=payload, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req_r, timeout=3.5) as resp:
                 st = json.loads(resp.read().decode("utf-8"))
-            if st.get("unlocked_templates"):
-                _sync_unlocked_templates_into_studio(st["unlocked_templates"])
+            defs = st.get("unlocked_template_defs") or []
+            if defs:
+                seal_unlocked_templates_for_buyer(defs, lic_key, fp_req)
+            elif st.get("unlocked_templates"):
+                from .admin_licensing import _sync_unlocked_templates_into_studio
+                _sync_unlocked_templates_into_studio(st["unlocked_templates"], license_key=lic_key, fingerprint=fp_req)
             return {"licensed": True, **st}
         except urllib.error.HTTPError as he:
             if he.code in (401, 403):
-                if os.path.exists(LICENSES_FILE):
-                    try:
-                        d = json.load(open(LICENSES_FILE, "r", encoding="utf-8"))
-                        d["revoked"] = True
-                        d["revoked_reason"] = "License revoked or device blocked by administrator."
-                        json.dump(d, open(LICENSES_FILE, "w", encoding="utf-8"), indent=2)
-                    except Exception:
-                        pass
+                if saved_rec:
+                    saved_rec["revoked"] = True
+                    saved_rec["revoked_reason"] = "License revoked or device blocked by administrator."
+                    save_buyer_license_record(saved_rec, fingerprint=fp_req)
                 raise HTTPException(status_code=403, detail="License revoked or blocked by administrator.")
             return {"licensed": True, "offline_grace": True}
         except Exception:
             return {"licensed": True, "offline_grace": True}
 
+    from .admin_licensing import record_license_usage, _sync_unlocked_templates_into_studio
     res = record_license_usage(lic_key, fingerprint=fp_req, client_ip=_extract_client_ip(request), delta_seconds=delta, rendered=rendered)
     if not res.get("active", True):
-        if os.path.exists(LICENSES_FILE):
-            try:
-                d = json.load(open(LICENSES_FILE, "r", encoding="utf-8"))
-                d["revoked"] = True
-                d["revoked_reason"] = res.get("reason") or "License revoked."
-                json.dump(d, open(LICENSES_FILE, "w", encoding="utf-8"), indent=2)
-            except Exception:
-                pass
+        if saved_rec:
+            saved_rec["revoked"] = True
+            saved_rec["revoked_reason"] = res.get("reason") or "License revoked."
+            save_buyer_license_record(saved_rec, fingerprint=fp_req)
         raise HTTPException(status_code=403, detail=res.get("reason") or "License revoked.")
-    if res.get("unlocked_templates"):
-        _sync_unlocked_templates_into_studio(res["unlocked_templates"])
+    defs = res.get("unlocked_template_defs") or []
+    if defs:
+        seal_unlocked_templates_for_buyer(defs, lic_key, fp_req)
+    elif res.get("unlocked_templates"):
+        _sync_unlocked_templates_into_studio(res["unlocked_templates"], license_key=lic_key, fingerprint=fp_req)
     return {"licensed": True, **res}
 
 
@@ -2630,12 +2628,8 @@ async def api_license_status(request: Request):
 
 @app.post("/api/license/logout")
 async def api_license_logout():
-    from .storefront import LICENSES_FILE
-    if os.path.exists(LICENSES_FILE):
-        try:
-            os.remove(LICENSES_FILE)
-        except OSError:
-            pass
+    from .storefront import clear_buyer_license_record
+    clear_buyer_license_record()
     return {"status": "logged_out"}
 
 
@@ -2668,13 +2662,19 @@ def _require_studio_access(request: Request) -> None:
         )
 
 
-def _guard_admin_surface() -> None:
-    if os.environ.get("CINECUT_BUYER_APP") == "1":
+def _guard_admin_surface(request: Optional[Request] = None) -> None:
+    if os.environ.get("CINECUT_BUYER_APP") == "1" or os.path.exists(os.path.abspath("engine_core.bin")):
         raise HTTPException(status_code=404, detail="Not Found")
+    if request is not None:
+        from .admin_licensing import enforce_owner_local_laptop
+        try:
+            enforce_owner_local_laptop(_extract_client_ip(request))
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
 
 
 def _require_admin(request: Request) -> None:
-    _guard_admin_surface()
+    _guard_admin_surface(request)
     from .admin_licensing import validate_admin_token
     tok = request.headers.get("x-admin-token") or ""
     if not validate_admin_token(tok):
@@ -2682,8 +2682,8 @@ def _require_admin(request: Request) -> None:
 
 
 @app.get("/admin", response_class=HTMLResponse)
-async def serve_admin_panel():
-    _guard_admin_surface()
+async def serve_admin_panel(request: Request):
+    _guard_admin_surface(request)
     from .admin_page import get_admin_panel_html
     from .admin_licensing import get_current_admin_code_for_banner
     get_current_admin_code_for_banner()
@@ -2692,7 +2692,7 @@ async def serve_admin_panel():
 
 @app.post("/api/admin/login")
 async def api_admin_login(request: Request):
-    _guard_admin_surface()
+    _guard_admin_surface(request)
     from .admin_licensing import verify_and_rotate_admin_code
     body = await request.json()
     res = verify_and_rotate_admin_code(str(body.get("code") or ""), client_ip=_extract_client_ip(request))
@@ -2786,6 +2786,7 @@ async def api_admin_settings(request: Request):
         release_notes=body.get("release_notes"),
         github_repo=body.get("github_repo"),
         github_branch=body.get("github_branch"),
+        private_templates_url=body.get("private_templates_url"),
     )
     return {"status": "ok", "settings": st}
 
