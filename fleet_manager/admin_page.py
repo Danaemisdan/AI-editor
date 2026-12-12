@@ -214,7 +214,7 @@ def get_admin_panel_html() -> str:
         </div>
         <button class="btn btn-sm" onclick="clearUserFilters()">Reset Filters</button>
       </div>
-      <div style="display:grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr 1fr; gap:8px; margin-bottom:14px;">
+      <div style="display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:14px;">
         <input id="userSearchInput" class="input" placeholder="Search name, email, key, PIN, IP, laptop..." oninput="renderAccountsTable()" />
         <select id="userStatusFilter" class="input" onchange="renderAccountsTable()">
           <option value="all">All Statuses</option>
