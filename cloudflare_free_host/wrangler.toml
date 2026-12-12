@@ -1,0 +1,8 @@
+name = "cinecut-studio-cloud"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cinecut_licensing"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

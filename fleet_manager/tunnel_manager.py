@@ -181,6 +181,9 @@ class TunnelManager:
                             os.makedirs(os.path.dirname(dist_apk), exist_ok=True)
                             shutil.copyfile(built_apk, dist_apk)
                             shutil.copyfile(built_apk, assets_apk)
+                            static_apk = os.path.abspath("fleet_manager/static/SlumArtFleetAgent.apk")
+                            if os.path.exists(os.path.dirname(static_apk)):
+                                shutil.copyfile(built_apk, static_apk)
                             logger.info(f"Re-baked SlumArtFleetAgent.apk with default URL: {new_ws_url}")
                 except Exception as ex:
                     logger.error(f"Error rebuilding APK: {ex}")

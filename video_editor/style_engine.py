@@ -23,8 +23,8 @@ class StyleEngine:
         self.color_grade = cfg.get("color_grade", "eq=contrast=1.14:saturation=1.35:brightness=0.01,unsharp=5:5:0.8:5:5:0.0")
         self.bgm_volume = float(cfg.get("bgm_volume", 0.15))
         self.duck_ratio = float(cfg.get("duck_ratio", 6.5))
-        self.target_width = 1080
-        self.target_height = 1920
+        self.target_width = int(cfg.get("target_width", 1080))
+        self.target_height = int(cfg.get("target_height", 1920))
 
     def has_audio_stream(self, video_path: str) -> bool:
         cmd = [
@@ -95,7 +95,13 @@ class StyleEngine:
         watermark_position: str = "top_right",
         watermark_width: int = 280,
         watermark_motion: str = "ai_adaptive",
-        sfx_cues: Optional[List[Dict[str, Any]]] = None
+        sfx_cues: Optional[List[Dict[str, Any]]] = None,
+        intro_splash_duration: float = 0.0,
+        logo_fade_in: float = 1.0,
+        logo_fade_out: float = 0.6,
+        logo_delay: float = 0.25,
+        bgm_volume: Optional[float] = None,
+        voice_audio_path: Optional[str] = None
     ) -> str:
         """
         Renders complete production-grade short with cinematic transitions,
@@ -103,18 +109,26 @@ class StyleEngine:
         """
         duration = self.get_video_duration(input_video)
         fade_out_start = max(0.1, duration - 0.5)
-        has_voice_audio = self.has_audio_stream(input_video)
+        use_isolated_voice = bool(voice_audio_path and os.path.exists(voice_audio_path))
+        has_voice_audio = use_isolated_voice or self.has_audio_stream(input_video)
 
-        # Smart Music Detection: If footage already contains active loud soundtrack, skip adding BGM
-        if detect_existing_music and music_track and os.path.exists(music_track) and has_voice_audio:
+        # Smart Music Guard: Only skip BGM if source is wall-to-wall clipped music (> -10.5 dB) and stems weren't separated
+        if detect_existing_music and not use_isolated_voice and music_track and os.path.exists(music_track) and has_voice_audio:
             mean_vol, _ = self.detect_audio_level(input_video)
-            if mean_vol > -24.0:
-                logger.info(f"Existing soundtrack detected in source footage ({mean_vol:.1f} dB). Skipping background music overlay.")
+            if mean_vol > -10.5:
+                logger.info(f"Extremely loud embedded soundtrack detected ({mean_vol:.1f} dB). Skipping background music overlay.")
                 music_track = None
 
         # Build FFmpeg command inputs
         cmd = ["ffmpeg", "-y", "-i", input_video]
         total_inputs = 1
+
+        # Optional isolated dialogue vocal stem (replaces raw video audio so original music is discarded cleanly)
+        voice_stream = "[0:a]"
+        if use_isolated_voice:
+            cmd.extend(["-i", voice_audio_path])
+            voice_stream = f"[{total_inputs}:a]"
+            total_inputs += 1
         
         # Input 1: Background Music (if specified)
         has_music = music_track and os.path.exists(music_track)
@@ -124,11 +138,11 @@ class StyleEngine:
             music_idx = total_inputs
             total_inputs += 1
 
-        # Input 2: Watermark / Logo (if specified)
+        # Input 2: Watermark / Logo (looped so time-based alpha fade-in/fade-out works cleanly)
         has_watermark = watermark_path and os.path.exists(watermark_path) and enable_watermark
         watermark_idx = -1
         if has_watermark:
-            cmd.extend(["-i", watermark_path])
+            cmd.extend(["-loop", "1", "-framerate", "30", "-t", f"{duration:.2f}", "-i", watermark_path])
             watermark_idx = total_inputs
             total_inputs += 1
 
@@ -172,7 +186,7 @@ class StyleEngine:
             escaped_sub = ass_subtitle_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
             v_filters.append(f"ass='{escaped_sub}'")
 
-        if is_landscape:
+        if is_landscape and self.target_height > self.target_width:
             filter_chains.append(
                 f"[0:v]split[bg][fg];"
                 f"[bg]scale={self.target_width}:{self.target_height}:force_original_aspect_ratio=increase,"
@@ -217,32 +231,49 @@ class StyleEngine:
 
             motion_mode = str(watermark_motion or "ai_adaptive").lower()
 
-            if motion_mode == "static":
+            if motion_mode in ("static", "fade_in"):
                 overlay_opts = f"x='{base_x}':y='{base_y}'"
             elif motion_mode == "drift":
                 # Subtle organic cinematic sinusoidal drift (+-12px horizontal, +-8px vertical)
                 overlay_opts = f"x='{base_x}+sin(t*1.2)*12':y='{base_y}+cos(t*0.9)*8'"
             elif motion_mode == "interval_hop":
-                # Watermark shifts corners periodically every 5 seconds (moving every few frames/seconds)
+                # Watermark shifts corners periodically every 5 seconds
                 overlay_opts = f"x='if(lt(mod(t,10),5),{base_x},{alt_x})':y='{base_y}'"
             elif motion_mode == "pulse_reveal":
-                # Subtle periodic fade / reveal (shows for 5 seconds every 8 seconds)
-                overlay_opts = f"x='{base_x}':y='{base_y}':enable='lt(mod(t,8),5)'"
+                # Smooth corner hold with gentle fade-in and fade-out lifecycle
+                overlay_opts = f"x='{base_x}':y='{base_y}'"
             else:  # ai_adaptive (default)
-                # Combines AI cut-aware/periodic corner alternation with organic floating drift
-                overlay_opts = f"x='if(lt(mod(t,12),6),{base_x},{alt_x})+sin(t*1.4)*10':y='{base_y}+cos(t*1.1)*6'"
+                # Combines cut-aware alternation with organic floating drift
+                overlay_opts = f"x='if(lt(mod(t,12),6),{base_x},{alt_x})+sin(t*1.1)*8':y='{base_y}+cos(t*0.85)*5'"
+
+            l_delay = max(0.0, float(logo_delay or 0.0))
+            l_fade_in = max(0.0, float(logo_fade_in or 0.0))
+            l_fade_out = max(0.0, float(logo_fade_out or 0.0))
+
+            logo_filters = [f"[{watermark_idx}:v]scale={wm_w}:-1", "format=rgba", "colorchannelmixer=aa=0.94"]
+            if l_fade_in > 0.05 and duration > (l_delay + l_fade_in + 0.2):
+                logo_filters.append(f"fade=t=in:st={l_delay:.2f}:d={l_fade_in:.2f}:alpha=1")
+            if l_fade_out > 0.05 and duration > (l_delay + l_fade_in + l_fade_out + 0.5):
+                wm_fade_out_st = max(l_delay + l_fade_in + 0.1, duration - l_fade_out)
+                logo_filters.append(f"fade=t=out:st={wm_fade_out_st:.2f}:d={l_fade_out:.2f}:alpha=1")
 
             filter_chains.append(
-                f"[{watermark_idx}:v]scale={wm_w}:-1,format=rgba,colorchannelmixer=aa=0.92[logo_scaled];"
-                f"{current_v}[logo_scaled]overlay={overlay_opts}[v_watermarked]"
+                f"{','.join(logo_filters)}[logo_scaled];"
+                f"{current_v}[logo_scaled]overlay={overlay_opts}:shortest=1:eof_action=pass[v_watermarked]"
             )
             current_v = "[v_watermarked]"
 
-        # 7. Audio Processing: Broadcast Sidechain Compression & Dynamic Mixing
+        # 7. Audio Processing: Broadcast Sidechain Compression, Spectral Vocal Pocket & Dynamic Mixing
         sfx_filters = []
         for s_idx, cue_time in valid_sfx:
             d_ms = max(0, int(cue_time * 1000))
-            sfx_filters.append(f"[{s_idx}:a]volume=0.85,adelay={d_ms}|{d_ms}[sfx_{s_idx}]")
+            sfx_filters.append(
+                f"[{s_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+                f"atrim=0:1.8,asetpts=PTS-STARTPTS,"
+                f"highpass=f=70,lowpass=f=8500,"
+                f"afade=t=in:st=0:d=0.04,afade=t=out:st=1.45:d=0.35,"
+                f"volume=0.25,adelay={d_ms}|{d_ms}[sfx_{s_idx}]"
+            )
 
         sfx_subchains = ";".join(sfx_filters) if sfx_filters else ""
 
@@ -250,52 +281,69 @@ class StyleEngine:
             m_start = max(0.0, float(music_start or 0.0))
             m_dur = float(music_duration) if music_duration and music_duration > 0 else duration
             m_end = min(duration, m_start + m_dur)
-            m_fadeout_st = max(0.1, m_end - 0.5)
+            m_fadeout_st = max(0.2, m_end - 1.1)
 
-            # Ensure BGM is balanced as background music (0.12 - 0.18 when dialogue present, 0.40 if silent)
-            target_bgm_vol = self.bgm_volume if has_voice_audio else 0.40
+            # Balanced music bed presence: expressive under gaps & reveals, cleanly ducked under dialogue
+            base_bgm = float(bgm_volume) if bgm_volume is not None else float(self.bgm_volume)
+            target_bgm_vol = base_bgm if has_voice_audio else max(0.40, base_bgm)
 
-            music_prep = f"[{music_idx}:a]volume={target_bgm_vol:.2f}"
+            if intro_splash_duration > 0.3:
+                intro_bloom_vol = min(0.42, target_bgm_vol * 1.25)
+                vol_expr = f"volume=eval=frame:volume='if(lt(t,{intro_splash_duration:.2f}),{intro_bloom_vol:.2f},{target_bgm_vol:.2f})'"
+            else:
+                vol_expr = f"volume={target_bgm_vol:.2f}"
+
+            music_steps = [
+                f"[{music_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo",
+                "loudnorm=I=-16:TP=-2.0:LRA=11",
+                "highpass=f=45",
+                "equalizer=f=1800:t=q:w=1.1:g=-3.5",
+                vol_expr,
+            ]
             if m_start > 0.05:
                 delay_ms = int(m_start * 1000)
-                music_prep += f",adelay={delay_ms}|{delay_ms}"
-            music_prep += f",afade=t=in:st={m_start:.2f}:d=0.5,afade=t=out:st={m_fadeout_st:.2f}:d=0.5[bgm_raw]"
+                music_steps.append(f"adelay={delay_ms}|{delay_ms}")
+            music_steps.append(f"afade=t=in:st={m_start:.2f}:d=0.85")
+            music_steps.append(f"afade=t=out:st={m_fadeout_st:.2f}:d=1.0[bgm_raw]")
+            music_prep = ",".join(music_steps)
 
             if has_voice_audio:
-                # True dynamic broadcast sidechain ducking:
-                # [0:a] is split: one stream is primary audio, second stream feeds the sidechain detector.
-                # When speech or foreground action is detected on [0:a], sidechaincompress smoothly
-                # drops BGM down by 14-20dB. During speech pauses, BGM swells up for dramatic emotional punch.
+                # Broadcast voice conditioning + sidechain compression:
+                # Dialogue is stabilized at -15 LUFS with warm vocal presence while music sits in the
+                # background pocket (~-3.5dB at 1.8kHz) and smoothly ducks 8-12dB during active speech,
+                # blooming back up seamlessly during breaths and visual reveals.
+                eff_ratio = max(3.5, min(6.5, float(self.duck_ratio)))
                 audio_chain = (
                     f"{music_prep};"
-                    f"[0:a]afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5,asplit=2[voice_main][voice_sc];"
-                    f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.07:ratio={self.duck_ratio:.1f}:attack=18:release=320:level_in=1[bgm_ducked];"
+                    f"{voice_stream}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+                    f"highpass=f=80,acompressor=threshold=-20dB:ratio=2.4:attack=12:release=140:makeup=1.6,"
+                    f"loudnorm=I=-15:TP=-1.5:LRA=9,"
+                    f"afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5,asplit=2[voice_main][voice_sc];"
+                    f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.035:ratio={eff_ratio:.1f}:attack=85:release=480:knee=4:level_in=1[bgm_ducked];"
                 )
                 if sfx_subchains:
                     audio_chain += f"{sfx_subchains};"
 
                 amix_inputs = "[voice_main][bgm_ducked]" + "".join(f"[sfx_{s_idx}]" for s_idx, _ in valid_sfx)
                 total_amix = 2 + len(valid_sfx)
-                # normalize=0 is critical so primary voice is NOT divided by N
-                audio_chain += f"{amix_inputs}amix=inputs={total_amix}:duration=first:dropout_transition=2:normalize=0[a_final]"
+                audio_chain += f"{amix_inputs}amix=inputs={total_amix}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95:attack=5:release=50[a_final]"
                 filter_chains.append(audio_chain)
                 current_a = "[a_final]"
             else:
-                # Video has no audio stream: BGM plays as primary score
                 audio_chain = f"{music_prep};"
                 if sfx_subchains:
                     audio_chain += f"{sfx_subchains};"
                     amix_inputs = "[bgm_raw]" + "".join(f"[sfx_{s_idx}]" for s_idx, _ in valid_sfx)
                     total_amix = 1 + len(valid_sfx)
-                    audio_chain += f"{amix_inputs}amix=inputs={total_amix}:duration=first:dropout_transition=2:normalize=0[a_final]"
+                    audio_chain += f"{amix_inputs}amix=inputs={total_amix}:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[a_final]"
                 else:
-                    audio_chain += "[bgm_raw]volume=1.0[a_final]"
+                    audio_chain += "[bgm_raw]alimiter=limit=0.95[a_final]"
                 filter_chains.append(audio_chain)
                 current_a = "[a_final]"
         else:
             if has_voice_audio:
                 if valid_sfx:
-                    audio_chain = f"[0:a]afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5[voice_faded];"
+                    audio_chain = f"{voice_stream}afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5[voice_faded];"
                     if sfx_subchains:
                         audio_chain += f"{sfx_subchains};"
                     amix_inputs = "[voice_faded]" + "".join(f"[sfx_{s_idx}]" for s_idx, _ in valid_sfx)
@@ -305,7 +353,7 @@ class StyleEngine:
                     current_a = "[a_final]"
                 else:
                     filter_chains.append(
-                        f"[0:a]afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5[a_final]"
+                        f"{voice_stream}afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out_start:.2f}:d=0.5[a_final]"
                     )
                     current_a = "[a_final]"
             else:
@@ -331,7 +379,7 @@ class StyleEngine:
             "-filter_complex", filter_complex_str,
             "-map", current_v,
             "-map", current_a,
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-c:a", "aac", "-b:a", "192k",
             "-t", f"{duration:.2f}",
             output_video

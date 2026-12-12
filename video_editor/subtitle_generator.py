@@ -20,44 +20,73 @@ logger = logging.getLogger(__name__)
 PRESETS = {
     "hormozi": {
         "font_name": "Impact",
-        "font_size": 52,
+        "font_size": 66,
         "primary_color": "&H00FFFFFF",    # White
-        "highlight_color": "&H0000FFFF",  # Vivid Yellow
+        "highlight_color": "&H0000E6FF",  # Vivid Yellow
         "outline_color": "&H00000000",    # Black
-        "outline_width": 4.5,
+        "outline_width": 5.0,
         "uppercase": True,
-        "words_per_batch": 2,
+        "words_per_batch": 3,
+    },
+    "slumart": {
+        "font_name": "Impact",
+        "font_size": 64,
+        "primary_color": "&H00FFFFFF",    # Crisp White
+        "highlight_color": "&H000BB9F5",  # Slum Art Amber Gold (#F5B90B)
+        "outline_color": "&H00000000",    # Deep Black outline
+        "outline_width": 5.0,
+        "uppercase": True,
+        "words_per_batch": 3,
     },
     "mrbeast": {
         "font_name": "Arial Black",
-        "font_size": 54,
+        "font_size": 64,
         "primary_color": "&H0000FFFF",    # Yellow
         "highlight_color": "&H00FFFF00",  # Vivid Cyan
         "outline_color": "&H00000000",    # Heavy Black
         "outline_width": 5.5,
         "uppercase": True,
-        "words_per_batch": 1,
+        "words_per_batch": 2,
     },
     "tiktok": {
         "font_name": "Helvetica Neue",
-        "font_size": 46,
+        "font_size": 56,
         "primary_color": "&H00FFFFFF",    # Pure White
         "highlight_color": "&H00F8BD38",  # Cyan highlight
         "outline_color": "&H00000000",
-        "outline_width": 3.0,
+        "outline_width": 3.5,
         "uppercase": False,
         "words_per_batch": 3,
     },
     "cinematic": {
         "font_name": "Futura",
-        "font_size": 42,
+        "font_size": 52,
         "primary_color": "&H00E4E4E7",    # Off-white
-        "highlight_color": "&H0081B910",  # Emerald
+        "highlight_color": "&H000B9EF5",  # Warm Amber
         "outline_color": "&H00000000",
-        "outline_width": 2.5,
-        "uppercase": True,
-        "words_per_batch": 3,
+        "outline_width": 3.5,
+        "uppercase": False,
+        "words_per_batch": 4,
     }
+}
+
+# Known ASR phonetic misrecognitions for Slum Art Foundation footage
+DOMAIN_WORD_FIXES = {
+    "yajora": "Ijora",
+    "adora": "Ijora",
+    "ijorabadiya": "Ijora Badia",
+    "badea": "Badia",
+    "badia": "Badia",
+    "slamat": "Slum Art",
+    "slomart": "Slum Art",
+    "anidenle": "Adenle",
+    "adenle": "Adenle",
+    "adenley": "Adenle",
+    "adetunwase": "Adetunwase",
+    "adetinoise": "Adetunwase",
+    "zayn": "Zain",
+    "asha": "Asher",
+    "2122": "222",
 }
 
 class SubtitleGenerator:
@@ -75,7 +104,79 @@ class SubtitleGenerator:
         self.outline_width = float(cfg.get("outline_width") or base_preset["outline_width"])
         self.uppercase = cfg.get("uppercase", base_preset.get("uppercase", True))
         self.position = cfg.get("position", "smart")  # "smart", "bottom", "top", "middle"
-        self.margin_v = int(cfg.get("margin_v", 260))
+        self.margin_v = int(cfg.get("margin_v", 350))
+
+    @staticmethod
+    def clean_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Applies lightweight domain proper-noun corrections and hyphen/contraction merging
+        to ASR word tokens while keeping original timestamps intact.
+        """
+        if not words:
+            return []
+        merged: List[Dict[str, Any]] = []
+        for raw_w in words:
+            w = dict(raw_w)
+            txt = w.get("word", "").strip()
+            if not txt:
+                continue
+            # Merge orphan leading hyphens/apostrophe fragments (e.g., "VOICE" + "-less" -> "VOICELESS", "it" + "'s" -> "it's")
+            if merged and (txt.startswith("-") or txt.startswith("'")):
+                prev = merged[-1]
+                frag = txt[1:] if txt.startswith("-") and prev["word"].lower().endswith(("voice", "life", "mind", "self")) else txt
+                if prev["word"].lower() == "co" and txt.startswith("-"):
+                    frag = txt
+                prev["word"] = prev["word"] + frag
+                prev["end"] = max(prev["end"], w.get("end", prev["end"]))
+                continue
+            merged.append(w)
+
+        cleaned = []
+        i = 0
+        n = len(merged)
+        while i < n:
+            w = dict(merged[i])
+            txt = w.get("word", "").strip()
+            low = txt.lower().strip(".,!?।|")
+            next_low = merged[i + 1].get("word", "").strip().lower().strip(".,!?।|") if i + 1 < n else ""
+            next2_low = merged[i + 2].get("word", "").strip().lower().strip(".,!?।|") if i + 2 < n else ""
+
+            if low == "my" and next_low == "freedom" and next2_low.startswith("day"):
+                w_end = merged[i + 2].get("end", w.get("end", 0.0))
+                cleaned.append({"word": "#MyFreedomDay", "start": w["start"], "end": w_end})
+                i += 3
+                continue
+            if low == "adit" and next_low == "nwase":
+                w_end = merged[i + 1].get("end", w.get("end", 0.0))
+                punct = "." if merged[i + 1].get("word", "").strip().endswith(".") else ""
+                cleaned.append({"word": f"Adetunwase{punct}", "start": w["start"], "end": w_end})
+                i += 2
+                continue
+            if low == "modern" and next_low == "disability":
+                w_end = merged[i + 1].get("end", w.get("end", 0.0))
+                cleaned.append({"word": "modern", "start": w["start"], "end": w["end"]})
+                cleaned.append({"word": "slavery", "start": merged[i + 1]["start"], "end": w_end})
+                i += 2
+                continue
+            if low == "sending" and next_low == "reporters":
+                w_end = merged[i + 1].get("end", w.get("end", 0.0))
+                cleaned.append({"word": "CNN", "start": w["start"], "end": w["end"]})
+                cleaned.append({"word": "reporters", "start": merged[i + 1]["start"], "end": w_end})
+                i += 2
+                continue
+            if low == "thank" and next_low == "for" and next2_low.startswith("themselves"):
+                w["word"] = "fend"
+                cleaned.append(w)
+                i += 1
+                continue
+            if low in DOMAIN_WORD_FIXES:
+                punct = ""
+                if txt and txt[-1] in ".,!?":
+                    punct = txt[-1]
+                w["word"] = DOMAIN_WORD_FIXES[low] + punct
+            cleaned.append(w)
+            i += 1
+        return cleaned
 
     @staticmethod
     def hex_to_ass_color(hex_str: str) -> str:
@@ -143,6 +244,117 @@ class SubtitleGenerator:
             cs = 99
         return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
+    @staticmethod
+    def resolve_indic_font_and_case(
+        sample_text: str,
+        requested_font: str,
+        requested_uppercase: bool,
+        language_hint: Optional[str] = None,
+    ) -> tuple[str, bool, bool]:
+        """
+        Ensures Telugu, Hindi (Devanagari), and Tamil scripts resolve to installed macOS/system fonts
+        (Kohinoor Telugu / Kohinoor Devanagari / Tamil Sangam MN) and preserves native casing.
+        Returns (effective_font, effective_uppercase, is_indic_script).
+        """
+        has_telugu = any("\u0c00" <= ch <= "\u0c7f" for ch in sample_text)
+        has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in sample_text)
+        has_tamil = any("\u0b80" <= ch <= "\u0bff" for ch in sample_text)
+        lang_l = (language_hint or "").strip().lower()
+
+        if has_telugu or (not has_devanagari and not has_tamil and lang_l in ("te", "telugu") and any(ord(c) > 127 for c in sample_text)):
+            return "Kohinoor Telugu", False, True
+        if has_tamil or (not has_telugu and not has_devanagari and lang_l in ("ta", "tamil") and any(ord(c) > 127 for c in sample_text)):
+            return "Tamil Sangam MN", False, True
+        if has_devanagari or (lang_l in ("hi", "hindi") and any(ord(c) > 127 for c in sample_text)):
+            return "Kohinoor Devanagari", False, True
+        return requested_font, requested_uppercase, False
+
+    def _append_animated_word_chunks(
+        self,
+        words: List[Dict[str, Any]],
+        events: List[str],
+        max_end_time: Optional[float] = None,
+        eff_uppercase: Optional[bool] = None,
+        is_indic: bool = False,
+    ) -> None:
+        """Group timed words cleanly and emit flicker-free, non-overlapping ASS Dialogue events."""
+        cleaned_words = self.clean_words(words)
+        use_upper = self.uppercase if eff_uppercase is None else eff_uppercase
+        char_limit = 28 if is_indic else 22
+        chunks = []
+        cur_chunk = []
+        cur_chars = 0
+        for w in cleaned_words:
+            w_txt = w.get("word", "").strip()
+            if not w_txt:
+                continue
+            if not cur_chunk:
+                cur_chunk.append(w)
+                cur_chars = len(w_txt)
+            else:
+                prev_txt = cur_chunk[-1].get("word", "")
+                gap = w["start"] - cur_chunk[-1]["end"]
+                ends_sentence = prev_txt.endswith((".", "!", "?", "।"))
+                ends_clause = prev_txt.endswith((",", ";", ":")) and len(cur_chunk) >= 2
+                if (
+                    gap > 0.55
+                    or ends_sentence
+                    or ends_clause
+                    or len(cur_chunk) >= self.words_per_batch
+                    or (cur_chars + 1 + len(w_txt)) > char_limit
+                ):
+                    chunks.append(cur_chunk)
+                    cur_chunk = [w]
+                    cur_chars = len(w_txt)
+                else:
+                    cur_chunk.append(w)
+                    cur_chars += 1 + len(w_txt)
+        if cur_chunk:
+            chunks.append(cur_chunk)
+
+        prev_event_end = 0.0
+        for c_idx, chunk in enumerate(chunks):
+            if not chunk:
+                continue
+
+            chunk_start = chunk[0]["start"]
+            chunk_end = chunk[-1]["end"]
+            if chunk_end - chunk_start < 0.25:
+                chunk_end = chunk_start + 0.35
+            next_chunk_start = chunks[c_idx + 1][0]["start"] if (c_idx + 1 < len(chunks) and chunks[c_idx + 1]) else None
+
+            for active_idx, target_word in enumerate(chunk):
+                w_start = target_word["start"]
+                w_end = target_word["end"]
+                frame_start = max(w_start, chunk_start, prev_event_end)
+                if active_idx + 1 < len(chunk):
+                    next_start = chunk[active_idx + 1]["start"]
+                    frame_end = next_start if (next_start - w_end) <= 0.45 else max(w_end, next_start)
+                else:
+                    desired_end = max(w_end, chunk_end) + 0.08
+                    bound = min([x for x in (next_chunk_start, max_end_time) if x is not None], default=desired_end)
+                    frame_end = min(desired_end, bound)
+                if frame_end <= frame_start:
+                    if next_chunk_start is not None and active_idx + 1 == len(chunk):
+                        frame_end = max(frame_start + 0.05, next_chunk_start)
+                    else:
+                        frame_end = frame_start + 0.15
+                prev_event_end = frame_end
+
+                text_parts = []
+                for idx, w in enumerate(chunk):
+                    raw_w = w["word"].upper() if use_upper else w["word"]
+                    if idx == active_idx:
+                        scale_tag = "\\fscx108\\fscy108" if is_indic else "\\fscx113\\fscy113"
+                        text_parts.append(f"{{\\c{self.highlight_color}{scale_tag}}}{raw_w}{{\\r}}")
+                    else:
+                        text_parts.append(f"{{\\c{self.primary_color}}}{raw_w}{{\\r}}")
+
+                formatted_line = " ".join(text_parts)
+                events.append(
+                    f"Dialogue: 0,{self._format_time(frame_start)},{self._format_time(frame_end)},Default,,0,0,0,,{formatted_line}"
+                )
+
     def generate_ass(
         self,
         words: List[Dict[str, Any]],
@@ -151,10 +363,13 @@ class SubtitleGenerator:
         video_height: int = 1920,
         video_path_for_analysis: Optional[str] = None,
         custom_placement: Optional[str] = None,
-        custom_lines: Optional[List[Dict[str, Any]]] = None
+        custom_lines: Optional[List[Dict[str, Any]]] = None,
+        prefer_custom: bool = False,
+        language_hint: Optional[str] = None,
     ) -> str:
         """
-        Creates an .ass file with dynamic word highlight effects for 9:16 vertical shorts.
+        Creates an .ass file with dynamic word highlight effects for 9:16, 1:1, or 16:9 videos.
+        Supports English, Telugu, and Hindi scripts alongside live ASR timing or AI-directed lines.
         """
         chosen_pos = custom_placement or self.position
 
@@ -165,103 +380,68 @@ class SubtitleGenerator:
             else:
                 chosen_pos = "bottom"
 
-        # Determine ASS alignment and margin
+        # Determine ASS alignment and margin scaled gracefully to frame height
+        vert_pad = max(110, int(round((self.margin_v or 260) * (video_height / 1920.0))))
         if chosen_pos == "top":
             alignment = 8  # Top-center
-            margin_v = self.margin_v or 260
+            margin_v = vert_pad
         elif chosen_pos == "middle":
             alignment = 5  # Middle-center
             margin_v = 0
         else:
             alignment = 2  # Bottom-center
-            margin_v = self.margin_v or 260
+            margin_v = vert_pad
+
+        combined_sample = " ".join(
+            [str(w.get("word", "")) for w in (words or [])]
+            + [str(it.get("text", "")) for it in (custom_lines or []) if isinstance(it, dict)]
+        )
+        eff_font, eff_upper, is_indic = self.resolve_indic_font_and_case(
+            combined_sample, self.font_name, self.uppercase, language_hint=language_hint
+        )
+        eff_font_size = max(44, int(round(self.font_size * (1.06 if is_indic else 1.0))))
+        eff_spacing = 0.0 if is_indic else 1.5
+        eff_outline = max(6.5, self.outline_width + 1.5) if is_indic else self.outline_width
+        eff_shadow = 3.2 if is_indic else 2.2
 
         header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {video_width}
 PlayResY: {video_height}
+WrapStyle: 1
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{self.font_name},{self.font_size},{self.primary_color},&H000000FF,{self.outline_color},&H80000000,-1,0,0,0,100,100,1,0,1,{self.outline_width},1.5,{alignment},40,40,{margin_v},1
-Style: Highlight,{self.font_name},{self.font_size},{self.highlight_color},&H000000FF,{self.outline_color},&H80000000,-1,0,0,0,108,108,1,0,1,{self.outline_width + 1.0},2.0,{alignment},40,40,{margin_v},1
+Style: Default,{eff_font},{eff_font_size},{self.primary_color},&H000000FF,{self.outline_color},&HC0000000,-1,0,0,0,100,100,{eff_spacing},0,1,{eff_outline},{eff_shadow},{alignment},72,72,{margin_v},1
+Style: Highlight,{eff_font},{eff_font_size},{self.highlight_color},&H000000FF,{self.outline_color},&HC0000000,-1,0,0,0,110,110,{eff_spacing},0,1,{eff_outline + 1.2},{eff_shadow + 0.4},{alignment},72,72,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
-        events = []
+        events: List[str] = []
+        use_custom = bool(custom_lines and len(custom_lines) > 0 and (prefer_custom or not words))
 
-        # If user passed custom edited lines, render those
-        if custom_lines and len(custom_lines) > 0:
-            for item in custom_lines:
-                text = item.get("text", "").strip()
-                if not text:
+        if use_custom:
+            # Expand each custom/AI niche line cleanly on its own boundary without overlap
+            valid_items = [it for it in custom_lines if str(it.get("text", "")).strip()]
+            for l_idx, item in enumerate(valid_items):
+                text = str(item.get("text", "")).strip()
+                start_s = max(0.0, float(item.get("start", 0.0)))
+                end_s = max(start_s + 0.6, float(item.get("end", start_s + 2.0)))
+                next_line_s = float(valid_items[l_idx + 1].get("start", end_s)) if (l_idx + 1 < len(valid_items)) else None
+                tokens = [t for t in text.split() if t]
+                if not tokens:
                     continue
-                start_s = float(item.get("start", 0.0))
-                end_s = float(item.get("end", start_s + 1.5))
-                if end_s <= start_s:
-                    end_s = start_s + 1.5
-
-                if self.uppercase:
-                    text = text.upper()
-
-                # Highlight the first or emphasized word
-                parts = text.split(" ")
-                if len(parts) > 1:
-                    formatted = f"{{\\c{self.highlight_color}\\fscx110\\fscy110}}{parts[0]}{{\\r}} " + " ".join([f"{{\\c{self.primary_color}}}{p}{{\\r}}" for p in parts[1:]])
-                else:
-                    formatted = f"{{\\c{self.highlight_color}\\fscx110\\fscy110}}{text}{{\\r}}"
-
-                events.append(f"Dialogue: 0,{self._format_time(start_s)},{self._format_time(end_s)},Default,,0,0,0,,{formatted}")
-
+                step = (end_s - start_s) / len(tokens)
+                line_words = [
+                    {"word": tok, "start": start_s + idx * step, "end": start_s + (idx + 1) * step}
+                    for idx, tok in enumerate(tokens)
+                ]
+                self._append_animated_word_chunks(line_words, events, max_end_time=next_line_s, eff_uppercase=eff_upper, is_indic=is_indic)
         elif words and len(words) > 0:
-            # Group words into speech chunks with pause boundary detection (never bridge silent intervals)
-            chunks = []
-            cur_chunk = []
-            for w in words:
-                if not cur_chunk:
-                    cur_chunk.append(w)
-                else:
-                    gap = w["start"] - cur_chunk[-1]["end"]
-                    if gap > 0.65 or len(cur_chunk) >= self.words_per_batch:
-                        chunks.append(cur_chunk)
-                        cur_chunk = [w]
-                    else:
-                        cur_chunk.append(w)
-            if cur_chunk:
-                chunks.append(cur_chunk)
-
-            for chunk in chunks:
-                if not chunk:
-                    continue
-
-                chunk_start = chunk[0]["start"]
-                chunk_end = chunk[-1]["end"]
-                if chunk_end - chunk_start < 0.25:
-                    chunk_end = chunk_start + 0.35
-
-                for active_idx, target_word in enumerate(chunk):
-                    w_start = target_word["start"]
-                    w_end = target_word["end"]
-                    frame_start = max(w_start, chunk_start)
-                    frame_end = min(w_end, chunk_end)
-                    if frame_end <= frame_start:
-                        frame_end = frame_start + 0.2
-
-                    text_parts = []
-                    for idx, w in enumerate(chunk):
-                        raw_w = w["word"].upper() if self.uppercase else w["word"]
-                        if idx == active_idx:
-                            text_parts.append(f"{{\\c{self.highlight_color}\\fscx112\\fscy112}}{raw_w}{{\\r}}")
-                        else:
-                            text_parts.append(f"{{\\c{self.primary_color}}}{raw_w}{{\\r}}")
-
-                    formatted_line = " ".join(text_parts)
-                    start_str = self._format_time(frame_start)
-                    end_str = self._format_time(frame_end)
-                    events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{formatted_line}")
+            self._append_animated_word_chunks(words, events, eff_uppercase=eff_upper, is_indic=is_indic)
 
         with open(output_ass_path, "w", encoding="utf-8") as f:
             f.write(header + "\n".join(events) + "\n")

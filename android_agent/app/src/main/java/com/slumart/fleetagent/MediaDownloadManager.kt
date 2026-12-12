@@ -21,19 +21,15 @@ class MediaDownloadManager(private val context: Context) {
      * Downloads video or image from server URL and triggers Android MediaStore scanning.
      */
     fun downloadAndScan(mediaUrl: String, fileName: String, callback: (File?) -> Unit) {
-        val moviesDir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SlumArt")
-            if (!pubDir.exists()) pubDir.mkdirs()
-            if (pubDir.canWrite()) pubDir else File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "SlumArt")
-        } else {
-            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SlumArt")
+        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            ?: context.getExternalFilesDir(null)
+            ?: File(context.filesDir, "SlumArtMedia")
+        val targetDir = File(baseDir, "SlumArt")
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
         }
 
-        if (!moviesDir.exists()) {
-            moviesDir.mkdirs()
-        }
-
-        val destFile = File(moviesDir, fileName)
+        val destFile = File(targetDir, fileName)
 
         Thread {
             try {
@@ -60,7 +56,7 @@ class MediaDownloadManager(private val context: Context) {
                 outputStream.close()
                 inputStream.close()
 
-                Log.i(TAG, "Download finished. Notifying Android MediaScanner...")
+                Log.i(TAG, "Download finished (${destFile.length()} bytes). Notifying Android MediaScanner...")
 
                 val mime = if (fileName.endsWith(".jpg") || fileName.endsWith(".jpeg")) {
                     "image/jpeg"
@@ -70,14 +66,19 @@ class MediaDownloadManager(private val context: Context) {
                     "video/mp4"
                 }
 
-                MediaScannerConnection.scanFile(
-                    context,
-                    arrayOf(destFile.absolutePath),
-                    arrayOf(mime)
-                ) { path, uri ->
-                    Log.i(TAG, "MediaScanner indexed: $path -> URI: $uri")
-                    callback(destFile)
+                try {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(destFile.absolutePath),
+                        arrayOf(mime)
+                    ) { path, uri ->
+                        Log.i(TAG, "MediaScanner indexed: $path -> URI: $uri")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "MediaScanner error: ${e.message}")
                 }
+
+                callback(destFile)
 
             } catch (e: Exception) {
                 Log.e(TAG, "Download error: ${e.message}", e)

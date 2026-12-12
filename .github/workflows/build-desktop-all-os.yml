@@ -1,0 +1,95 @@
+name: Build & Publish Free Cross-Platform Installers (GitHub Releases)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            plat: mac
+            torch_idx: https://pypi.org/simple
+          - os: windows-latest
+            plat: win
+            torch_idx: https://download.pytorch.org/whl/cpu
+          - os: ubuntu-latest
+            plat: linux
+            torch_idx: https://download.pytorch.org/whl/cpu
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Python, Compact CPU AI Stack & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url ${{ matrix.torch_idx }} torch
+          pip install -r requirements.txt pyinstaller
+
+      - name: Pre-download Offline AI Models into assets/models
+        run: |
+          python -c "
+          import os, easyocr
+          from faster_whisper import WhisperModel
+          os.makedirs('assets/models/easyocr', exist_ok=True)
+          os.environ['EASYOCR_MODULE_PATH'] = os.path.abspath('assets/models/easyocr')
+          easyocr.Reader(['en', 'ko'], gpu=False, verbose=False)
+          os.makedirs('assets/models/hf_cache', exist_ok=True)
+          os.environ['HF_HOME'] = os.path.abspath('assets/models/hf_cache')
+          WhisperModel('tiny', device='cpu', compute_type='int8')
+          print('Bundled EasyOCR + Whisper weights OK')
+          "
+
+      - name: Build Protected Bytecode + Standalone Python AI Engine
+        run: |
+          python build_protected.py
+          pyinstaller --noconfirm --onedir --name cinecut-engine \
+            --add-data "dist_protected/assets:assets" \
+            --add-data "dist_protected/fleet_manager:fleet_manager" \
+            --add-data "dist_protected/video_editor:video_editor" \
+            --add-data "dist_protected/styles:styles" \
+            --add-data "dist_protected/config.yaml:." \
+            main.py
+
+      - name: Package Electron Desktop App Installer (.dmg / .exe / .AppImage)
+        working-directory: desktop_app
+        run: |
+          npm install
+          npx electron-builder --${{ matrix.plat }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinecut-${{ matrix.plat }}-installer
+          path: dist/installers/*
+
+  publish-github-release:
+    needs: build-installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish Installers to $0-Forever GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*

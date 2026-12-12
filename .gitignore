@@ -64,3 +64,18 @@ android_agent/.cxx/
 # Cloudflare & Logs
 logs/
 *.log
+
+# Heavy Media, Releases & Local Runtime Caches (never push to git)
+desktop_app/node_modules/
+dist_protected/
+dist/releases/
+captures/
+narration_showcase/
+media/
+assets/apk/
+assets/*.apk
+assets/models/llama_3b_mlx/
+assets/models/llama_3b_gguf/
+assets/models/easyocr/
+assets/models/hf_cache/
+CineCut Owner Admin.command

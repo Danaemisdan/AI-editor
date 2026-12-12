@@ -1,0 +1,821 @@
+"""
+CineCut Studio — Monochrome 21st.dev 3-Step Editor (`/studio`)
+Features:
+  1. Startup Splash Screen -> Strict Hardware License & 10-Digit PIN Access Gate
+  2. Step 1: Select Template (Serious Movie Recap OR Troll Movie Review) + Explanation
+  3. Step 2: Dynamic Clips & Template Options (changes automatically per chosen template!)
+  4. Step 3: Captions, Customisation & Live Preview on Video -> Render
+"""
+
+
+def get_template_studio_html() -> str:
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CineCut Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #09090b;
+      --surface: #111114;
+      --surface-2: #18181b;
+      --border: #27272a;
+      --border-hi: #3f3f46;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --dim: #71717a;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 24px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* Monochrome Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      padding: 9px 15px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500;
+      cursor: pointer; font-family: inherit; transition: 0.15s border-color, 0.15s background;
+    }
+    .btn:hover { border-color: var(--border-hi); background: #202024; }
+    .btn-primary {
+      background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600;
+    }
+    .btn-primary:hover { background: #e4e4e7; border-color: #e4e4e7; }
+    .btn-sm { padding: 6px 11px; font-size: 12px; }
+
+    /* Splash & Lock Screens (Mandatory Access Gate) */
+    .gate-overlay {
+      position: fixed; inset: 0; z-index: 100; background: var(--bg);
+      background-image: radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
+      background-size: 24px 24px;
+      display: grid; place-items: center; padding: 24px;
+    }
+    .gate-card {
+      width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 34px 30px; box-shadow: 0 24px 64px rgba(0,0,0,0.75);
+    }
+    .mark {
+      width: 30px; height: 30px; border-radius: 7px; background: var(--text); color: var(--bg);
+      display: grid; place-items: center; font-weight: 800; font-size: 13px; letter-spacing: -0.04em;
+    }
+    .mark-lg { width: 46px; height: 46px; font-size: 17px; border-radius: 10px; margin: 0 auto 18px; }
+    .splash-bar { width: 100%; height: 2px; background: var(--border); overflow: hidden; margin-top: 22px; }
+    .splash-fill { width: 42%; height: 100%; background: var(--text); animation: slide 1.1s infinite ease-in-out; }
+    @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+
+    /* Top Bar */
+    .topbar {
+      height: 58px; padding: 0 24px; border-bottom: 1px solid var(--border);
+      background: rgba(17, 17, 20, 0.92); backdrop-filter: blur(12px);
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
+    .nav-right { display: flex; align-items: center; gap: 8px; }
+
+    /* Studio App Grid (Hidden until verified) */
+    #studioShell { display: none; }
+    .workspace {
+      max-width: 1340px; margin: 0 auto; padding: 24px;
+      display: grid; grid-template-columns: 1.25fr 0.85fr; gap: 22px; align-items: start;
+    }
+    @media (max-width: 980px) { .workspace { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px;
+    }
+    .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 22px; }
+    .step-tab {
+      text-align: left; padding: 12px 14px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--muted); cursor: pointer; font-family: inherit;
+      transition: 0.15s border-color, 0.15s background;
+    }
+    .step-tab.active {
+      border-color: var(--text); background: var(--surface-2); color: var(--text);
+    }
+    .step-num { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin-bottom: 2px; }
+    .step-tab.active .step-num { color: var(--text); }
+    .step-lbl { font-size: 13.5px; font-weight: 600; }
+
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .pane-title { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; margin-bottom: 4px; }
+    .pane-sub { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+
+    /* Step 1 Template Cards */
+    .tpl-cards { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+    .tpl-item {
+      border: 1px solid var(--border); border-radius: 10px; padding: 15px 16px; background: var(--bg);
+      color: var(--text); cursor: pointer; text-align: left; font-family: inherit;
+      transition: 0.15s border-color, 0.15s background;
+    }
+    .tpl-item:hover { border-color: var(--border-hi); }
+    .tpl-item.active { border-color: var(--text); background: var(--surface-2); }
+    .tpl-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 5px; }
+    .tpl-name { font-size: 14.5px; font-weight: 600; }
+    .badge {
+      font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 5px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .explain-box {
+      border: 1px solid var(--border); border-radius: 10px; padding: 15px 16px; background: var(--surface-2); margin-bottom: 6px;
+    }
+
+    /* Step 2 Drop & Controls */
+    .dropzone {
+      border: 1px dashed var(--border-hi); border-radius: 10px; padding: 16px;
+      background: var(--bg); display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px;
+    }
+    .clips-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 9px;
+      max-height: 190px; overflow-y: auto; margin-bottom: 16px;
+    }
+    .clip-chip {
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg);
+      color: var(--text); cursor: pointer; text-align: left; font-family: inherit;
+    }
+    .clip-chip.selected { border-color: var(--text); background: var(--surface-2); }
+    .clip-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clip-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .field label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+    .input, select {
+      width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 13px; font-family: inherit;
+    }
+    .input:focus, select:focus { outline: none; border-color: var(--text); }
+
+    .mode-box {
+      padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); margin-top: 14px;
+    }
+    .pane-footer {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);
+    }
+
+    /* Right Column Stage */
+    .stage-box {
+      border: 1px solid var(--border); border-radius: 10px; background: #050507;
+      min-height: 410px; display: grid; place-items: center; overflow: hidden; margin-top: 14px;
+    }
+    .stage-box img { max-width: 100%; max-height: 440px; object-fit: contain; display: block; }
+    .progress-wrap { display: none; margin-top: 14px; padding: 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+    .bar-bg { width: 100%; height: 4px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
+    .bar-fg { width: 0%; height: 100%; background: var(--text); transition: width 0.25s; }
+    .out-card {
+      margin-top: 14px; padding: 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border);
+    }
+    .out-card video { width: 100%; max-height: 300px; border-radius: 6px; margin: 8px 0; background: #000; }
+
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; background: var(--surface-2); border: 1px solid var(--border-hi);
+      padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 150;
+    }
+  </style>
+</head>
+<body>
+  <!-- STAGE 0A: MONOCHROME SPLASH SCREEN -->
+  <div class="gate-overlay" id="splashOverlay">
+    <div class="gate-card" style="text-align:center;">
+      <div class="mark mark-lg">CC</div>
+      <h1 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:6px;">CineCut Studio</h1>
+      <p style="font-size:13px; color:var(--muted);">Verifying device hardware fingerprint &amp; license...</p>
+      <div class="splash-bar"><div class="splash-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- STAGE 0B: MANDATORY AUTH ACCESS GATE (CANNOT ACCESS STUDIO DIRECTLY) -->
+  <div class="gate-overlay" id="authGate" style="display:none;">
+    <div class="gate-card">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
+        <div class="mark">CC</div>
+        <div>
+          <div style="font-size:15px; font-weight:600;">Studio Access Locked</div>
+          <div style="font-size:12px; color:var(--muted);">Hardware-Bound Verification Required</div>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:12px;">
+        <label for="gateName">Your Name</label>
+        <input id="gateName" class="input" type="text" placeholder="Enter your full name" />
+      </div>
+      <div class="field" style="margin-bottom:16px;">
+        <label for="gateKey">License Key (<code>CCUT-...</code>) or 10-Digit PIN</label>
+        <input id="gateKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX or 10-digit code" style="font-family:monospace;" />
+      </div>
+      <button class="btn btn-primary" style="width:100%;" onclick="submitGateLogin()">Verify &amp; Enter Studio</button>
+      <div id="gateErr" style="margin-top:12px; font-size:12.5px; color:var(--red);"></div>
+      <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted);">
+        <span>Need credentials?</span>
+        <a href="/" style="text-decoration:underline;">Buy License on Store</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- STUDIO SHELL (REVEALED ONLY AFTER LICENSE VERIFICATION) -->
+  <div id="studioShell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="mark">CC</div>
+        <span>CineCut Studio</span>
+      </div>
+      <div class="nav-right">
+        <span class="badge" id="licOwnerBadge">Licensed</span>
+        <a href="/" class="btn btn-sm">Website</a>
+        <button class="btn btn-sm" onclick="logoutStudio()">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- LEFT: CLEAN TEMPLATE-FIRST 3-STEP WORKBENCH -->
+      <section class="card">
+        <div class="stepper">
+          <button class="step-tab active" id="tab1" onclick="goStep(1)">
+            <div class="step-num">Step 1</div>
+            <div class="step-lbl">Select Template</div>
+          </button>
+          <button class="step-tab" id="tab2" onclick="goStep(2)">
+            <div class="step-num">Step 2</div>
+            <div class="step-lbl">Clips &amp; Options</div>
+          </button>
+          <button class="step-tab" id="tab3" onclick="goStep(3)">
+            <div class="step-num">Step 3</div>
+            <div class="step-lbl">Captions &amp; Export</div>
+          </button>
+        </div>
+
+        <!-- STEP 1: SELECT TEMPLATE FIRST -->
+        <div class="pane active" id="pane1">
+          <div class="pane-title">Select Your Template</div>
+          <div class="pane-sub">Choose your automation workflow. Step 2 options adapt automatically to your chosen template.</div>
+
+          <div class="tpl-cards" id="tplCardsBox"></div>
+
+          <div class="explain-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <strong style="font-size:13px;">How this template works</strong>
+              <span class="badge">Preview — Coming Soon</span>
+            </div>
+            <p id="tplExplainText" style="font-size:13px; color:var(--muted);">Select a template above.</p>
+          </div>
+
+          <div class="pane-footer">
+            <span style="font-size:12px; color:var(--dim);">Step 1 of 3</span>
+            <button class="btn btn-primary" onclick="goStep(2)">Next: Clips &amp; Options &rarr;</button>
+          </div>
+        </div>
+
+        <!-- STEP 2: DYNAMIC CLIPS & TEMPLATE-SPECIFIC OPTIONS -->
+        <div class="pane" id="pane2">
+          <div class="pane-title" id="step2Heading">Configure Clips &amp; Template Inputs</div>
+          <div class="pane-sub" id="step2Sub">Upload your clips or provide a link matching this template.</div>
+
+          <div class="dropzone">
+            <div>
+              <strong style="font-size:13.5px;" id="uploadTitle">Add Input Video Files</strong>
+              <div style="font-size:12px; color:var(--muted);" id="uploadSub">MP4, MKV, MOV supported</div>
+            </div>
+            <input id="fileInput" type="file" accept="video/*" multiple style="display:none;" onchange="uploadClips(this.files)" />
+            <button class="btn" onclick="document.getElementById('fileInput').click()">Upload Files</button>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span style="font-size:12px; font-weight:500; color:var(--muted);" id="selCountLabel">0 clip(s) selected</span>
+            <button class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
+          </div>
+          <div class="clips-grid" id="clipsGrid"></div>
+
+          <div class="grid-2" style="margin-bottom:12px;">
+            <div class="field">
+              <label for="sourceLinkInput" id="sourceLinkLabel">Or Paste YouTube / Drive Link</label>
+              <input id="sourceLinkInput" class="input" type="text" placeholder="https://www.youtube.com/watch?v=..." />
+            </div>
+            <div class="field">
+              <label for="movieTitleInput">Movie Title</label>
+              <input id="movieTitleInput" class="input" type="text" placeholder="e.g. Hope, Kalki 2898 AD" />
+            </div>
+          </div>
+
+          <!-- DYNAMIC PANEL A: MOVIE RECAP OPTIONS -->
+          <div class="mode-box" id="recapOptionsPanel" style="display:none;">
+            <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Recap Engine Options</div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="recapNarratorMode">Voiceover / Announcer Source</label>
+                <select id="recapNarratorMode">
+                  <option value="ai_voiceover">AI Narrator (No Announcer Clip Needed)</option>
+                  <option value="uploaded_announcer">Keep My Uploaded Announcer Track</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="recapPartMode">Story Scope &amp; Ending</label>
+                <select id="recapPartMode">
+                  <option value="part1_cliffhanger">Part 1 + Blur Subscribe &amp; Bell Cliffhanger</option>
+                  <option value="full_movie">Full Single-Part Recap</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="recapOcrTitle">Movie Title Card OCR Finder</label>
+                <select id="recapOcrTitle">
+                  <option value="on">Auto-Detect Title Card on Mention</option>
+                  <option value="off">Skip Title Card Matching</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="recapReframeMode">Camera Subject Tracking</label>
+                <select id="recapReframeMode">
+                  <option value="dynamic">Subject Pan + Two-Speaker Cuts</option>
+                  <option value="center">Standard Center Crop</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- DYNAMIC PANEL B: TROLL MOVIE REVIEW OPTIONS -->
+          <div class="mode-box" id="reviewOptionsPanel" style="display:none;">
+            <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Review + Trolls Options</div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="reviewNarratorMode">Announcer Source</label>
+                <select id="reviewNarratorMode">
+                  <option value="uploaded_announcer">Use Uploaded Announcer Clip</option>
+                  <option value="ai_voiceover">AI Generated Reviewer Narration</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="trailerLinkInput">Background Movie / Trailer Link (Optional)</label>
+                <input id="trailerLinkInput" class="input" type="text" placeholder="Leave blank for automatic search" />
+              </div>
+              <div class="field">
+                <label for="cfgBgMode">Background Removal</label>
+                <select id="cfgBgMode">
+                  <option value="face_cutout">AI Face / Bust Cutout</option>
+                  <option value="full_frame">AI Full Person Cutout</option>
+                  <option value="chroma_key">Green / Blue Chroma Key</option>
+                  <option value="none">Keep Background (Cutaways)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfgTrollFreq">Trolls &amp; Emotion Drops</label>
+                <select id="cfgTrollFreq">
+                  <option value="elevate_emotion">Elevate Emotion &amp; Trolls</option>
+                  <option value="medium">Smart Trolls Only</option>
+                  <option value="heavy">Heavy Roast Mode</option>
+                  <option value="none">No Trolls</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane-footer">
+            <button class="btn" onclick="goStep(1)">&larr; Back</button>
+            <button class="btn btn-primary" onclick="goStep(3)">Next: Captions &amp; Preview &rarr;</button>
+          </div>
+        </div>
+
+        <!-- STEP 3: CAPTIONS, LIVE VIDEO PREVIEW & RENDER -->
+        <div class="pane" id="pane3">
+          <div class="pane-title">Captions, Customisation &amp; Export</div>
+          <div class="pane-sub">Customize your subtitle appearance, verify captions directly over your video, and export.</div>
+
+          <div class="grid-2" style="margin-bottom:14px;">
+            <div class="field">
+              <label for="cfgLanguage">Language</label>
+              <select id="cfgLanguage">
+                <option value="te">Telugu</option>
+                <option value="hi">Hindi</option>
+                <option value="ta">Tamil</option>
+                <option value="en">English</option>
+                <option value="auto">Auto-Detect Speech</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgScript">Script Style</label>
+              <select id="cfgScript">
+                <option value="native">Native Script</option>
+                <option value="romanized">Romanized (Tenglish / Hinglish)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgPreset">Caption Preset</label>
+              <select id="cfgPreset">
+                <option value="slumart">Creator Gold Pop</option>
+                <option value="hormozi">Punchy Bold Yellow</option>
+                <option value="mrbeast">High-Pop Comic</option>
+                <option value="tiktok">Clean Minimal</option>
+                <option value="cinematic">Film Serif Soft</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgPos">Caption Position</label>
+              <select id="cfgPos">
+                <option value="smart">Smart Safe-Zone</option>
+                <option value="bottom">Bottom Third</option>
+                <option value="middle">Center Screen</option>
+                <option value="top">Top Third</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgAspect">Aspect Ratio</label>
+              <select id="cfgAspect">
+                <option value="9:16">9:16 Vertical (Reels / Shorts)</option>
+                <option value="1:1">1:1 Square</option>
+                <option value="16:9">16:9 Widescreen</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgAudio">Audio / Music Setting</label>
+              <select id="cfgAudio">
+                <option value="none">Dialogues Only (No BGM)</option>
+                <option value="auto_smart">Dramatic Auto-Ducked BGM</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgDuration">Target Length (seconds)</label>
+              <input id="cfgDuration" class="input" type="number" min="15" max="600" value="60" />
+            </div>
+            <div class="field">
+              <label for="cfgSampleCap">Preview Caption Sample</label>
+              <input id="cfgSampleCap" class="input" type="text" placeholder="Leave blank for language sample" />
+            </div>
+          </div>
+
+          <div class="pane-footer">
+            <button class="btn" onclick="goStep(2)">&larr; Back</button>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button class="btn" onclick="previewCaptionsOnVideo()">Preview Captions on Video</button>
+              <button class="btn btn-primary" onclick="renderVideo()">Render Video</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT: LIVE VIDEO & CAPTION PREVIEW + EXPORTS -->
+      <aside class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <strong style="font-size:15px;">Video &amp; Caption Preview</strong>
+            <div style="font-size:12px; color:var(--muted);">Live frame check before rendering</div>
+          </div>
+          <button class="btn btn-sm" onclick="previewCaptionsOnVideo()">Refresh</button>
+        </div>
+
+        <div class="stage-box" id="stageBox">
+          <div style="color:var(--muted); font-size:13px; text-align:center; padding:24px;">
+            Click <strong>Preview Captions on Video</strong> to see rendered subtitles over your chosen footage.
+          </div>
+        </div>
+
+        <div class="progress-wrap" id="progressWrap">
+          <div style="display:flex; justify-content:space-between; font-size:12.5px;">
+            <span id="jobMsg">Preparing render...</span>
+            <strong id="jobPct">0%</strong>
+          </div>
+          <div class="bar-bg"><div class="bar-fg" id="jobBar"></div></div>
+        </div>
+
+        <div id="outputsBox"></div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let allClips = [];
+    let selectedClips = new Set();
+    let templates = [];
+    let activeTplId = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.style.display = 'block';
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => t.style.display = 'none', 3200);
+    }
+
+    function goStep(n) {
+      [1, 2, 3].forEach(i => {
+        document.getElementById('tab' + i).classList.toggle('active', i === n);
+        document.getElementById('pane' + i).classList.toggle('active', i === n);
+      });
+    }
+
+    async function getClientFingerprint() {
+      const raw = [navigator.userAgent, navigator.platform, screen.width + 'x' + screen.height, Intl.DateTimeFormat().resolvedOptions().timeZone].join('|');
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function bootWithSplash() {
+      const started = Date.now();
+      let licensed = false;
+      let licInfo = null;
+      try {
+        const fp = await getClientFingerprint();
+        const res = await fetch('/api/license/status', { headers: { 'X-Device-Fingerprint': fp } });
+        const data = await res.json();
+        licensed = Boolean(data.licensed);
+        licInfo = data;
+      } catch (_) {}
+
+      const elapsed = Date.now() - started;
+      if (elapsed < 750) await new Promise(r => setTimeout(r, 750 - elapsed));
+      document.getElementById('splashOverlay').style.display = 'none';
+
+      if (licensed) {
+        await enterStudio(licInfo);
+      } else {
+        document.getElementById('authGate').style.display = 'grid';
+        if (licInfo && licInfo.reason) {
+          document.getElementById('gateErr').textContent = licInfo.reason;
+        }
+      }
+    }
+
+    async function submitGateLogin() {
+      const name = document.getElementById('gateName').value.trim();
+      const key = document.getElementById('gateKey').value.trim();
+      const errEl = document.getElementById('gateErr');
+      if (!name || !key) {
+        errEl.textContent = 'Enter both your Name and License Key / 10-digit PIN.';
+        return;
+      }
+      const fp = await getClientFingerprint();
+      const res = await fetch('/api/license/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
+        body: JSON.stringify({
+          name,
+          license_key: key,
+          fingerprint: fp,
+          hostname: navigator.platform || 'Desktop Browser',
+          os_platform: navigator.platform || 'Browser'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errEl.textContent = data.detail || 'Access denied';
+        return;
+      }
+      errEl.textContent = '';
+      await enterStudio({ account_name: name, license_key: data.order_id });
+      document.getElementById('authGate').style.display = 'none';
+    }
+
+    async function enterStudio(licInfo) {
+      document.getElementById('studioShell').style.display = 'block';
+      if (licInfo && (licInfo.account_name || licInfo.license_key)) {
+        document.getElementById('licOwnerBadge').textContent = `Licensed: ${licInfo.account_name || licInfo.license_key}`;
+      }
+      await Promise.all([loadClips(), loadTemplates()]);
+      if (!window._hbTimer) {
+        window._hbTimer = setInterval(async () => {
+          try {
+            const fp = await getClientFingerprint();
+            const r = await fetch('/api/license/heartbeat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
+              body: JSON.stringify({ delta_seconds: 60, fingerprint: fp })
+            });
+            if (r.status === 401 || r.status === 403) {
+              const d = await r.json();
+              document.getElementById('studioShell').style.display = 'none';
+              document.getElementById('authGate').style.display = 'grid';
+              document.getElementById('gateErr').textContent = d.detail || 'License revoked or blocked.';
+            }
+          } catch (_) {}
+        }, 60000);
+      }
+    }
+
+    async function logoutStudio() {
+      await fetch('/api/license/logout', { method: 'POST' });
+      document.getElementById('studioShell').style.display = 'none';
+      document.getElementById('authGate').style.display = 'grid';
+    }
+
+    async function loadClips() {
+      const res = await fetch('/api/editor/raw-files');
+      const data = await res.json();
+      allClips = (data.files || []).filter(f => f.media_type === 'video' || (f.name || '').match(/\\.(mp4|mov|mkv|webm)$/i));
+      renderClips();
+    }
+
+    function renderClips() {
+      const box = document.getElementById('clipsGrid');
+      document.getElementById('selCountLabel').textContent = `${selectedClips.size} clip(s) selected`;
+      if (!allClips.length) {
+        box.innerHTML = '<div style="color:var(--muted); font-size:12.5px;">No uploaded clips yet.</div>';
+        return;
+      }
+      box.innerHTML = allClips.map(f => {
+        const on = selectedClips.has(f.name);
+        return `
+          <button type="button" class="clip-chip ${on ? 'selected' : ''}" onclick="toggleClip('${f.name.replace(/'/g, "\\\\'")}')">
+            <div class="clip-name">${f.name}</div>
+            <div class="clip-meta">${Math.round(f.duration || 0)}s</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function toggleClip(name) {
+      if (selectedClips.has(name)) selectedClips.delete(name);
+      else selectedClips.add(name);
+      renderClips();
+    }
+
+    function clearSelectedClips() { selectedClips.clear(); renderClips(); }
+
+    async function uploadClips(fileList) {
+      if (!fileList || !fileList.length) return;
+      const fd = new FormData();
+      for (const f of fileList) fd.append('files', f);
+      showToast('Uploading clip(s)...');
+      const res = await fetch('/api/editor/upload-multiple', { method: 'POST', body: fd });
+      if (res.ok) {
+        const data = await res.json();
+        (data.uploaded || []).forEach(n => selectedClips.add(n));
+        await loadClips();
+        showToast('Upload complete.');
+      } else {
+        showToast('Upload failed.');
+      }
+    }
+
+    async function loadTemplates() {
+      const res = await fetch('/api/studio/templates');
+      const data = await res.json();
+      templates = data.templates || [];
+      if (templates.length && !templates.some(t => t.id === activeTplId)) {
+        activeTplId = templates[0].id;
+      }
+      renderTemplates();
+    }
+
+    function renderTemplates() {
+      const box = document.getElementById('tplCardsBox');
+      box.innerHTML = templates.map(t => `
+        <button type="button" class="tpl-item ${t.id === activeTplId ? 'active' : ''}" onclick="selectTpl('${t.id}')">
+          <div class="tpl-head">
+            <span class="tpl-name">${t.name}</span>
+            <span class="badge">${t.template_type === 'movie_recap' ? 'Movie Recap' : 'Movie Review + Trolls'}</span>
+          </div>
+          <div style="font-size:12.5px; color:var(--muted);">${t.description || ''}</div>
+        </button>
+      `).join('');
+      applySelectedTemplateUI();
+    }
+
+    function selectTpl(tid) {
+      activeTplId = tid;
+      renderTemplates();
+    }
+
+    function applySelectedTemplateUI() {
+      const t = templates.find(x => x.id === activeTplId);
+      if (!t) return;
+      const isRecap = (t.template_type === 'movie_recap');
+      document.getElementById('tplExplainText').textContent = t.explanation || t.description || '';
+
+      // Dynamically transform Step 2 based on template type!
+      document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
+      document.getElementById('reviewOptionsPanel').style.display = isRecap ? 'none' : 'block';
+      document.getElementById('step2Heading').textContent = isRecap
+        ? 'Movie Source & Recap Engine Options'
+        : 'Reviewer / Announcer Clip & Troll Options';
+      document.getElementById('step2Sub').textContent = isRecap
+        ? 'Movie Recap does not require an announcer clip — pick AI Narrator or supply your own voiceover.'
+        : 'Troll Movie Review pairs an announcer video (or AI voice) with cutaway trailer scenes & reactions.';
+      document.getElementById('uploadTitle').textContent = isRecap
+        ? 'Upload Full Movie File (or Optional Announcer Track)'
+        : 'Upload Announcer Review Clip & Optional Clips';
+
+      // Sync Step 3 defaults from selected template
+      document.getElementById('cfgLanguage').value = t.language || 'te';
+      document.getElementById('cfgScript').value = t.script_style || 'native';
+      document.getElementById('cfgPreset').value = t.caption_preset || 'slumart';
+      document.getElementById('cfgPos').value = t.caption_position || (isRecap ? 'bottom' : 'smart');
+      document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
+      document.getElementById('cfgAudio').value = (t.music_track === 'none') ? 'none' : 'auto_smart';
+      document.getElementById('cfgDuration').value = t.target_duration || (isRecap ? 265 : 60);
+    }
+
+    async function previewCaptionsOnVideo() {
+      const t = templates.find(x => x.id === activeTplId);
+      const isRecap = t && t.template_type === 'movie_recap';
+      const fgClip = Array.from(selectedClips)[0] || '';
+      const revUrl = document.getElementById('sourceLinkInput').value.trim();
+      showToast('Generating live caption preview...');
+      const res = await fetch('/api/studio/preview-template', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          foreground_clip: fgClip,
+          review_url: revUrl,
+          language: document.getElementById('cfgLanguage').value,
+          script_style: document.getElementById('cfgScript').value,
+          caption_preset: document.getElementById('cfgPreset').value,
+          caption_position: document.getElementById('cfgPos').value,
+          aspect_ratio: document.getElementById('cfgAspect').value,
+          bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
+          sample_text: document.getElementById('cfgSampleCap').value.trim(),
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(data.detail || 'Preview failed'); return; }
+      document.getElementById('stageBox').innerHTML = `<img src="${data.image_url}?t=${Date.now()}" alt="Live Caption Preview" />`;
+    }
+
+    async function renderVideo() {
+      const clips = Array.from(selectedClips);
+      const revUrl = document.getElementById('sourceLinkInput').value.trim();
+      if (!clips.length && !revUrl) {
+        goStep(2); showToast('Select a clip or link in Step 2.'); return;
+      }
+      const t = templates.find(x => x.id === activeTplId);
+      const isRecap = t && t.template_type === 'movie_recap';
+      const pw = document.getElementById('progressWrap');
+      pw.style.display = 'block';
+      document.getElementById('jobMsg').textContent = 'Starting AI pipeline...';
+      document.getElementById('jobPct').textContent = '5%';
+      document.getElementById('jobBar').style.width = '5%';
+
+      const res = await fetch('/api/studio/batch-generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          template_id: activeTplId,
+          template_overrides: {
+            caption_preset: document.getElementById('cfgPreset').value,
+            caption_position: document.getElementById('cfgPos').value,
+            aspect_ratio: document.getElementById('cfgAspect').value,
+            music_track: document.getElementById('cfgAudio').value,
+            target_duration: parseInt(document.getElementById('cfgDuration').value || '60', 10),
+            narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
+            enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
+          },
+          clips,
+          variation_count: 1,
+          language: document.getElementById('cfgLanguage').value,
+          script_style: document.getElementById('cfgScript').value,
+          review_url: revUrl,
+          movie_name: document.getElementById('movieTitleInput').value.trim(),
+          trailer_url: isRecap ? '' : document.getElementById('trailerLinkInput').value.trim(),
+          bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
+          troll_frequency: isRecap ? 'none' : document.getElementById('cfgTrollFreq').value,
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(data.detail || 'Render failed to start'); return; }
+      pollJob(data.job_id);
+    }
+
+    function pollJob(jobId) {
+      const timer = setInterval(async () => {
+        const res = await fetch(`/api/studio/jobs/${jobId}`);
+        if (!res.ok) return;
+        const job = await res.json();
+        document.getElementById('jobMsg').textContent = job.current_step || job.status;
+        document.getElementById('jobPct').textContent = `${job.progress_pct || 0}%`;
+        document.getElementById('jobBar').style.width = `${job.progress_pct || 0}%`;
+        if (job.status === 'completed' || job.status === 'failed') {
+          clearInterval(timer);
+          renderOutputs(job);
+        }
+      }, 1500);
+    }
+
+    function renderOutputs(job) {
+      const box = document.getElementById('outputsBox');
+      const vars = job.variations || [];
+      box.innerHTML = vars.map(v => v.status === 'completed' ? `
+        <div class="out-card">
+          <div style="font-size:12.5px; font-weight:600; color:var(--green);">Rendered (${Math.round(v.duration || 0)}s)</div>
+          <video controls src="${v.video_url}"></video>
+          <a class="btn btn-primary btn-sm" href="${v.download_url}" download>Download MP4</a>
+        </div>
+      ` : `<div class="out-card" style="color:var(--red);">Render Failed: ${v.error || 'Unknown error'}</div>`).join('');
+    }
+
+    bootWithSplash();
+  </script>
+</body>
+</html>
+"""

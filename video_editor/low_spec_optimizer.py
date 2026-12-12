@@ -49,7 +49,7 @@ class HardwareOptimizer:
         else:
             return {
                 "hardware_tier": "standard",
-                "whisper_model": "base",          # ~140MB RAM footprint
+                "whisper_model": "small" if (cores >= 8 and ram_gb >= 12.0) else "base",
                 "compute_type": "int8",
                 "ffmpeg_preset": "fast",
                 "ffmpeg_crf": "18",

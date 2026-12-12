@@ -14,13 +14,16 @@ Apple iMovie-Grade NLE Timeline Studio with Local AI Co-Pilot:
 
 import os
 import time
+from datetime import datetime
 import uuid
 import json
 import shutil
 import re
 import asyncio
+import threading
 import logging
 import subprocess
+import socket
 from typing import Dict, Any, Optional, List
 import urllib.request
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Request
@@ -28,6 +31,17 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from PIL import Image
+
+def get_lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(0.1)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "192.168.1.22"
 
 from .device_registry import DeviceRegistry
 from .tunnel_manager import TunnelManager
@@ -67,6 +81,7 @@ WATERMARK_DIR = os.path.abspath("assets/watermarks")
 THUMBS_DIR = os.path.abspath("temp/thumbs")
 DIST_DIR = os.path.abspath("dist")
 DATA_DIR = os.path.abspath("data")
+STATIC_DIR = os.path.abspath("fleet_manager/static")
 APK_PATH = os.path.abspath("dist/SlumArtFleetAgent.apk")
 
 os.makedirs(MEDIA_DIR, exist_ok=True)
@@ -78,6 +93,39 @@ os.makedirs(WATERMARK_DIR, exist_ok=True)
 os.makedirs(THUMBS_DIR, exist_ok=True)
 os.makedirs(DIST_DIR, exist_ok=True)
 os.makedirs(DATA_DIR, exist_ok=True)
+
+@app.on_event("startup")
+async def on_server_startup():
+    def auto_boot_tunnel():
+        try:
+            lan_ip = get_lan_ip()
+            logger.info(f"Auto-starting Cloudflare Tunnel on server startup for lan_ip={lan_ip}...")
+            tunnel_manager.start_tunnel(lan_ip=lan_ip)
+        except Exception as e:
+            logger.warning(f"Error auto-starting tunnel: {e}")
+    threading.Thread(target=auto_boot_tunnel, daemon=True).start()
+
+fleet_activity_logs: List[Dict[str, Any]] = []
+_activity_log_lock = asyncio.Lock()
+_activity_log_counter = 0
+
+async def add_fleet_activity_log(device_id: str, model: str, level: str, message: str, task_id: Optional[str] = None):
+    global _activity_log_counter
+    async with _activity_log_lock:
+        _activity_log_counter += 1
+        now_str = datetime.now().strftime("%H:%M:%S")
+        entry = {
+            "id": _activity_log_counter,
+            "time": now_str,
+            "device_id": device_id,
+            "model": model,
+            "level": level,
+            "message": message,
+            "task_id": task_id
+        }
+        fleet_activity_logs.append(entry)
+        if len(fleet_activity_logs) > 200:
+            fleet_activity_logs.pop(0)
 
 def get_or_create_thumbnail(file_path: str, filename: str) -> Optional[str]:
     thumb_name = filename + ".jpg"
@@ -180,14 +228,17 @@ async def get_raw_files():
         if os.path.exists(directory):
             for f in sorted(os.listdir(directory)):
                 ext = os.path.splitext(f)[1].lower()
+                is_export = (directory == MEDIA_DIR or f.endswith("_viral.mp4"))
+                f_lower = f.lower()
                 if (ext in ALL_MEDIA_EXT and 
                     not f.startswith("norm_") and 
                     not f.startswith("temp_") and 
-                    not f.startswith("trim_") and 
                     not f.startswith("conv_") and 
                     not f.startswith("thumb_") and 
                     not f.startswith("action_thumb_") and 
-                    not f.startswith("stitched_") and 
+                    not f_lower.startswith("slum_art_") and
+                    not f_lower.startswith("badge") and
+                    not f_lower.startswith("watermark") and
                     not f.startswith("clean_") and 
                     not f.endswith(".mkv.part")):
                     if f not in seen:
@@ -199,7 +250,7 @@ async def get_raw_files():
                         # Determine folder:
                         if f in file_folders and file_folders[f] in folders:
                             folder = file_folders[f]
-                        elif directory == MEDIA_DIR or f.endswith("_viral.mp4"):
+                        elif is_export:
                             folder = "Exported Renders"
                         elif f.startswith("yt_"):
                             folder = "YouTube & Web"
@@ -207,6 +258,8 @@ async def get_raw_files():
                             folder = "Photos"
                         else:
                             folder = "Footage"
+
+                        clip_role = "body"
 
                         files.append({
                             "name": f,
@@ -218,7 +271,8 @@ async def get_raw_files():
                             "url": f"/media/{f}",
                             "thumb_url": get_or_create_thumbnail(p, f) if info["media_type"] == "video" else f"/media/{f}",
                             "location": "temp" if directory == TEMP_DIR else "output",
-                            "folder": folder
+                            "folder": folder,
+                            "role": clip_role
                         })
     return {"files": files, "folders": folders}
 
@@ -421,10 +475,15 @@ class AiAutoEditRequest(BaseModel):
     include_bin_media: Optional[bool] = True
     music_track: Optional[str] = "viral_hype_beat.mp3"
     caption_preset: Optional[str] = "hormozi"
+    video_mood: Optional[str] = "Hype & Energetic"
+    custom_mood_prompt: Optional[str] = None
+    music_preference: Optional[str] = "auto_match"
+    language: Optional[str] = "en"
+    script_style: Optional[str] = "native"
 
 @app.post("/api/editor/ai-auto-edit")
 async def ai_auto_edit_endpoint(req: AiAutoEditRequest):
-    # Collect available media from media bins
+    # Collect available media from media bins (strictly excluding synthetic badges/watermarks)
     available_files = []
     if req.include_bin_media:
         seen = set()
@@ -432,13 +491,17 @@ async def ai_auto_edit_endpoint(req: AiAutoEditRequest):
             if os.path.exists(directory):
                 for f in sorted(os.listdir(directory)):
                     ext = os.path.splitext(f)[1].lower()
+                    f_lower = f.lower()
                     if (ext in ALL_MEDIA_EXT and 
                         not f.startswith("norm_") and 
                         not f.startswith("temp_") and 
                         not f.startswith("conv_") and 
+                        not f.startswith("stitched_") and 
                         not f.startswith("thumb_") and 
                         not f.startswith("action_thumb_") and 
-                        not f.startswith("stitched_") and 
+                        not f_lower.startswith("slum_art_") and
+                        not f_lower.startswith("badge") and
+                        not f_lower.startswith("watermark") and
                         not f.endswith(".mkv.part")):
                         if f not in seen:
                             seen.add(f)
@@ -456,12 +519,18 @@ async def ai_auto_edit_endpoint(req: AiAutoEditRequest):
         req.timeline_clips,
         req.target_duration or 30.0,
         req.pacing_mode or "hyper_viral",
-        available_files
+        available_files,
+        req.music_track,
+        req.video_mood or "Hype & Energetic",
+        req.custom_mood_prompt,
+        req.music_preference or "auto_match",
+        req.language or "en",
+        req.script_style or "native",
     )
 
     edited_clips = plan.get("edited_clips", req.timeline_clips)
     total_dur = plan.get("total_duration", sum(c["duration"] for c in edited_clips))
-    chosen_music = req.music_track or plan.get("music_track", "viral_hype_beat.mp3")
+    chosen_music = plan.get("music_track") or "none"
 
     return {
         "status": "success",
@@ -470,12 +539,24 @@ async def ai_auto_edit_endpoint(req: AiAutoEditRequest):
         "music_track": chosen_music,
         "music_duration": total_dur,
         "blur_in_duration": 0.45,
+        "video_mood": plan.get("video_mood", req.video_mood or "Hype & Energetic"),
+        "has_intro_splash": bool(plan.get("has_intro_splash", False)),
+        "intro_splash_duration": float(plan.get("intro_splash_duration", 0.0) or 0.0),
+        "has_outro_splash": bool(plan.get("has_outro_splash", False)),
+        "outro_splash_duration": float(plan.get("outro_splash_duration", 0.0) or 0.0),
+        "title_card": plan.get("title_card"),
+        "end_credits": plan.get("end_credits"),
         "caption_lines": plan.get("caption_lines", []),
+        "recommended_caption_mode": plan.get("recommended_caption_mode", "speech_only"),
+        "recommended_caption_preset": plan.get("recommended_caption_preset", req.caption_preset or "hormozi"),
+        "recommended_watermark": plan.get("recommended_watermark", "none"),
+        "enable_watermark": bool(plan.get("enable_watermark", False)),
         "hook_text": plan.get("hook_text", "Watch this street art transformation."),
         "reasoning": plan.get("reasoning", f"Paced to {total_dur:.0f}s with curiosity hook and dynamic motion."),
         "retention_score": plan.get("retention_score", 96),
         "caption": plan.get("caption", "Watch this street art piece transform!"),
-        "hashtags": plan.get("hashtags", ["#streetart", "#slumart", "#viral", "#timelapse"])
+        "hashtags": plan.get("hashtags", ["#streetart", "#slumart", "#viral", "#timelapse"]),
+        "sfx_cues": plan.get("sfx_cues", [])
     }
 
 @app.post("/api/editor/upload-multiple")
@@ -530,49 +611,93 @@ async def upload_multiple_videos(
 class TranscribeCaptionsRequest(BaseModel):
     filename: Optional[str] = None
     timeline_clips: Optional[List[Dict[str, Any]]] = None
+    language: Optional[str] = None
+    script_style: Optional[str] = "native"
 
 @app.post("/api/editor/transcribe-captions")
 async def transcribe_captions_endpoint(req: TranscribeCaptionsRequest):
-    target_fn = req.filename
-    if not target_fn and req.timeline_clips and len(req.timeline_clips) > 0:
+    transcriber = AudioTranscriber(model_size="base")
+    words = []
+    full_text_list = []
+    has_speech_overall = False
+
+    # 1. Multi-clip timeline transcription: scan all clips that contain dialogue
+    if req.timeline_clips and len(req.timeline_clips) > 0:
+        current_offset = 0.0
+        primary_placement_video = None
         for c in req.timeline_clips:
             fn = c.get("filename", "")
             ext = os.path.splitext(fn)[1].lower()
+            clip_dur = float(c.get("duration") or 3.0)
+            start_trim = float(c.get("start_trim") or 0.0)
+
             if ext in VIDEO_EXTENSIONS:
-                target_fn = fn
-                break
-        if not target_fn:
-            target_fn = req.timeline_clips[0].get("filename")
+                p = os.path.join(TEMP_DIR, fn)
+                if not os.path.exists(p):
+                    p = os.path.join(MEDIA_DIR, fn)
+                if os.path.exists(p):
+                    if not primary_placement_video:
+                        primary_placement_video = p
+                    try:
+                        clip_data = await asyncio.to_thread(transcriber.transcribe_with_words, p, req.language)
+                        if clip_data.get("has_speech") and clip_data.get("words"):
+                            has_speech_overall = True
+                            if clip_data.get("full_text"):
+                                full_text_list.append(clip_data["full_text"])
+                            for w in clip_data["words"]:
+                                ws = float(w.get("start", 0.0))
+                                we = float(w.get("end", 0.0))
+                                # Only include words spoken within the active trim range
+                                if we >= start_trim and ws <= start_trim + clip_dur:
+                                    adj_s = round(current_offset + max(0.0, ws - start_trim), 2)
+                                    adj_e = round(current_offset + min(clip_dur, we - start_trim), 2)
+                                    if adj_e > adj_s:
+                                        words.append({
+                                            "word": str(w.get("word", "")),
+                                            "start": adj_s,
+                                            "end": adj_e,
+                                            "probability": float(w.get("probability", 1.0))
+                                        })
+                    except Exception as e:
+                        logger.warning(f"Error transcribing clip {fn}: {e}")
+            current_offset += clip_dur
 
-    if not target_fn:
-        target_fn = "sample_test.mp4"
+        placement_target = primary_placement_video
+    else:
+        # Single target file
+        target_fn = req.filename or "sample_test.mp4"
+        p = os.path.join(TEMP_DIR, target_fn)
+        if not os.path.exists(p):
+            p = os.path.join(MEDIA_DIR, target_fn)
+        if not os.path.exists(p):
+            raise HTTPException(status_code=404, detail=f"Video file not found: {target_fn}")
+        placement_target = p
 
-    p = os.path.join(TEMP_DIR, target_fn)
-    if not os.path.exists(p):
-        p = os.path.join(MEDIA_DIR, target_fn)
-    if not os.path.exists(p):
-        raise HTTPException(status_code=404, detail=f"Video file not found: {target_fn}")
+        try:
+            data = await asyncio.to_thread(transcriber.transcribe_with_words, p, req.language)
+            if data.get("has_speech") and data.get("words"):
+                has_speech_overall = True
+                if data.get("full_text"):
+                    full_text_list.append(data["full_text"])
+                for w in data["words"]:
+                    words.append({
+                        "word": str(w.get("word", "")),
+                        "start": float(w.get("start", 0.0)),
+                        "end": float(w.get("end", 0.0)),
+                        "probability": float(w.get("probability", 1.0))
+                    })
+        except Exception as e:
+            logger.warning(f"Whisper transcription failed: {e}")
 
-    # 1. OpenCV Smart Video Analysis (Detect Top vs Bottom based on video action)
-    placement = SubtitleGenerator.detect_video_caption_placement(p)
-    reason = "Dense visual action/details in lower area. Recommended: TOP." if placement == "top" else "Upper region has visual focus. Recommended: BOTTOM."
-
-    # 2. Faster-Whisper Local Transcription
-    words = []
-    full_text = ""
-    try:
-        transcriber = AudioTranscriber(model_size="base")
-        data = await asyncio.to_thread(transcriber.transcribe_with_words, p)
-        full_text = data.get("full_text", "")
-        for w in data.get("words", []):
-            words.append({
-                "word": str(w.get("word", "")),
-                "start": float(w.get("start", 0.0)),
-                "end": float(w.get("end", 0.0)),
-                "probability": float(w.get("probability", 1.0))
-            })
-    except Exception as e:
-        logger.warning(f"Whisper transcription failed: {e}")
+    # 2. Safe zone placement analysis
+    placement = "bottom"
+    reason = "Default bottom subtitle placement."
+    if placement_target and os.path.exists(placement_target):
+        try:
+            placement = SubtitleGenerator.detect_video_caption_placement(placement_target)
+            reason = "Dense visual action in lower area. Recommended: TOP." if placement == "top" else "Upper region has visual focus. Recommended: BOTTOM."
+        except Exception:
+            pass
 
     # 3. Format punchy short-form viral segments (2-4 words per card)
     segments = []
@@ -580,7 +705,7 @@ async def transcribe_captions_endpoint(req: TranscribeCaptionsRequest):
         chunk = []
         line_id = 0
         max_words = 3
-        max_gap = 0.45
+        max_gap = 0.5
         for w in words:
             wt = w["word"].strip()
             if not wt:
@@ -589,54 +714,62 @@ async def transcribe_captions_endpoint(req: TranscribeCaptionsRequest):
             we = w["end"]
             if chunk:
                 if (ws - chunk[-1]["end"] > max_gap) or (len(chunk) >= max_words):
+                    raw_line = " ".join([c["word"] for c in chunk])
+                    has_indic_tok = any(("\u0c00" <= ch <= "\u0c7f") or ("\u0900" <= ch <= "\u097f") or ("\u0b80" <= ch <= "\u0bff") for ch in raw_line)
                     segments.append({
                         "id": line_id,
                         "start": round(chunk[0]["start"], 2),
                         "end": round(chunk[-1]["end"], 2),
-                        "text": " ".join([c["word"] for c in chunk]).upper()
+                        "text": raw_line if has_indic_tok else raw_line.upper()
                     })
                     line_id += 1
                     chunk = []
             chunk.append({"word": wt, "start": ws, "end": we})
         if chunk:
+            raw_line = " ".join([c["word"] for c in chunk])
+            has_indic_tok = any(("\u0c00" <= ch <= "\u0c7f") or ("\u0900" <= ch <= "\u097f") or ("\u0b80" <= ch <= "\u0bff") for ch in raw_line)
             segments.append({
                 "id": line_id,
                 "start": round(chunk[0]["start"], 2),
                 "end": round(chunk[-1]["end"], 2),
-                "text": " ".join([c["word"] for c in chunk]).upper()
+                "text": raw_line if has_indic_tok else raw_line.upper()
             })
-    else:
-        # Footage is silent or music-only: generate dynamic viral visual beat cards
-        vid_dur = 6.0
-        try:
-            cap = cv2.VideoCapture(p)
-            if cap.isOpened():
-                fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-                fc = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-                if fc > 0:
-                    vid_dur = fc / fps
-            cap.release()
-        except Exception:
-            pass
-        segments = await asyncio.to_thread(llm_director.generate_visual_beat_captions, vid_dur, "street art transformation")
-        full_text = " ".join([s["text"] for s in segments])
+
+    full_text = " ".join(full_text_list).strip()
 
     # 4. Local AI Director Insights (MLX Llama-3.2-3B)
     ai_insights = {}
-    try:
-        ai_insights = await asyncio.to_thread(llm_director.analyze_transcript, segments, full_text)
-    except Exception as e:
-        logger.warning(f"AI Director call failed: {e}")
+    if has_speech_overall and segments:
+        try:
+            ai_insights = await asyncio.to_thread(
+                llm_director.analyze_transcript,
+                segments,
+                full_text,
+                req.language or "en",
+                req.script_style or "native",
+            )
+        except Exception as e:
+            logger.warning(f"AI Director analysis error: {e}")
+            ai_insights = {
+                "hook_text": segments[0]["text"],
+                "hook_reasoning": "Opening dialogue with direct viewer focus.",
+                "retention_score": 92,
+                "caption": f"{full_text[:60]}... Watch the full video!",
+                "hashtags": ["#streetart", "#slumart", "#viral"]
+            }
+    else:
         ai_insights = {
-            "hook_text": segments[0]["text"] if segments else "Watch this street art transformation come alive.",
-            "hook_reasoning": "Curiosity gap detected with early visual pacing.",
-            "retention_score": 92,
-            "caption": "Watch this mural transform! Street art is taking over.",
-            "hashtags": ["#streetart", "#slumart", "#viral"]
+            "hook_text": "Watch this mural transformation come alive.",
+            "hook_reasoning": "Footage is instrumental visual b-roll without spoken dialogue.",
+            "retention_score": 90,
+            "caption": "Watch this street art piece transform! Pure creative skill.",
+            "hashtags": ["#streetart", "#slumart", "#viral", "#timelapse"]
         }
 
     return {
         "status": "success",
+        "has_speech": has_speech_overall,
+        "message": "Speech successfully transcribed." if has_speech_overall else "No spoken dialogue detected in footage.",
         "detected_placement": placement,
         "placement_reason": reason,
         "full_text": full_text,
@@ -781,18 +914,25 @@ async def serve_sound_effect(file_name: str):
 
 class DetectTargetRequest(BaseModel):
     filename: str
+    start_trim: Optional[float] = 0.0
+    end_trim: Optional[float] = None
 
 @app.post("/api/editor/detect-target")
 async def detect_target_endpoint(req: DetectTargetRequest):
     fname = req.filename.strip()
-    p = os.path.join(TEMP_DIR, fname)
-    if not os.path.exists(p):
-        p = os.path.join(MEDIA_DIR, fname)
-    if not os.path.exists(p):
+    p = ""
+    for cand_dir in (TEMP_DIR, MEDIA_DIR, os.path.abspath(os.path.join("narration_showcase", "unedited"))):
+        cand = os.path.join(cand_dir, fname)
+        if os.path.exists(cand):
+            p = cand
+            break
+    if not p or not os.path.exists(p):
         return {"status": "not_found", "target_x": 0.5, "target_x_pct": 50.0}
 
     from video_editor.reframer import detect_subject_target_x
-    target_x = await asyncio.to_thread(detect_subject_target_x, p)
+    target_x = await asyncio.to_thread(
+        detect_subject_target_x, p, float(req.start_trim or 0.0), req.end_trim
+    )
     return {
         "status": "success",
         "target_x": target_x,
@@ -1066,6 +1206,8 @@ class TimelineClipItem(BaseModel):
     speed: Optional[float] = 1.0
     reframe_mode: Optional[str] = "smart_auto"
     zoom_level: Optional[Any] = 1.0
+    target_x: Optional[float] = None
+    transition_out: Optional[Dict[str, Any]] = None
 
 class ProProcessVideoRequest(BaseModel):
     timeline_clips: Optional[List[TimelineClipItem]] = None
@@ -1085,13 +1227,24 @@ class ProProcessVideoRequest(BaseModel):
     blur_duration: Optional[float] = 0.45
     caption_start: Optional[float] = 0.0
     caption_end: Optional[float] = None
-    detect_existing_music: bool = True
+    detect_existing_music: bool = False
+    separate_dialogue_music: bool = True
     enable_watermark: bool = False
     watermark_position: Optional[str] = "top_right"
     watermark_width: Optional[int] = 280
-    watermark_motion: Optional[str] = "ai_adaptive"
+    watermark_motion: Optional[str] = "fade_in"
+    logo_fade_in: Optional[float] = 1.0
+    logo_fade_out: Optional[float] = 0.6
+    logo_delay: Optional[float] = 0.25
+    bgm_volume: Optional[float] = None
     caption_mode: Optional[str] = "speech_only"
     sfx_cues: Optional[List[Dict[str, Any]]] = None
+    enable_title_card: bool = False
+    title_card_config: Optional[Dict[str, Any]] = None
+    enable_end_credits: bool = False
+    end_credits_config: Optional[Dict[str, Any]] = None
+    language: Optional[str] = "en"
+    script_style: Optional[str] = "native"
 
 @app.post("/api/editor/process")
 async def process_video(req: ProProcessVideoRequest):
@@ -1112,10 +1265,19 @@ async def process_video(req: ProProcessVideoRequest):
 
     for idx, item in enumerate(clips_to_process):
         fname = item.filename.strip()
-        p = os.path.join(TEMP_DIR, fname)
-        if not os.path.exists(p):
-            p = os.path.join(MEDIA_DIR, fname)
-        if not os.path.exists(p):
+        p = fname if os.path.isabs(fname) and os.path.exists(fname) else ""
+        if not p:
+            for base_dir in (
+                TEMP_DIR,
+                MEDIA_DIR,
+                os.path.abspath(os.path.join("narration_showcase", "unedited")),
+                os.path.abspath(os.path.join("assets", "media")),
+            ):
+                cand = os.path.join(base_dir, fname)
+                if os.path.exists(cand):
+                    p = cand
+                    break
+        if not p or not os.path.exists(p):
             raise HTTPException(status_code=404, detail=f"Source clip not found: {fname}")
 
         ext = os.path.splitext(fname)[1].lower()
@@ -1167,19 +1329,95 @@ async def process_video(req: ProProcessVideoRequest):
 
     # Multi-clip stitching or single clip normalization with target reframing & zoom
     clip_configs = []
-    for item in clips_to_process:
+    accum_t = 0.0
+    auto_trans_sfx = []
+    for c_i, item in enumerate(clips_to_process):
+        trans_out = getattr(item, "transition_out", None)
+        c_dur = float(getattr(item, "duration", 3.0) or 3.0)
         clip_configs.append({
             "reframe_mode": getattr(item, "reframe_mode", "smart_auto") or "smart_auto",
-            "zoom_level": getattr(item, "zoom_level", 1.0) or 1.0
+            "zoom_level": getattr(item, "zoom_level", 1.0) or 1.0,
+            "target_x": getattr(item, "target_x", None),
+            "transition_out": trans_out
         })
+        t_overlap = 0.0
+        if c_i < len(clips_to_process) - 1 and trans_out and isinstance(trans_out, dict):
+            t_type = str(trans_out.get("type", "cut")).lower()
+            t_dur = float(trans_out.get("duration", 0.35) or 0.35)
+            if t_type != "cut" and t_dur > 0.05:
+                t_overlap = min(t_dur, c_dur * 0.4)
+            sfx_id = trans_out.get("sfx")
+            if sfx_id and sfx_id != "none":
+                seam_t = accum_t + c_dur - t_overlap
+                cue_t = seam_t - 1.15 if sfx_id == "cinema_riser" else seam_t - (t_overlap * 0.45)
+                auto_trans_sfx.append({
+                    "id": sfx_id,
+                    "time": round(max(0.0, cue_t), 2),
+                    "gain": 0.26
+                })
+        accum_t += max(0.2, c_dur - t_overlap)
+
+    # Merge transition SFX into sfx_cues
+    effective_sfx = list(req.sfx_cues or [])
+    if auto_trans_sfx:
+        existing_times = {round(float(c.get("time", 0.0)), 1) for c in effective_sfx if isinstance(c, dict)}
+        for tc in auto_trans_sfx:
+            if round(float(tc["time"]), 1) not in existing_times:
+                effective_sfx.append(tc)
+
+    temp_artifacts_to_clean = [tp for tp in processed_clip_paths if os.path.dirname(os.path.abspath(tp)) == os.path.abspath(TEMP_DIR) and os.path.basename(tp).startswith(("trim_", "conv_img_"))]
+
+    # Prepend AI-directed 21st.dev Kinetic Title Card if enabled
+    generated_intro_dur = 0.0
+    if req.enable_title_card and req.title_card_config:
+        from video_editor.title_credits_renderer import render_title_card_mp4
+        tc_cfg = dict(req.title_card_config)
+        tc_dur = float(tc_cfg.get("duration", 2.6) or 2.6)
+        tc_fade = 0.35
+        tc_path = os.path.join(TEMP_DIR, f"title_card_{os.getpid()}_{int(time.time())}.mp4")
+        await asyncio.to_thread(render_title_card_mp4, tc_cfg, tc_path, tc_dur, 30)
+        processed_clip_paths.insert(0, tc_path)
+        clip_configs.insert(0, {
+            "reframe_mode": "center_crop",
+            "zoom_level": 1.0,
+            "target_x": 0.5,
+            "transition_out": {"type": "fade", "duration": tc_fade, "sfx": "whoosh_fast"},
+        })
+        temp_artifacts_to_clean.append(tc_path)
+        shift_s = max(0.0, tc_dur - tc_fade)
+        for cue in effective_sfx:
+            if isinstance(cue, dict) and "time" in cue:
+                cue["time"] = round(float(cue["time"]) + shift_s, 2)
+        effective_sfx.insert(0, {"id": "whoosh_fast", "time": round(max(0.0, shift_s - 0.15), 2), "gain": 0.24})
+        generated_intro_dur = tc_dur
+
+    # Append AI-directed 21st.dev Bento End Credits Card if enabled
+    if req.enable_end_credits and req.end_credits_config:
+        from video_editor.title_credits_renderer import render_end_credits_mp4
+        ec_cfg = dict(req.end_credits_config)
+        ec_dur = float(ec_cfg.get("duration", 3.2) or 3.2)
+        ec_fade = 0.40
+        ec_path = os.path.join(TEMP_DIR, f"end_credits_{os.getpid()}_{int(time.time())}.mp4")
+        await asyncio.to_thread(render_end_credits_mp4, ec_cfg, ec_path, ec_dur, 30)
+        if clip_configs:
+            clip_configs[-1]["transition_out"] = {"type": "fade", "duration": ec_fade, "sfx": "none"}
+        processed_clip_paths.append(ec_path)
+        clip_configs.append({
+            "reframe_mode": "center_crop",
+            "zoom_level": 1.0,
+            "target_x": 0.5,
+            "transition_out": {"type": "cut", "duration": 0.0, "sfx": "none"},
+        })
+        temp_artifacts_to_clean.append(ec_path)
 
     is_multiclip = len(processed_clip_paths) > 1
     composer = MultiClipComposer(temp_dir=TEMP_DIR)
     if is_multiclip:
         stitched_name = f"stitched_{int(time.time())}.mp4"
         stitched_path = os.path.join(TEMP_DIR, stitched_name)
-        logger.info(f"Stitching {len(processed_clip_paths)} timeline clips into {stitched_name} with target reframing...")
+        logger.info(f"Stitching {len(processed_clip_paths)} timeline clips into {stitched_name} with target reframing and transitions...")
         video_to_process = await asyncio.to_thread(composer.stitch_clips, processed_clip_paths, stitched_path, clip_configs)
+        temp_artifacts_to_clean.append(stitched_path)
     else:
         # single clip: apply reframe normalization directly
         single_norm = os.path.join(TEMP_DIR, f"norm_single_{int(time.time())}.mp4")
@@ -1189,16 +1427,31 @@ async def process_video(req: ProProcessVideoRequest):
             processed_clip_paths[0],
             single_norm,
             cfg.get("reframe_mode", "smart_auto"),
-            cfg.get("zoom_level", 1.0)
+            cfg.get("zoom_level", 1.0),
+            cfg.get("target_x", None)
         )
+        temp_artifacts_to_clean.append(single_norm)
 
-    music_path = os.path.join(MUSIC_DIR, req.music_track) if req.music_track and req.music_track != "none" else None
+    if req.music_track in ("keep_original", "auto_smart"):
+        music_path = req.music_track
+    elif req.music_track and req.music_track != "none":
+        music_path = os.path.join(MUSIC_DIR, req.music_track)
+    else:
+        music_path = None
     watermark_path = os.path.join(WATERMARK_DIR, req.watermark) if req.watermark and req.watermark != "none" else None
 
     try:
         from main import load_config
         config = load_config()
         editor = VideoEditorPipeline(config, style_name=req.style_name)
+
+        intro_splash_dur = generated_intro_dur
+        for c in (req.timeline_clips or []):
+            c_role = getattr(c, "role", "") or ""
+            c_name = getattr(c, "filename", "") or ""
+            if c_role == "intro_splash" or any(k in c_name.lower() for k in ("splash", "intro", "logo", "title", "bumper", "card_intro")):
+                intro_splash_dur = float(getattr(c, "duration", 0.0) or 0.0)
+                break
 
         result = await asyncio.to_thread(
             editor.process_video,
@@ -1219,8 +1472,17 @@ async def process_video(req: ProProcessVideoRequest):
             enable_watermark=req.enable_watermark,
             watermark_position=req.watermark_position or "top_right",
             watermark_width=req.watermark_width or 280,
-            watermark_motion=req.watermark_motion or "ai_adaptive",
-            sfx_cues=req.sfx_cues
+            watermark_motion=req.watermark_motion or "fade_in",
+            sfx_cues=effective_sfx,
+            intro_splash_duration=intro_splash_dur,
+            logo_fade_in=req.logo_fade_in if req.logo_fade_in is not None else 1.0,
+            logo_fade_out=req.logo_fade_out if req.logo_fade_out is not None else 0.6,
+            logo_delay=req.logo_delay if req.logo_delay is not None else 0.25,
+            bgm_volume=req.bgm_volume,
+            separate_dialogue_music=req.separate_dialogue_music,
+            caption_mode=req.caption_mode or "speech_only",
+            language=req.language,
+            script_style=req.script_style or "native",
         )
 
         output_name = os.path.basename(result["video_path"])
@@ -1228,6 +1490,7 @@ async def process_video(req: ProProcessVideoRequest):
             "status": "success",
             "output_video": output_name,
             "video_url": f"/media/{output_name}",
+            "download_url": f"/api/editor/download/{output_name}",
             "hook_text": result.get("hook_text", ""),
             "hook_reasoning": result.get("hook_reasoning", ""),
             "retention_score": result.get("retention_score", 90),
@@ -1240,6 +1503,16 @@ async def process_video(req: ProProcessVideoRequest):
     except Exception as e:
         logger.error(f"Video processing failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        for fn in os.listdir(TEMP_DIR):
+            if fn.startswith("stitched_") and fn.endswith("_subs.ass"):
+                temp_artifacts_to_clean.append(os.path.join(TEMP_DIR, fn))
+        for tmp_p in temp_artifacts_to_clean:
+            if tmp_p and os.path.exists(tmp_p):
+                try:
+                    os.remove(tmp_p)
+                except Exception:
+                    pass
 
 # ==========================================
 # STEALTH CHROME SCOUT ENDPOINTS
@@ -1279,7 +1552,76 @@ class MultiPlatformDispatchRequest(BaseModel):
     hashtags: Optional[List[str]] = None
     media_file: Optional[str] = None
     recipient: Optional[str] = None
+    recipient_name: Optional[str] = None
+    recipient_username: Optional[str] = None
     custom_params: Optional[Dict[str, Any]] = None
+    sequence_count: Optional[int] = 5
+    delay_sec: Optional[int] = 8
+    use_ai_variations: Optional[bool] = False
+    distribution_mode: Optional[str] = "local"
+    contacts: Optional[List[Dict[str, str]]] = None
+
+class HumanRewriteRequest(BaseModel):
+    text: str
+    platform: str = "whatsapp"
+    tone: str = "casual"
+
+class CaptionGenRequest(BaseModel):
+    topic: str = "street art transformation"
+    platform: str = "whatsapp"
+    count: int = 5
+    tone: str = "viral_hype"
+
+class MessageTemplate(BaseModel):
+    id: Optional[str] = None
+    name: str
+    text: str
+    hashtags: Optional[str] = ""
+
+TEMPLATES_FILE = os.path.join(DATA_DIR, "saved_templates.json")
+
+def load_saved_templates() -> List[Dict[str, Any]]:
+    if os.path.exists(TEMPLATES_FILE):
+        try:
+            with open(TEMPLATES_FILE, "r") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    defaults = [
+        {
+            "id": "tpl_viral_streetart",
+            "name": "Viral Street Art Transformation",
+            "text": "Hey {name}, wait till you see what we built from scrap! Pure street art transformation from the streets. Watch the video attached.",
+            "hashtags": "#slumart #streetart #viral #arttransformation"
+        },
+        {
+            "id": "tpl_vip_preview",
+            "name": "VIP Project Preview",
+            "text": "Yo {name}, remember that project we talked about? Wait until you see the final 3D reveal on this mural. Let me know what you think!",
+            "hashtags": "#undergroundart #creativity #graffitiart #spraypaint"
+        },
+        {
+            "id": "tpl_impossible_wall",
+            "name": "Impossible Wall Reveal",
+            "text": "Hey {name}, they told us this wall was impossible to paint. 12 hours later, this is what happened. Check this out.",
+            "hashtags": "#urbanart #rawtalent #artreveal #streetarteverywhere"
+        },
+        {
+            "id": "tpl_collab_shoutout",
+            "name": "Underground Collab Outreach",
+            "text": "Bro {name}, dropping this raw street art footage before it blows up everywhere. What do you rate this out of 10?",
+            "hashtags": "#viralshort #explorepage #slumart #arttok"
+        }
+    ]
+    os.makedirs(os.path.dirname(TEMPLATES_FILE), exist_ok=True)
+    with open(TEMPLATES_FILE, "w") as f:
+        json.dump(defaults, f, indent=2)
+    return defaults
+
+def save_templates_list(templates: List[Dict[str, Any]]):
+    os.makedirs(os.path.dirname(TEMPLATES_FILE), exist_ok=True)
+    with open(TEMPLATES_FILE, "w") as f:
+        json.dump(templates, f, indent=2)
 
 CONTACTS_DB_FILE = os.path.join(DATA_DIR, "contacts_db.json")
 
@@ -1328,6 +1670,16 @@ async def websocket_device_endpoint(websocket: WebSocket, device_id: str):
     client_ip = websocket.client.host if websocket.client else "unknown"
     init_data["ip"] = client_ip
     device_conn = await registry.register(device_id, websocket, init_data)
+    replayed = await registry.flush_offline_tasks(device_id)
+    if replayed > 0:
+        logger.info(f"[{device_id}] Replayed {replayed} queued offline task(s) on WebSocket reconnect.")
+        await add_fleet_activity_log(
+            device_id=device_id,
+            model=device_conn.model,
+            level="INFO",
+            message=f"[{device_conn.model}] Connected and delivered {replayed} offline-queued automation(s).",
+            task_id=""
+        )
 
     if "contacts" in init_data and init_data["contacts"]:
         save_fleet_contacts(device_id, init_data["contacts"])
@@ -1341,7 +1693,10 @@ async def websocket_device_endpoint(websocket: WebSocket, device_id: str):
                 registry.update_heartbeat(
                     device_id,
                     battery=msg.get("battery"),
-                    status=msg.get("status", "IDLE")
+                    status=msg.get("status", "IDLE"),
+                    accessibility_active=msg.get("accessibility_active"),
+                    has_whatsapp=msg.get("has_whatsapp"),
+                    has_instagram=msg.get("has_instagram")
                 )
                 await websocket.send_json({"type": "heartbeat_ack", "timestamp": time.time()})
 
@@ -1353,30 +1708,104 @@ async def websocket_device_endpoint(websocket: WebSocket, device_id: str):
                 await websocket.send_json({"type": "contacts_ack", "count": len(contacts)})
 
             elif msg_type == "task_update":
-                task_id = msg.get("task_id")
-                progress = msg.get("progress")
-                status = msg.get("status")
+                task_id = msg.get("task_id", "")
+                progress = msg.get("progress", "")
+                status = msg.get("status", "UPDATING")
+                model = msg.get("model") or (device_conn.model if device_conn else "Android Device")
                 logger.info(f"[{device_id}] Task {task_id}: {status} ({progress})")
                 registry.update_heartbeat(device_id, status=status)
+                level = "QUEUED" if status == "QUEUED" else ("WARNING" if status == "WAITING_PREREQUISITE" else "PROGRESS")
+
+                # Sync waiting prerequisite state with fleet queue
+                if status == "WAITING_PREREQUISITE" and task_id:
+                    try:
+                        fq = load_fleet_queue()
+                        modified_q = False
+                        for q_item in fq:
+                            if q_item.get("task_id") == task_id or (q_item.get("status") == "dispatched" and not q_item.get("completed_at")):
+                                q_item["status"] = "waiting_prerequisite"
+                                q_item["progress"] = progress
+                                modified_q = True
+                                break
+                        if modified_q:
+                            save_fleet_queue(fq)
+                    except Exception as q_err:
+                        pass
+
+                await add_fleet_activity_log(
+                    device_id=device_id,
+                    model=model,
+                    level=level,
+                    message=f"[{model}] {progress}",
+                    task_id=task_id
+                )
 
             elif msg_type == "task_complete":
-                task_id = msg.get("task_id")
+                task_id = msg.get("task_id", "")
                 success = msg.get("success", False)
                 message = msg.get("message", "")
+                model = msg.get("model") or (device_conn.model if device_conn else "Android Device")
                 logger.info(f"[{device_id}] Task {task_id} done: {'SUCCESS' if success else 'FAILED'} - {message}")
                 registry.update_heartbeat(device_id, status="IDLE")
+
+                # Sync with fleet posting queue
+                if task_id:
+                    try:
+                        fq = load_fleet_queue()
+                        modified_q = False
+                        for q_item in fq:
+                            if q_item.get("task_id") == task_id or (q_item.get("status") == "dispatched" and not q_item.get("completed_at")):
+                                q_item["status"] = "completed" if success else "failed"
+                                q_item["completed_at"] = datetime.now().strftime("%H:%M:%S")
+                                if not success:
+                                    q_item["error"] = message
+                                modified_q = True
+                                break
+                        if modified_q:
+                            save_fleet_queue(fq)
+                    except Exception as q_err:
+                        logger.warning(f"Error updating fleet queue on task complete: {q_err}")
+
+                if success:
+                    log_text = f"[VERIFIED SUCCESS] Message successfully sent on {model} ({device_id}): {message}"
+                    await add_fleet_activity_log(
+                        device_id=device_id,
+                        model=model,
+                        level="SUCCESS",
+                        message=log_text,
+                        task_id=task_id
+                    )
+                else:
+                    log_text = f"[FAILED] Task failed on {model} ({device_id}): {message}"
+                    await add_fleet_activity_log(
+                        device_id=device_id,
+                        model=model,
+                        level="ERROR",
+                        message=log_text,
+                        task_id=task_id
+                    )
 
     except WebSocketDisconnect:
         logger.warning(f"Device disconnected: {device_id}")
     except Exception as e:
         logger.error(f"Error handling device {device_id}: {e}")
     finally:
-        await registry.unregister(device_id)
+        await registry.unregister(device_id, websocket=websocket)
 
 @app.get("/api/devices")
 async def get_online_devices():
     devices = registry.list_all_devices()
-    return {"total_online": len(devices), "devices": devices}
+    return {
+        "total_online": len(devices),
+        "devices": devices,
+        "pending_offline_queues": registry.get_pending_queue_counts(),
+    }
+
+@app.get("/api/fleet/activity-logs")
+async def get_fleet_activity_logs(since_id: int = 0):
+    async with _activity_log_lock:
+        new_logs = [log for log in fleet_activity_logs if log["id"] > since_id]
+        return {"logs": new_logs, "last_id": _activity_log_counter}
 
 @app.get("/api/fleet/contacts")
 async def get_fleet_contacts():
@@ -1387,18 +1816,62 @@ async def request_contacts_sync(limit: int = 20):
     await registry.broadcast_task({"type": "request_contacts", "limit": limit})
     return {"status": "requested", "message": f"Requested first {limit} contacts from all online devices"}
 
+@app.get("/api/fleet/templates")
+async def get_message_templates():
+    return {"templates": load_saved_templates()}
+
+@app.post("/api/fleet/templates")
+async def save_message_template(tpl: MessageTemplate):
+    templates = load_saved_templates()
+    t_id = tpl.id or f"tpl_{uuid.uuid4().hex[:8]}"
+    existing = False
+    for i, t in enumerate(templates):
+        if t.get("id") == t_id or t.get("name").strip().lower() == tpl.name.strip().lower():
+            templates[i] = {
+                "id": t_id,
+                "name": tpl.name.strip(),
+                "text": tpl.text.strip(),
+                "hashtags": (tpl.hashtags or "").strip()
+            }
+            existing = True
+            break
+    if not existing:
+        templates.append({
+            "id": t_id,
+            "name": tpl.name.strip(),
+            "text": tpl.text.strip(),
+            "hashtags": (tpl.hashtags or "").strip()
+        })
+    save_templates_list(templates)
+    return {"status": "saved", "template": {"id": t_id, "name": tpl.name}}
+
+@app.delete("/api/fleet/templates/{template_id}")
+async def delete_message_template(template_id: str):
+    templates = load_saved_templates()
+    templates = [t for t in templates if t.get("id") != template_id]
+    save_templates_list(templates)
+    return {"status": "deleted", "template_id": template_id}
+
 @app.get("/api/media-files")
 async def list_media_files():
-    if not os.path.exists(MEDIA_DIR):
-        return {"files": []}
-    files = [f for f in os.listdir(MEDIA_DIR) if f.lower().endswith((".mp4", ".mov", ".jpg", ".png"))]
-    return {"files": files}
+    found = []
+    seen = set()
+    scan_dirs = [MEDIA_DIR, TEMP_DIR, WATERMARK_DIR]
+    for d in scan_dirs:
+        if os.path.exists(d):
+            for f in os.listdir(d):
+                if f.lower().endswith((".mp4", ".mov", ".jpg", ".jpeg", ".png", ".webp")) and f not in seen:
+                    seen.add(f)
+                    found.append(f)
+    return {"files": sorted(found)}
 
 @app.get("/media/{file_name}")
 async def serve_media(file_name: str):
     file_path = os.path.join(MEDIA_DIR, file_name)
     if not os.path.exists(file_path):
         file_path = os.path.join(TEMP_DIR, file_name)
+    if not os.path.exists(file_path):
+        file_path = os.path.join(WATERMARK_DIR, file_name)
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Media file not found")
     ext = os.path.splitext(file_name)[1].lower()
@@ -1418,9 +1891,27 @@ async def serve_media(file_name: str):
         media_type = "image/jpeg"
     return FileResponse(file_path, media_type=media_type, filename=file_name)
 
+@app.api_route("/api/editor/download/{file_name}", methods=["GET", "HEAD"])
+async def download_rendered_video(file_name: str):
+    file_path = os.path.join(MEDIA_DIR, file_name)
+    if not os.path.exists(file_path):
+        file_path = os.path.join(TEMP_DIR, file_name)
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="File not found on server")
+    ext = os.path.splitext(file_name)[1].lower()
+    media_type = "video/mp4" if ext in (".mp4", ".mov", ".webm", ".mkv") else "image/png"
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        filename=file_name,
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'}
+    )
+
 @app.get("/media/thumb/{file_name}")
 async def serve_thumbnail(file_name: str):
     file_path = os.path.join(THUMBS_DIR, file_name)
+    if not os.path.exists(file_path):
+        file_path = os.path.join(TEMP_DIR, "thumbs", file_name)
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
     return FileResponse(file_path, media_type="image/jpeg", filename=file_name)
@@ -1437,6 +1928,9 @@ def get_lan_ip() -> str:
     except Exception:
         return "192.168.1.22"
 
+@app.head("/download/SlumArtFleetAgent.apk")
+@app.head("/download/fleet-agent.apk")
+@app.head("/api/fleet/download-apk")
 @app.get("/download/SlumArtFleetAgent.apk")
 @app.get("/download/fleet-agent.apk")
 @app.get("/api/fleet/download-apk")
@@ -1456,6 +1950,34 @@ async def download_fleet_apk():
         filename="SlumArtFleetAgent.apk",
         headers={"Content-Disposition": "attachment; filename=SlumArtFleetAgent.apk"}
     )
+
+@app.post("/api/fleet/generate-captions")
+async def api_generate_fleet_captions(req: CaptionGenRequest):
+    try:
+        variations = llm_director.generate_fleet_captions(
+            topic=req.topic,
+            platform=req.platform,
+            count=req.count,
+            tone=req.tone
+        )
+        return {"status": "success", "variations": variations}
+    except Exception as e:
+        logger.error(f"Error generating fleet captions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/fleet/rewrite-human")
+async def api_rewrite_human_message(req: HumanRewriteRequest):
+    try:
+        rewritten = await asyncio.to_thread(
+            llm_director.rewrite_human_text,
+            req.text,
+            req.platform,
+            req.tone
+        )
+        return {"status": "success", "original": req.text, "rewritten": rewritten}
+    except Exception as e:
+        logger.error(f"Error rewriting message: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/fleet/tunnel/status")
 async def get_tunnel_status():
@@ -1530,9 +2052,1472 @@ async def get_qr_download_code(request: Request):
         logger.error(f"Error generating QR code: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate QR code")
 
+@app.head("/instructions/img/{file_name}")
+@app.get("/instructions/img/{file_name}")
+async def serve_instruction_image(file_name: str):
+    safe_name = os.path.basename(file_name)
+    img_path = os.path.join(STATIC_DIR, "instructions", safe_name)
+    if not os.path.exists(img_path):
+        alt_path = os.path.join("Instructions", safe_name)
+        if os.path.exists(alt_path):
+            img_path = alt_path
+        else:
+            raise HTTPException(status_code=404, detail="Instruction image not found")
+    media_type = "image/png" if safe_name.endswith(".png") else "image/jpeg"
+    return FileResponse(img_path, media_type=media_type)
+
+@app.head("/instructions")
+@app.head("/volunteer-guide")
+@app.get("/instructions", response_class=HTMLResponse)
+@app.get("/volunteer-guide", response_class=HTMLResponse)
+async def serve_volunteer_instructions(request: Request):
+    lan_ip = get_lan_ip()
+    tunnel_info = tunnel_manager.get_info(lan_ip=lan_ip)
+    if tunnel_info["is_active"] and tunnel_info["public_url"]:
+        download_url = f"{tunnel_info['public_url']}/download/SlumArtFleetAgent.apk"
+        ws_url = tunnel_info["ws_url"]
+    else:
+        host_header = request.headers.get("host", f"{lan_ip}:8001")
+        port = host_header.split(":")[1] if ":" in host_header else "8001"
+        download_url = f"http://{lan_ip}:{port}/download/SlumArtFleetAgent.apk"
+        ws_url = f"ws://{lan_ip}:{port}"
+    from .instructions_page import get_volunteer_guide_html
+    return HTMLResponse(get_volunteer_guide_html(download_url=download_url, ws_url=ws_url))
+
+
+@app.get("/branding/slum-art-logo.png")
+async def serve_brand_logo():
+    candidates = [
+        os.path.join("android_agent", "app", "src", "main", "res", "drawable", "slum_art_brand_logo.png"),
+        os.path.join(STATIC_DIR, "slum_art_brand_logo.png"),
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return FileResponse(path, media_type="image/png")
+    raise HTTPException(status_code=404, detail="Brand logo not found")
+
+
+@app.get("/mobile-preview", response_class=HTMLResponse)
+async def serve_mobile_app_preview(request: Request):
+    lan_ip = get_lan_ip()
+    tunnel_info = tunnel_manager.get_info(lan_ip=lan_ip)
+    if tunnel_info["is_active"] and tunnel_info["public_url"]:
+        http_url = tunnel_info["public_url"]
+        ws_url = tunnel_info["ws_url"]
+    else:
+        host_header = request.headers.get("host", f"{lan_ip}:8001")
+        port = host_header.split(":")[1] if ":" in host_header else "8001"
+        http_url = f"http://{lan_ip}:{port}"
+        ws_url = f"ws://{lan_ip}:{port}"
+    from .mobile_preview_page import get_mobile_preview_html
+    return HTMLResponse(get_mobile_preview_html(ws_url=ws_url, http_url=http_url))
+
+
+# ==========================================
+# GENERAL TEMPLATE VIDEO STUDIO & VARIATIONS
+# ==========================================
+
+class VideoTemplatePayload(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    template_type: Optional[str] = "general"
+    language: Optional[str] = "en"
+    script_style: Optional[str] = "native"
+    aspect_ratio: Optional[str] = "9:16"
+    caption_preset: Optional[str] = "hormozi"
+    caption_position: Optional[str] = "smart"
+    caption_mode: Optional[str] = "speech_only"
+    pacing_mode: Optional[str] = "balanced"
+    target_duration: Optional[int] = 24
+    video_mood: Optional[str] = "Cinematic Story"
+    music_preference: Optional[str] = "auto_match"
+    music_track: Optional[str] = "auto_smart"
+    bgm_volume: Optional[float] = 0.14
+    enable_title_card: bool = True
+    enable_end_credits: bool = True
+    enable_blur_in: bool = True
+    enable_fades: bool = True
+    enable_watermark: bool = False
+    watermark: Optional[str] = "none"
+    watermark_position: Optional[str] = "top_right"
+    title_accent: Optional[str] = "amber"
+    bg_removal_mode: Optional[str] = "none"
+    troll_frequency: Optional[str] = "medium"
+    intro_style: Optional[str] = "kinetic_spotlight"
+    chroma_color: Optional[str] = "auto"
+    chroma_similarity: Optional[float] = 0.28
+    sequence_blocks: Optional[List[str]] = None
+    custom_intro_clip: Optional[str] = ""
+    custom_outro_clip: Optional[str] = ""
+    prompt_template: Optional[str] = ""
+    variation_axes: Optional[List[str]] = None
+
+
+class BatchGenerateRequest(BaseModel):
+    template_id: Optional[str] = None
+    template_overrides: Optional[Dict[str, Any]] = None
+    clips: Optional[List[str]] = None
+    review_url: Optional[str] = ""
+    review_start_sec: Optional[float] = None
+    review_duration_sec: Optional[float] = None
+    topic_prompt: Optional[str] = ""
+    variation_count: Optional[int] = 3
+    variation_axes: Optional[List[str]] = None
+    language: Optional[str] = None
+    script_style: Optional[str] = None
+    movie_name: Optional[str] = ""
+    industry: Optional[str] = ""
+    release_year: Optional[str] = ""
+    trailer_url: Optional[str] = ""
+    local_trailer_file: Optional[str] = ""
+    bg_removal_mode: Optional[str] = None
+    chroma_color: Optional[str] = "auto"
+    chroma_similarity: Optional[float] = 0.28
+    intro_style: Optional[str] = "kinetic_spotlight"
+    pinned_shot_indices: Optional[List[int]] = None
+    troll_frequency: Optional[str] = None
+    sequence_blocks: Optional[List[str]] = None
+    custom_intro_clip: Optional[str] = None
+    custom_outro_clip: Optional[str] = None
+    custom_intro_url: Optional[str] = ""
+    custom_outro_url: Optional[str] = ""
+
+
+class ImportMediaUrlRequest(BaseModel):
+    url_or_query: str
+    folder: Optional[str] = "Imported Clips"
+    start_sec: Optional[float] = None
+    duration_sec: Optional[float] = None
+
+
+class PreviewIntroRequest(BaseModel):
+    intro_style: Optional[str] = "kinetic_spotlight"
+    custom_intro_clip: Optional[str] = ""
+    custom_intro_url: Optional[str] = ""
+    movie_name: Optional[str] = "Movie Review"
+    industry: Optional[str] = "Cinema"
+    release_year: Optional[str] = "2024"
+    language: Optional[str] = "te"
+    script_style: Optional[str] = "native"
+    aspect_ratio: Optional[str] = "9:16"
+    headline: Optional[str] = ""
+    subtitle: Optional[str] = ""
+
+
+class PreviewCutoutRequest(BaseModel):
+    foreground_clip: Optional[str] = ""
+    review_url: Optional[str] = ""
+    review_start_sec: Optional[float] = None
+    review_duration_sec: Optional[float] = None
+    background_clip: Optional[str] = ""
+    trailer_url: Optional[str] = ""
+    movie_name: Optional[str] = ""
+    industry: Optional[str] = ""
+    release_year: Optional[str] = ""
+    bg_removal_mode: Optional[str] = "face_cutout"
+    chroma_color: Optional[str] = "auto"
+    chroma_similarity: Optional[float] = 0.28
+    aspect_ratio: Optional[str] = "9:16"
+
+
+class PreviewTrailerShotsRequest(BaseModel):
+    movie_name: Optional[str] = ""
+    industry: Optional[str] = ""
+    release_year: Optional[str] = ""
+    trailer_url: Optional[str] = ""
+    local_trailer_file: Optional[str] = ""
+
+
+class PreviewTemplateRequest(BaseModel):
+    language: Optional[str] = "te"
+    script_style: Optional[str] = "native"
+    aspect_ratio: Optional[str] = "9:16"
+    caption_preset: Optional[str] = "slumart"
+    caption_position: Optional[str] = "smart"
+    watermark: Optional[str] = "none"
+    enable_watermark: bool = False
+    foreground_clip: Optional[str] = ""
+    review_url: Optional[str] = ""
+    review_start_sec: Optional[float] = None
+    review_duration_sec: Optional[float] = None
+    background_clip: Optional[str] = ""
+    bg_removal_mode: Optional[str] = "face_cutout"
+    chroma_color: Optional[str] = "auto"
+    chroma_similarity: Optional[float] = 0.28
+    sample_text: Optional[str] = ""
+
+
+class PromoteVaultTrollRequest(BaseModel):
+    filename: str
+    title: Optional[str] = ""
+    emotion: Optional[str] = "laugh"
+    language: Optional[str] = "all"
+    tags: Optional[List[str]] = None
+
+
+class ImportTrollYouTubeRequest(BaseModel):
+    url_or_query: str
+    title: str
+    tags: Optional[List[str]] = None
+    emotion: Optional[str] = "laugh"
+    language: Optional[str] = "all"
+    start_sec: Optional[float] = 0.0
+    duration_sec: Optional[float] = 2.5
+    insertion_style: Optional[str] = "full_cut"
+
+
+def _resolve_studio_clip_path(fname: str) -> str:
+    clean = fname.strip()
+    if os.path.isabs(clean) and os.path.exists(clean):
+        return clean
+    for d in (
+        TEMP_DIR,
+        MEDIA_DIR,
+        os.path.abspath(os.path.join("narration_showcase", "unedited")),
+        os.path.abspath(os.path.join("assets", "media")),
+    ):
+        cand = os.path.join(d, clean)
+        if os.path.exists(cand):
+            return cand
+    return ""
+
+
+def _resolve_review_url_cached(
+    review_url: Optional[str],
+    start_sec: Optional[float] = None,
+    duration_sec: Optional[float] = None,
+) -> Optional[str]:
+    clean = (review_url or "").strip()
+    if not clean:
+        return None
+    import hashlib
+    import glob as _glob
+    from video_editor.media_importer import download_media_from_url
+
+    sig_src = f"{clean}|{start_sec or ''}|{duration_sec or ''}"
+    digest = hashlib.md5(sig_src.encode("utf-8")).hexdigest()[:10]
+    prefix = f"url_rev_{digest}"
+    existing = sorted(
+        [p for p in _glob.glob(os.path.join(TEMP_DIR, f"{prefix}*.mp4")) if os.path.getsize(p) > 50_000]
+    )
+    if existing:
+        return existing[0]
+
+    dl = download_media_from_url(
+        clean,
+        TEMP_DIR,
+        prefix=prefix,
+        start_sec=start_sec,
+        duration_sec=duration_sec,
+        max_height=1080,
+    )
+    return dl.get("path")
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"status": "ok", "service": "cinecut_studio"}
+
+
+@app.get("/", response_class=HTMLResponse)
+@app.head("/", response_class=HTMLResponse)
+@app.get("/store", response_class=HTMLResponse)
+@app.get("/website", response_class=HTMLResponse)
+async def serve_storefront_ui():
+    from .storefront_page import get_storefront_html
+    return HTMLResponse(get_storefront_html())
+
+
+@app.get("/api/store/catalog")
+async def api_store_catalog():
+    from .storefront import list_store_products
+    return {"status": "success", "products": list_store_products()}
+
+
+@app.get("/api/store/releases")
+async def api_store_releases():
+    from .storefront import get_release_manifest
+    return {"status": "success", "releases": get_release_manifest()}
+
+
+@app.post("/api/store/checkout")
+async def api_store_checkout(request: Request):
+    from .storefront import create_store_order
+    body = await request.json()
+    try:
+        order = create_store_order(
+            product_ids=list(body.get("product_ids") or []),
+            buyer_name=str(body.get("buyer_name") or "Creator"),
+            buyer_email=str(body.get("buyer_email") or ""),
+            currency=str(body.get("currency") or "USD"),
+        )
+        return {"status": "success", "order": order}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+def _extract_client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return str(request.client.host if request.client else "127.0.0.1")
+
+
+@app.post("/api/store/activate")
+async def api_store_activate(request: Request):
+    from .storefront import activate_license_in_studio
+    body = await request.json()
+    try:
+        res = activate_license_in_studio(
+            license_key=str(body.get("license_key") or ""),
+            fingerprint=str(body.get("fingerprint") or request.headers.get("x-device-fingerprint") or ""),
+            client_ip=_extract_client_ip(request),
+            hostname=str(body.get("hostname") or request.headers.get("x-device-hostname") or "Web Client"),
+            os_platform=str(body.get("os_platform") or request.headers.get("user-agent", "Browser")[:64]),
+            cpu_arch=str(body.get("cpu_arch") or "x64"),
+        )
+        return res
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+def _resolve_remote_license_server() -> str:
+    env_url = os.environ.get("CINECUT_LICENSE_SERVER", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    cfg_p = os.path.abspath(os.path.join("desktop_app", "config.json"))
+    if os.path.exists(cfg_p):
+        try:
+            with open(cfg_p, "r", encoding="utf-8") as fp:
+                u = str(json.load(fp).get("license_server_url") or "").strip()
+            if u.startswith(("http://", "https://")):
+                return u.rstrip("/")
+        except Exception:
+            pass
+    return ""
+
+
+@app.post("/api/license/verify")
+async def api_license_verify(request: Request):
+    from .storefront import activate_license_in_studio, LICENSES_FILE
+    from .admin_licensing import _sync_unlocked_templates_into_studio
+    body = await request.json()
+    name_in = str(body.get("name") or body.get("buyer_name") or "").strip()
+    key_in = str(body.get("license_key") or body.get("pin_10") or "")
+    fp_in = os.environ.get("CINECUT_HW_FINGERPRINT") or str(body.get("fingerprint") or request.headers.get("x-device-fingerprint") or "")
+    host_in = os.environ.get("CINECUT_HW_HOST") or str(body.get("hostname") or request.headers.get("x-device-hostname") or "Desktop Client")
+    os_in = os.environ.get("CINECUT_HW_OS") or str(body.get("os_platform") or "Desktop")
+    arch_in = str(body.get("cpu_arch") or "x64")
+
+    remote = _resolve_remote_license_server()
+    if remote:
+        import urllib.request
+        import urllib.error
+        payload = json.dumps({
+            "name": name_in,
+            "license_key": key_in,
+            "fingerprint": fp_in,
+            "hostname": host_in,
+            "os_platform": os_in,
+            "cpu_arch": arch_in,
+        }).encode("utf-8")
+        req_r = urllib.request.Request(
+            f"{remote}/api/license/verify",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req_r, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            names = _sync_unlocked_templates_into_studio(data.get("unlocked_templates") or [])
+            os.makedirs(os.path.dirname(LICENSES_FILE), exist_ok=True)
+            with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
+                json.dump({
+                    "license_key": data.get("order_id"),
+                    "account_name": data.get("account_name"),
+                    "fingerprint": fp_in,
+                    "offline_token": data.get("offline_token"),
+                    "activated_at": int(time.time()),
+                }, lfp, indent=2)
+            return {"status": "activated", "order_id": data.get("order_id"), "templates": names}
+        except urllib.error.HTTPError as he:
+            try:
+                err_d = json.loads(he.read().decode("utf-8")).get("detail", str(he))
+            except Exception:
+                err_d = str(he)
+            raise HTTPException(status_code=he.code, detail=err_d)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not reach license server: {exc}")
+
+    try:
+        res = activate_license_in_studio(
+            license_key=key_in,
+            fingerprint=fp_in,
+            client_ip=_extract_client_ip(request),
+            hostname=host_in,
+            os_platform=os_in,
+            cpu_arch=arch_in,
+            expected_name=name_in,
+        )
+        return res
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+def _evaluate_studio_license(fp_req: str = "") -> Dict[str, Any]:
+    """
+    Validates local hardware-bound license AND checks revocation status online when reachable.
+    If Admin / License server is down/unreachable, FAILS OPEN for valid non-revoked buyers;
+    if explicitly revoked or blocked, locks Studio immediately.
+    """
+    from .storefront import LICENSES_FILE
+    from .admin_licensing import check_license_revocation_status, _sync_unlocked_templates_into_studio
+
+    if not os.path.exists(LICENSES_FILE):
+        return {"licensed": False}
+    try:
+        with open(LICENSES_FILE, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+    except Exception:
+        return {"licensed": False}
+
+    if data.get("revoked"):
+        return {"licensed": False, "revoked": True, "reason": data.get("revoked_reason") or "License revoked by administrator."}
+
+    lic_key = str(data.get("license_key") or "").strip()
+    saved_fp = str(data.get("fingerprint") or "").strip()
+    effective_fp = fp_req or saved_fp
+    if not lic_key or (saved_fp and fp_req and saved_fp != fp_req):
+        return {"licensed": False}
+
+    remote = _resolve_remote_license_server()
+    if remote:
+        import urllib.request
+        import urllib.error
+        try:
+            payload = json.dumps({"license_key": lic_key, "fingerprint": effective_fp}).encode("utf-8")
+            req_r = urllib.request.Request(
+                f"{remote}/api/license/check-status",
+                data=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req_r, timeout=3.5) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+            if st.get("revoked") or st.get("device_blocked") or st.get("active") is False:
+                reason = st.get("reason") or "License revoked or blocked by administrator."
+                data["revoked"] = True
+                data["revoked_reason"] = reason
+                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
+                    json.dump(data, lfp, indent=2)
+                return {"licensed": False, "revoked": True, "reason": reason}
+            if st.get("unlocked_templates"):
+                _sync_unlocked_templates_into_studio(st["unlocked_templates"])
+        except urllib.error.HTTPError as he:
+            if he.code in (401, 403):
+                reason = "License revoked or device blocked by administrator."
+                data["revoked"] = True
+                data["revoked_reason"] = reason
+                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
+                    json.dump(data, lfp, indent=2)
+                return {"licensed": False, "revoked": True, "reason": reason}
+            # 5xx / backend outage -> fail-open so paid buyers stay unlocked!
+            data["offline_grace"] = True
+        except Exception:
+            # Connection refused / offline / admin backend down -> fail-open cleanly!
+            data["offline_grace"] = True
+    else:
+        try:
+            st = check_license_revocation_status(lic_key, effective_fp)
+            if not st.get("active", True):
+                reason = st.get("reason") or "License revoked by administrator."
+                data["revoked"] = True
+                data["revoked_reason"] = reason
+                with open(LICENSES_FILE, "w", encoding="utf-8") as lfp:
+                    json.dump(data, lfp, indent=2)
+                return {"licensed": False, "revoked": True, "reason": reason}
+        except Exception:
+            data["offline_grace"] = True
+
+    return {"licensed": True, **data}
+
+
+@app.post("/api/license/check-status")
+async def api_license_check_status(request: Request):
+    from .admin_licensing import check_license_revocation_status
+    body = await request.json()
+    res = check_license_revocation_status(
+        str(body.get("license_key") or ""),
+        str(body.get("fingerprint") or ""),
+    )
+    if not res.get("active", True):
+        raise HTTPException(status_code=403, detail=res.get("reason") or "License revoked")
+    return res
+
+
+@app.post("/api/license/heartbeat")
+async def api_license_heartbeat(request: Request):
+    """Logs active studio usage duration & periodically checks revocation (fails open if backend is down)."""
+    from .storefront import LICENSES_FILE
+    from .admin_licensing import record_license_usage, _sync_unlocked_templates_into_studio
+    body = await request.json()
+    delta = int(body.get("delta_seconds") or 60)
+    rendered = bool(body.get("rendered", False))
+    fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or str(body.get("fingerprint") or request.headers.get("x-device-fingerprint") or "")
+    lic_key = str(body.get("license_key") or "").strip()
+
+    if not lic_key and os.path.exists(LICENSES_FILE):
+        try:
+            with open(LICENSES_FILE, "r", encoding="utf-8") as fp:
+                lic_key = str(json.load(fp).get("license_key") or "")
+        except Exception:
+            pass
+    if not lic_key:
+        return {"licensed": False}
+
+    remote = _resolve_remote_license_server()
+    if remote:
+        import urllib.request
+        import urllib.error
+        try:
+            payload = json.dumps({
+                "license_key": lic_key,
+                "fingerprint": fp_req,
+                "delta_seconds": delta,
+                "rendered": rendered,
+            }).encode("utf-8")
+            req_r = urllib.request.Request(f"{remote}/api/license/heartbeat", data=payload, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req_r, timeout=3.5) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+            if st.get("unlocked_templates"):
+                _sync_unlocked_templates_into_studio(st["unlocked_templates"])
+            return {"licensed": True, **st}
+        except urllib.error.HTTPError as he:
+            if he.code in (401, 403):
+                if os.path.exists(LICENSES_FILE):
+                    try:
+                        d = json.load(open(LICENSES_FILE, "r", encoding="utf-8"))
+                        d["revoked"] = True
+                        d["revoked_reason"] = "License revoked or device blocked by administrator."
+                        json.dump(d, open(LICENSES_FILE, "w", encoding="utf-8"), indent=2)
+                    except Exception:
+                        pass
+                raise HTTPException(status_code=403, detail="License revoked or blocked by administrator.")
+            return {"licensed": True, "offline_grace": True}
+        except Exception:
+            return {"licensed": True, "offline_grace": True}
+
+    res = record_license_usage(lic_key, fingerprint=fp_req, client_ip=_extract_client_ip(request), delta_seconds=delta, rendered=rendered)
+    if not res.get("active", True):
+        if os.path.exists(LICENSES_FILE):
+            try:
+                d = json.load(open(LICENSES_FILE, "r", encoding="utf-8"))
+                d["revoked"] = True
+                d["revoked_reason"] = res.get("reason") or "License revoked."
+                json.dump(d, open(LICENSES_FILE, "w", encoding="utf-8"), indent=2)
+            except Exception:
+                pass
+        raise HTTPException(status_code=403, detail=res.get("reason") or "License revoked.")
+    if res.get("unlocked_templates"):
+        _sync_unlocked_templates_into_studio(res["unlocked_templates"])
+    return {"licensed": True, **res}
+
+
+@app.get("/api/license/status")
+async def api_license_status(request: Request):
+    fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or request.headers.get("x-device-fingerprint") or ""
+    return _evaluate_studio_license(fp_req)
+
+
+@app.post("/api/license/logout")
+async def api_license_logout():
+    from .storefront import LICENSES_FILE
+    if os.path.exists(LICENSES_FILE):
+        try:
+            os.remove(LICENSES_FILE)
+        except OSError:
+            pass
+    return {"status": "logged_out"}
+
+
+@app.get("/api/app/latest")
+async def api_app_latest():
+    from .admin_licensing import admin_dashboard_snapshot
+    snap = admin_dashboard_snapshot()
+    st = snap.get("settings") or {}
+    ru = st.get("release_urls") or {}
+    return {
+        "version": st.get("app_version") or "1.0.0",
+        "release_notes": st.get("release_notes") or "",
+        "github_repo": st.get("github_repo") or "Danaemisdan/AI-editor",
+        "github_branch": st.get("github_branch") or "main",
+        "download_urls": {
+            "macos": ru.get("macos") or "/api/store/download-app/macos",
+            "windows": ru.get("windows") or "/api/store/download-app/windows",
+            "linux": ru.get("linux") or "/api/store/download-app/linux",
+        },
+    }
+
+
+def _require_studio_access(request: Request) -> None:
+    fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or request.headers.get("x-device-fingerprint") or ""
+    st = _evaluate_studio_license(fp_req)
+    if not st.get("licensed"):
+        raise HTTPException(
+            status_code=401,
+            detail=st.get("reason") or "Studio is locked. Activate with your Name, License Key & 10-digit PIN first.",
+        )
+
+
+def _guard_admin_surface() -> None:
+    if os.environ.get("CINECUT_BUYER_APP") == "1":
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _require_admin(request: Request) -> None:
+    _guard_admin_surface()
+    from .admin_licensing import validate_admin_token
+    tok = request.headers.get("x-admin-token") or ""
+    if not validate_admin_token(tok):
+        raise HTTPException(status_code=401, detail="Admin authentication required")
+
+
+@app.get("/admin", response_class=HTMLResponse)
+async def serve_admin_panel():
+    _guard_admin_surface()
+    from .admin_page import get_admin_panel_html
+    from .admin_licensing import get_current_admin_code_for_banner
+    get_current_admin_code_for_banner()
+    return HTMLResponse(get_admin_panel_html())
+
+
+@app.post("/api/admin/login")
+async def api_admin_login(request: Request):
+    _guard_admin_surface()
+    from .admin_licensing import verify_and_rotate_admin_code
+    body = await request.json()
+    res = verify_and_rotate_admin_code(str(body.get("code") or ""), client_ip=_extract_client_ip(request))
+    if not res:
+        raise HTTPException(status_code=401, detail="Invalid 10-digit single-use passcode")
+    return res
+
+
+@app.get("/api/admin/dashboard")
+async def api_admin_dashboard(request: Request):
+    _require_admin(request)
+    from .admin_licensing import admin_dashboard_snapshot
+    return admin_dashboard_snapshot()
+
+
+@app.post("/api/admin/rotate-code")
+async def api_admin_rotate_code(request: Request):
+    _require_admin(request)
+    from .admin_licensing import manual_rotate_admin_code
+    return {"next_admin_code": manual_rotate_admin_code()}
+
+
+@app.post("/api/admin/accounts")
+async def api_admin_create_account(request: Request):
+    _require_admin(request)
+    from .admin_licensing import create_licensed_account
+    body = await request.json()
+    try:
+        acc = create_licensed_account(
+            name=str(body.get("name") or "Creator"),
+            email=str(body.get("email") or ""),
+            unlocked_templates=list(body.get("unlocked_templates") or ["tpl_movie_review_troll"]),
+            max_devices=int(body.get("max_devices") or 1),
+            custom_license_key=str(body.get("license_key") or ""),
+        )
+        return {"status": "success", "account": acc}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/admin/device-action")
+async def api_admin_device_action(request: Request):
+    _require_admin(request)
+    from .admin_licensing import admin_approve_or_block_device
+    body = await request.json()
+    ok = admin_approve_or_block_device(
+        str(body.get("account_id") or ""),
+        str(body.get("fingerprint") or ""),
+        str(body.get("action") or "block"),
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail="Account/device not found")
+    return {"status": "ok"}
+
+
+@app.post("/api/admin/revoke")
+async def api_admin_revoke(request: Request):
+    _require_admin(request)
+    from .admin_licensing import admin_toggle_revoke
+    body = await request.json()
+    ok = admin_toggle_revoke(str(body.get("account_id") or ""), bool(body.get("revoked", True)))
+    if not ok:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return {"status": "ok"}
+
+
+@app.post("/api/admin/account-templates")
+async def api_admin_account_templates(request: Request):
+    _require_admin(request)
+    from .admin_licensing import admin_update_account_templates
+    body = await request.json()
+    acc = admin_update_account_templates(
+        str(body.get("account_id") or ""),
+        list(body.get("unlocked_templates") or []),
+        mode=str(body.get("mode") or "replace"),
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return {"status": "success", "account": acc}
+
+
+@app.post("/api/admin/settings")
+async def api_admin_settings(request: Request):
+    _require_admin(request)
+    from .admin_licensing import admin_update_settings
+    body = await request.json()
+    st = admin_update_settings(
+        notify_webhook_url=body.get("notify_webhook_url"),
+        release_urls=body.get("release_urls"),
+        app_version=body.get("app_version"),
+        release_notes=body.get("release_notes"),
+        github_repo=body.get("github_repo"),
+        github_branch=body.get("github_branch"),
+    )
+    return {"status": "ok", "settings": st}
+
+
+@app.get("/api/store/pack/{license_key}")
+async def api_store_download_pack(license_key: str):
+    from .storefront import export_template_pack_payload
+    pack = export_template_pack_payload(license_key)
+    if not pack:
+        raise HTTPException(status_code=404, detail="License key not found")
+    payload_bytes = json.dumps(pack, indent=2, ensure_ascii=False).encode("utf-8")
+    return StreamingResponse(
+        iter([payload_bytes]),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="cinecut-pack-{pack["order_id"]}.json"'},
+    )
+
+
+@app.api_route("/api/store/download-app/{platform}", methods=["GET", "HEAD"])
+async def api_store_download_app(platform: str):
+    from .storefront import RELEASES_DIR, get_release_manifest
+    plat = (platform or "").strip().lower()
+    manifest = {r["platform"]: r for r in get_release_manifest()}
+    if plat not in manifest:
+        raise HTTPException(status_code=404, detail="Unsupported platform. Use macos, windows, or linux.")
+    rec = manifest[plat]
+    fpath = os.path.join(RELEASES_DIR, rec["filename"])
+    if not os.path.isfile(fpath):
+        raise HTTPException(status_code=404, detail="Release package not built yet. Run build_cross_platform_releases.py.")
+    mime = "application/gzip" if rec["filename"].endswith(".tar.gz") else "application/zip"
+    return FileResponse(
+        fpath,
+        media_type=mime,
+        filename=rec["filename"],
+        headers={"Content-Disposition": f'attachment; filename="{rec["filename"]}"'},
+    )
+
+
+@app.get("/studio", response_class=HTMLResponse)
+@app.head("/studio", response_class=HTMLResponse)
+@app.get("/editor", response_class=HTMLResponse)
+async def serve_template_studio_ui():
+    from .template_studio_page import get_template_studio_html
+    return HTMLResponse(get_template_studio_html())
+
+
+@app.get("/api/studio/templates")
+async def api_list_studio_templates():
+    from .template_studio import list_templates
+    return {"status": "success", "templates": list_templates()}
+
+
+@app.post("/api/studio/templates")
+async def api_create_studio_template(payload: VideoTemplatePayload):
+    from .template_studio import create_template
+    tpl = create_template(payload.model_dump())
+    return {"status": "success", "template": tpl}
+
+
+@app.put("/api/studio/templates/{template_id}")
+async def api_update_studio_template(template_id: str, payload: VideoTemplatePayload):
+    from .template_studio import update_template
+    tpl = update_template(template_id, payload.model_dump())
+    if not tpl:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"status": "success", "template": tpl}
+
+
+@app.delete("/api/studio/templates/{template_id}")
+async def api_delete_studio_template(template_id: str):
+    from .template_studio import delete_template
+    if not delete_template(template_id):
+        raise HTTPException(status_code=404, detail="Template not found")
+    return {"status": "success", "deleted": template_id}
+
+
+@app.post("/api/studio/batch-generate")
+async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
+    _require_studio_access(request)
+    try:
+        from .admin_licensing import record_license_usage
+        from .storefront import LICENSES_FILE
+        if os.path.exists(LICENSES_FILE):
+            lk = str(json.load(open(LICENSES_FILE, "r", encoding="utf-8")).get("license_key") or "")
+            fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or request.headers.get("x-device-fingerprint") or ""
+            if lk:
+                record_license_usage(lk, fingerprint=fp_req, client_ip=_extract_client_ip(request), delta_seconds=0, rendered=True)
+    except Exception:
+        pass
+    from .template_studio import (
+        STUDIO_JOBS,
+        build_variation_configs,
+        get_template,
+        list_templates,
+        run_batch_variation_job,
+    )
+
+    clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
+    if req.review_url and req.review_url.strip():
+        try:
+            url_path = await asyncio.to_thread(
+                _resolve_review_url_cached,
+                req.review_url,
+                req.review_start_sec,
+                req.review_duration_sec,
+            )
+            if url_path:
+                fname = os.path.basename(url_path)
+                if fname not in clips:
+                    clips.insert(0, fname)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not fetch Review Video Link: {exc}")
+
+    if not clips and (req.movie_name and req.movie_name.strip()):
+        # Auto-find an explainer / roast review video on YouTube when only movie name/link is supplied
+        def _auto_find_explainer() -> Optional[str]:
+            import yt_dlp
+            q = f"ytsearch6:{req.movie_name.strip()} roast pitch meeting explanation review {req.language or ''}".strip()
+            with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "no_warnings": True}) as ydl:
+                res = ydl.extract_info(q, download=False)
+            entries = [e for e in ((res or {}).get("entries") or []) if isinstance(e, dict) and e.get("webpage_url")]
+            entries.sort(key=lambda e: (0 if (150.0 <= float(e.get("duration") or 0) <= 950.0) else 1, -float(e.get("view_count") or 0)))
+            if not entries:
+                return None
+            return _resolve_review_url_cached(entries[0]["webpage_url"])
+
+        try:
+            auto_p = await asyncio.to_thread(_auto_find_explainer)
+            if auto_p:
+                clips.append(os.path.basename(auto_p))
+        except Exception:
+            pass
+
+    if not clips:
+        raise HTTPException(status_code=400, detail="Select a clip or paste a Review Video Link in Slot A.")
+
+    for c in clips:
+        if not _resolve_studio_clip_path(c):
+            raise HTTPException(status_code=404, detail=f"Clip not found: {c}")
+
+    base_tpl = get_template(req.template_id) if req.template_id else None
+    if not base_tpl:
+        all_t = list_templates()
+        base_tpl = dict(all_t[0]) if all_t else {}
+    else:
+        base_tpl = dict(base_tpl)
+
+    if req.template_overrides:
+        base_tpl.update(req.template_overrides)
+
+    resolved_intro_clip = req.custom_intro_clip if req.custom_intro_clip is not None else base_tpl.get("custom_intro_clip", "")
+    resolved_outro_clip = req.custom_outro_clip if req.custom_outro_clip is not None else base_tpl.get("custom_outro_clip", "")
+    if req.custom_intro_url and req.custom_intro_url.strip():
+        try:
+            ip = await asyncio.to_thread(_resolve_review_url_cached, req.custom_intro_url, 0.0, 4.0)
+            if ip:
+                resolved_intro_clip = os.path.basename(ip)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not fetch Intro Video Link: {exc}")
+    if req.custom_outro_url and req.custom_outro_url.strip():
+        try:
+            op = await asyncio.to_thread(_resolve_review_url_cached, req.custom_outro_url, 0.0, 4.0)
+            if op:
+                resolved_outro_clip = os.path.basename(op)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not fetch Outro Video Link: {exc}")
+
+    movie_opts = {
+        "movie_name": req.movie_name or "",
+        "industry": req.industry or "",
+        "release_year": req.release_year or "",
+        "trailer_url": req.trailer_url or "",
+        "local_trailer_file": req.local_trailer_file or "",
+        "bg_removal_mode": req.bg_removal_mode or base_tpl.get("bg_removal_mode", "none"),
+        "chroma_color": req.chroma_color or base_tpl.get("chroma_color", "auto"),
+        "chroma_similarity": req.chroma_similarity if req.chroma_similarity is not None else base_tpl.get("chroma_similarity", 0.28),
+        "intro_style": req.intro_style or base_tpl.get("intro_style", "none"),
+        "pinned_shot_indices": req.pinned_shot_indices or [],
+        "troll_frequency": req.troll_frequency or base_tpl.get("troll_frequency", "medium"),
+        "sequence_blocks": req.sequence_blocks or base_tpl.get("sequence_blocks"),
+        "custom_intro_clip": resolved_intro_clip,
+        "custom_outro_clip": resolved_outro_clip,
+    }
+
+    variation_configs = await asyncio.to_thread(
+        build_variation_configs,
+        base_tpl,
+        clips,
+        req.topic_prompt or base_tpl.get("prompt_template", ""),
+        req.variation_count or 3,
+        req.variation_axes or base_tpl.get("variation_axes") or ["hooks", "caption_preset", "music"],
+        req.language or base_tpl.get("language") or "en",
+        req.script_style or base_tpl.get("script_style") or "native",
+        MUSIC_DIR,
+        llm_director,
+        movie_opts,
+    )
+
+    job_id = uuid.uuid4().hex[:10]
+    STUDIO_JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "queued",
+        "progress_pct": 0,
+        "current_step": f"Queued {len(variation_configs)} variation(s)...",
+        "template_name": base_tpl.get("name", "Custom Template"),
+        "language": variation_configs[0]["language"] if variation_configs else "en",
+        "script_style": variation_configs[0]["script_style"] if variation_configs else "native",
+        "total_variations": len(variation_configs),
+        "completed_variations": 0,
+        "created_at": int(time.time()),
+        "variations": [
+            {
+                "index": v["index"],
+                "label": v["label"],
+                "angle": v["angle"],
+                "language": v["language"],
+                "script_style": v["script_style"],
+                "aspect_ratio": v["aspect_ratio"],
+                "caption_preset": v["caption_preset"],
+                "caption_position": v["caption_position"],
+                "pacing_mode": v["pacing_mode"],
+                "music_track": v["music_track"],
+                "hook_text": v["headline"],
+                "caption": v["social_caption"],
+                "hashtags": v["hashtags"],
+                "status": "queued",
+                "output_video": None,
+                "video_url": None,
+                "download_url": None,
+                "duration": None,
+                "error": None,
+            }
+            for v in variation_configs
+        ],
+    }
+
+    asyncio.create_task(
+        run_batch_variation_job(
+            job_id=job_id,
+            variation_configs=variation_configs,
+            resolve_clip_fn=_resolve_studio_clip_path,
+            media_info_fn=get_media_info,
+            temp_dir=TEMP_DIR,
+            music_dir=MUSIC_DIR,
+            watermark_dir=WATERMARK_DIR,
+        )
+    )
+    return {"status": "success", "job": STUDIO_JOBS[job_id]}
+
+
+@app.get("/api/studio/jobs/{job_id}")
+async def api_get_studio_job(job_id: str):
+    from .template_studio import STUDIO_JOBS
+    job = STUDIO_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    return {"status": "success", "job": job}
+
+
+@app.get("/api/studio/jobs")
+async def api_list_studio_jobs():
+    from .template_studio import STUDIO_JOBS
+    jobs = sorted(STUDIO_JOBS.values(), key=lambda j: j.get("created_at", 0), reverse=True)[:12]
+    return {"status": "success", "jobs": jobs}
+
+
+@app.get("/trolls/{filename}")
+async def serve_troll_media(filename: str):
+    from video_editor.troll_library import TROLLS_DIR, _ensure_registry, resolve_troll_video_path
+    clean = os.path.basename(filename)
+    path = os.path.join(TROLLS_DIR, clean)
+    if not os.path.exists(path):
+        # On-demand render if requesting a starter reaction asset not yet materialized
+        for item in _ensure_registry():
+            if item.get("filename") == clean and item.get("is_starter"):
+                path = await asyncio.to_thread(resolve_troll_video_path, item)
+                break
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Troll video not found")
+    return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/api/studio/trolls")
+async def api_list_trolls(
+    emotion: Optional[str] = None,
+    language: Optional[str] = None,
+    q: Optional[str] = None,
+    scope: Optional[str] = "all_vault",
+):
+    from video_editor.troll_library import list_trolls
+    include_vault = (scope == "all_vault")
+    return {"status": "success", "trolls": list_trolls(emotion=emotion, language=language, q=q, include_vault_media=include_vault)}
+
+
+@app.post("/api/studio/trolls/upload")
+async def api_upload_troll(
+    file: UploadFile = File(...),
+    title: str = Form("Custom Troll"),
+    tags: str = Form(""),
+    emotion: str = Form("laugh"),
+    language: str = Form("all"),
+    insertion_style: str = Form("full_cut"),
+):
+    from video_editor.troll_library import add_uploaded_troll
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty upload file")
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+    entry = await asyncio.to_thread(
+        add_uploaded_troll,
+        content,
+        file.filename or "troll.mp4",
+        title,
+        tag_list,
+        emotion,
+        language,
+        insertion_style,
+    )
+    return {"status": "success", "troll": entry}
+
+
+@app.post("/api/studio/trolls/import-youtube")
+async def api_import_troll_youtube(req: ImportTrollYouTubeRequest):
+    from video_editor.troll_library import import_youtube_troll
+    try:
+        entry = await asyncio.to_thread(
+            import_youtube_troll,
+            req.url_or_query,
+            req.title,
+            req.tags or [],
+            req.emotion or "laugh",
+            req.language or "all",
+            req.start_sec or 0.0,
+            req.duration_sec or 2.5,
+            req.insertion_style or "full_cut",
+        )
+        return {"status": "success", "troll": entry}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/studio/trolls/{troll_id}")
+async def api_delete_troll(troll_id: str):
+    from video_editor.troll_library import delete_troll
+    if not delete_troll(troll_id):
+        raise HTTPException(status_code=404, detail="Troll not found")
+    return {"status": "success", "deleted": troll_id}
+
+
+@app.post("/api/studio/trolls/promote")
+async def api_promote_vault_troll(req: PromoteVaultTrollRequest):
+    from video_editor.troll_library import add_uploaded_troll
+    src_path = _resolve_studio_clip_path(req.filename)
+    if not src_path or not os.path.exists(src_path):
+        raise HTTPException(status_code=404, detail=f"Clip not found in vault: {req.filename}")
+    with open(src_path, "rb") as fp:
+        content = fp.read()
+    entry = await asyncio.to_thread(
+        add_uploaded_troll,
+        content,
+        os.path.basename(src_path),
+        req.title or os.path.splitext(os.path.basename(src_path))[0],
+        req.tags or [req.emotion or "laugh"],
+        req.emotion or "laugh",
+        req.language or "all",
+    )
+    return {"status": "success", "troll": entry}
+
+
+@app.post("/api/studio/import-media-url")
+async def api_import_media_url(req: ImportMediaUrlRequest):
+    from video_editor.media_importer import download_media_from_url
+    try:
+        res = await asyncio.to_thread(
+            download_media_from_url,
+            req.url_or_query,
+            TEMP_DIR,
+            "imp",
+            req.start_sec,
+            req.duration_sec,
+            1080,
+        )
+        fname = res["filename"]
+        data = load_folders_data()
+        data["file_folders"][fname] = req.folder or "YouTube & Drive"
+        save_folders_data(data)
+        info = get_media_info(res["path"])
+        return {
+            "status": "success",
+            "file": {
+                "name": fname,
+                "filename": fname,
+                "url": f"/media/{fname}",
+                "duration": info.get("duration") or res["duration"],
+                "media_type": info.get("media_type", "video"),
+                "folder": req.folder or "YouTube & Drive",
+            },
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/studio/preview-intro")
+async def api_preview_intro(req: PreviewIntroRequest):
+    from video_editor.title_credits_renderer import render_title_card_mp4
+    if req.custom_intro_url and req.custom_intro_url.strip():
+        custom_p = await asyncio.to_thread(_resolve_review_url_cached, req.custom_intro_url, 0.0, 4.0)
+        if custom_p and os.path.exists(custom_p):
+            return {"status": "success", "video_url": f"/media/{os.path.basename(custom_p)}", "style": "custom_video"}
+    if req.custom_intro_clip:
+        custom_p = _resolve_studio_clip_path(req.custom_intro_clip)
+        if not custom_p:
+            raise HTTPException(status_code=404, detail="Custom intro clip not found")
+        return {"status": "success", "video_url": f"/media/{os.path.basename(custom_p)}", "style": "custom_video"}
+
+    lang_defaults = llm_director._default_copy_for_lang(req.language or "te", req.script_style or "native")
+    headline = (req.headline or req.movie_name or lang_defaults["hook_text"]).strip()[:56]
+    subtitle = (req.subtitle or lang_defaults["caption"]).strip()[:100]
+    out_name = f"temp_preview_intro_{int(time.time())}.mp4"
+    out_path = os.path.join(TEMP_DIR, out_name)
+
+    cfg = {
+        "eyebrow": f"{(req.industry or 'CINEMA').upper()} // {req.release_year or 'PREVIEW'}",
+        "headline": headline,
+        "accent_word": headline.split()[-1] if headline.split() else "",
+        "subtitle": subtitle,
+        "footer_tag": f"INTRO PREVIEW ({req.intro_style})",
+        "aspect_ratio": req.aspect_ratio or "9:16",
+        "intro_style": req.intro_style or "kinetic_spotlight",
+    }
+    await asyncio.to_thread(render_title_card_mp4, cfg, out_path, 2.2, 24)
+    return {"status": "success", "video_url": f"/media/{out_name}", "style": req.intro_style}
+
+
+@app.post("/api/studio/preview-cutout")
+async def api_preview_cutout(req: PreviewCutoutRequest):
+    from video_editor.background_remover import render_cutout_preview_png
+    from video_editor.movie_review_director import acquire_movie_footage
+
+    fg_path = _resolve_studio_clip_path(req.foreground_clip) if req.foreground_clip else ""
+    if not fg_path and req.review_url and req.review_url.strip():
+        try:
+            fg_path = await asyncio.to_thread(
+                _resolve_review_url_cached,
+                req.review_url,
+                req.review_start_sec,
+                req.review_duration_sec,
+            ) or ""
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not fetch Review Video Link: {exc}")
+    if not fg_path:
+        raise HTTPException(status_code=404, detail="Select a review clip or paste a Review Video Link in Slot A first")
+
+    bg_path = _resolve_studio_clip_path(req.background_clip) if req.background_clip else None
+    if not bg_path and (req.trailer_url or req.movie_name):
+        try:
+            tr_info = await asyncio.to_thread(
+                acquire_movie_footage,
+                req.movie_name or "",
+                req.industry or "",
+                req.release_year or "",
+                req.trailer_url or None,
+                None,
+            )
+            bg_path = tr_info["path"]
+        except Exception:
+            bg_path = None
+
+    from .template_studio import resolve_aspect_dimensions
+    tw, th = resolve_aspect_dimensions(req.aspect_ratio)
+    out_name = f"temp_preview_cutout_{int(time.time())}.png"
+    out_path = os.path.join(TEMP_DIR, out_name)
+
+    await asyncio.to_thread(
+        render_cutout_preview_png,
+        fg_path,
+        bg_path,
+        out_path,
+        req.bg_removal_mode or "face_cutout",
+        req.chroma_color or "auto",
+        float(req.chroma_similarity or 0.28),
+        tw,
+        th,
+        "bottom_center",
+    )
+    return {"status": "success", "image_url": f"/media/{out_name}"}
+
+
+@app.post("/api/studio/preview-trailer-shots")
+async def api_preview_trailer_shots(req: PreviewTrailerShotsRequest):
+    from video_editor.movie_review_director import acquire_movie_footage, index_trailer_shots
+    local_p = _resolve_studio_clip_path(req.local_trailer_file) if req.local_trailer_file else None
+    try:
+        tr_info = await asyncio.to_thread(
+            acquire_movie_footage,
+            req.movie_name or "",
+            req.industry or "",
+            req.release_year or "",
+            req.trailer_url or None,
+            local_p,
+        )
+        thumbs_dir = os.path.join(TEMP_DIR, "thumbs")
+        shots = await asyncio.to_thread(index_trailer_shots, tr_info["path"], 12, thumbs_dir)
+        for s in shots:
+            if s.get("thumb"):
+                s["thumb_url"] = f"/media/thumb/{s['thumb']}"
+        return {
+            "status": "success",
+            "trailer_title": tr_info.get("title", ""),
+            "match_note": tr_info.get("match_note", ""),
+            "duration": tr_info.get("duration", 0.0),
+            "shots": shots,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/studio/preview-template")
+async def api_preview_template(req: PreviewTemplateRequest, request: Request):
+    _require_studio_access(request)
+    from .template_studio import resolve_aspect_dimensions
+    from video_editor.subtitle_generator import SubtitleGenerator
+    from video_editor.background_remover import render_cutout_preview_png
+
+    tw, th = resolve_aspect_dimensions(req.aspect_ratio)
+    ts = int(time.time())
+    base_png = os.path.join(TEMP_DIR, f"temp_tpl_base_{ts}.png")
+    ass_path = os.path.join(TEMP_DIR, f"temp_tpl_prev_{ts}.ass")
+    out_png = f"temp_preview_tpl_{ts}.png"
+    out_png_path = os.path.join(TEMP_DIR, out_png)
+
+    fg_p = _resolve_studio_clip_path(req.foreground_clip) if req.foreground_clip else None
+    if not fg_p and req.review_url and req.review_url.strip():
+        try:
+            fg_p = await asyncio.to_thread(
+                _resolve_review_url_cached,
+                req.review_url,
+                req.review_start_sec,
+                req.review_duration_sec,
+            )
+        except Exception:
+            fg_p = None
+    bg_p = _resolve_studio_clip_path(req.background_clip) if req.background_clip else None
+
+    if fg_p:
+        if (req.bg_removal_mode or "none") == "none":
+            # Extract clean representative frame from user's selected video when cutout is disabled (e.g. Movie Recap)
+            subprocess.run([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-ss", "2.0", "-i", fg_p,
+                "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}",
+                "-frames:v", "1", base_png,
+            ], check=False)
+        if not os.path.exists(base_png):
+            await asyncio.to_thread(
+                render_cutout_preview_png,
+                fg_p,
+                bg_p,
+                base_png,
+                req.bg_removal_mode or "face_cutout",
+                req.chroma_color or "auto",
+                float(req.chroma_similarity or 0.28),
+                tw,
+                th,
+                "bottom_center",
+            )
+    else:
+        subprocess.run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"color=c=#141418:s={tw}x{th}:d=0.1",
+            "-frames:v", "1", base_png,
+        ], check=True)
+
+    defaults = llm_director._default_copy_for_lang(req.language or "te", req.script_style or "native")
+    sample = (req.sample_text or defaults["hook_text"]).strip()
+    words_list = [
+        {"word": w, "start": round(i * 0.28, 2), "end": round((i + 1) * 0.28, 2)}
+        for i, w in enumerate(sample.split())
+    ]
+    sg = SubtitleGenerator({"subtitles": {"preset": req.caption_preset or "slumart", "position": req.caption_position or "smart"}})
+    sg.generate_ass(
+        words_list,
+        ass_path,
+        video_width=tw,
+        video_height=th,
+        custom_placement=req.caption_position or "smart",
+        prefer_custom=False,
+        language_hint=req.language or "te",
+    )
+    esc_ass = ass_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    subprocess.run([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", base_png,
+        "-vf", f"ass='{esc_ass}'",
+        "-frames:v", "1", out_png_path,
+    ], check=True)
+
+    for p in (base_png, ass_path):
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+    return {"status": "success", "image_url": f"/media/{out_png}", "sample_text": sample}
+
 @app.post("/api/dispatch")
 async def dispatch_task(req: MultiPlatformDispatchRequest):
     task_id = f"task_{uuid.uuid4().hex[:8]}"
+    devices = registry.list_all_devices()
+    online_dev_ids = [d["device_id"] for d in devices]
+    online_count = len(online_dev_ids)
+
+    # Target resolution: dispatch to target device or all devices in fleet.
+    # Platform prerequisites (app installed, logged in) are validated dynamically at runtime on the device;
+    # if an app is missing, the phone prompts the volunteer with a 1-click action and holds the task in queue.
+    if req.target != "all":
+        online_dev_ids = [d["device_id"] for d in devices if d["device_id"] == req.target]
+        online_count = len(online_dev_ids)
+
+    # 1. Generate AI variations if requested
+    ai_variations = []
+    if req.use_ai_variations:
+        needed = max(online_count, 5)
+        try:
+            ai_variations = llm_director.generate_fleet_captions(
+                topic=req.text or "street art mural transformation",
+                platform=req.platform,
+                count=needed
+            )
+        except Exception as e:
+            logger.warning(f"AI caption generation failed: {e}")
+
+    media_url = f"/media/{req.media_file}" if req.media_file else None
+
+    target_label = "all devices" if req.target == "all" else req.target
+    await add_fleet_activity_log(
+        device_id=req.target,
+        model=target_label,
+        level="INFO",
+        message=f"Dispatching [{req.platform.upper()} -> {req.action}] to {target_label} (Task {task_id})...",
+        task_id=task_id
+    )
+
+    recipient_name = req.recipient_name or ""
+    recipient_username = req.recipient_username or ""
+    if req.recipient and not recipient_name:
+        db = load_fleet_contacts()
+        clean_target = req.recipient.replace("+", "").replace("-", "").replace(" ", "").strip()
+        for c in db.get("contacts", []):
+            cp = c.get("phone", "").replace("+", "").replace("-", "").replace(" ", "").strip()
+            if cp and (cp == clean_target or cp.endswith(clean_target) or clean_target.endswith(cp)):
+                cname = c.get("name", "").strip()
+                if cname and not re.match(r"^[0-9+()\-\s]+$", cname):
+                    recipient_name = cname.split()[0]
+                    break
+    if req.platform in ("instagram", "twitter") and req.recipient:
+        recipient_username = req.recipient.replace("@", "").strip()
+
+    # 2. Distributed Sequential WhatsApp Mode across Fleet
+    if req.action == "whatsapp_sequence" and req.distribution_mode == "distributed" and req.target == "all":
+        contacts_db = load_fleet_contacts()
+        all_contacts = contacts_db.get("contacts", [])
+        if not online_dev_ids:
+            raise HTTPException(status_code=400, detail="No devices currently online in fleet")
+
+        num_devices = len(online_dev_ids)
+        chunk_size = max(1, len(all_contacts) // num_devices) if all_contacts else 0
+        dispatched_results = {}
+
+        for idx, dev_id in enumerate(online_dev_ids):
+            dev_contacts = all_contacts[idx * chunk_size : (idx + 1) * chunk_size] if all_contacts else []
+            if idx == num_devices - 1 and all_contacts:
+                dev_contacts = all_contacts[idx * chunk_size :]
+
+            dev_text = req.text
+            dev_tags = req.hashtags or []
+            if ai_variations and idx < len(ai_variations):
+                dev_text = ai_variations[idx].get("caption", req.text)
+                dev_tags = ai_variations[idx].get("hashtags", dev_tags)
+
+            dev_payload = {
+                "type": "execute_task",
+                "task_id": f"{task_id}_{dev_id[:4]}",
+                "platform": req.platform,
+                "action": req.action,
+                "text": dev_text,
+                "hashtags": dev_tags,
+                "media_url": media_url,
+                "contacts": dev_contacts,
+                "sequence_count": req.sequence_count or len(dev_contacts) or 5,
+                "delay_sec": req.delay_sec or 8,
+                "recipient": req.recipient,
+                "recipient_name": recipient_name,
+                "recipient_username": recipient_username,
+                "custom_params": req.custom_params or {}
+            }
+            ok = await registry.dispatch_task_to_device(dev_id, dev_payload)
+            dispatched_results[dev_id] = ok
+
+        return {
+            "task_id": task_id,
+            "mode": "distributed_sequence",
+            "dispatched_count": len(dispatched_results),
+            "targets": dispatched_results
+        }
+
+    # 3. Broadcast with unique AI variation per phone
+    if req.target == "all" and req.use_ai_variations and ai_variations:
+        dispatched_results = {}
+        for idx, dev_id in enumerate(online_dev_ids):
+            v = ai_variations[idx % len(ai_variations)]
+            dev_payload = {
+                "type": "execute_task",
+                "task_id": f"{task_id}_{dev_id[:4]}",
+                "platform": req.platform,
+                "action": req.action,
+                "text": v.get("caption", req.text),
+                "hashtags": v.get("hashtags", req.hashtags or []),
+                "media_url": media_url,
+                "recipient": req.recipient,
+                "recipient_name": recipient_name,
+                "recipient_username": recipient_username,
+                "contacts": req.contacts or [],
+                "sequence_count": req.sequence_count or 5,
+                "delay_sec": req.delay_sec or 8,
+                "custom_params": req.custom_params or {}
+            }
+            ok = await registry.dispatch_task_to_device(dev_id, dev_payload)
+            dispatched_results[dev_id] = ok
+        return {"task_id": task_id, "dispatched_count": len(dispatched_results), "targets": dispatched_results}
+
+    # 4. Standard broadcast or single-device dispatch
     payload = {
         "type": "execute_task",
         "task_id": task_id,
@@ -1540,8 +3525,13 @@ async def dispatch_task(req: MultiPlatformDispatchRequest):
         "action": req.action,
         "text": req.text,
         "hashtags": req.hashtags or [],
-        "media_url": f"/media/{req.media_file}" if req.media_file else None,
+        "media_url": media_url,
         "recipient": req.recipient,
+        "recipient_name": recipient_name,
+        "recipient_username": recipient_username,
+        "contacts": req.contacts or [],
+        "sequence_count": req.sequence_count or 5,
+        "delay_sec": req.delay_sec or 8,
         "custom_params": req.custom_params or {}
     }
 
@@ -1559,10 +3549,525 @@ async def dispatch_task(req: MultiPlatformDispatchRequest):
         return {"task_id": task_id, "device_id": req.target, "dispatched": True}
 
 # ==========================================
+# FLEET POSTING AUTOMATION QUEUE
+# ==========================================
+FLEET_QUEUE_FILE = os.path.join(DATA_DIR, "fleet_posting_queue.json")
+
+def load_fleet_queue() -> List[Dict[str, Any]]:
+    if not os.path.exists(FLEET_QUEUE_FILE):
+        return []
+    try:
+        with open(FLEET_QUEUE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+def save_fleet_queue(queue: List[Dict[str, Any]]):
+    os.makedirs(os.path.dirname(FLEET_QUEUE_FILE), exist_ok=True)
+    with open(FLEET_QUEUE_FILE, "w", encoding="utf-8") as f:
+        json.dump(queue, f, indent=2)
+
+class QueueAddItemRequest(BaseModel):
+    video_file: str
+    platform: Optional[str] = "whatsapp"
+    action: Optional[str] = "whatsapp_status"
+    caption: Optional[str] = ""
+    hashtags: Optional[List[str]] = []
+    recipient: Optional[str] = ""
+    target: Optional[str] = "all"
+
+@app.get("/api/fleet/queue")
+async def get_fleet_queue():
+    q = load_fleet_queue()
+    pending = [item for item in q if item.get("status") == "queued"]
+    return {
+        "status": "success",
+        "queue": q,
+        "total": len(q),
+        "pending": len(pending)
+    }
+
+@app.post("/api/fleet/queue/add")
+async def add_item_to_fleet_queue(req: QueueAddItemRequest):
+    q = load_fleet_queue()
+    item_id = f"q_{uuid.uuid4().hex[:8]}"
+    item = {
+        "id": item_id,
+        "video_file": req.video_file,
+        "video_url": f"/media/{req.video_file}",
+        "platform": req.platform or "whatsapp",
+        "action": req.action or "whatsapp_status",
+        "caption": req.caption or "",
+        "hashtags": req.hashtags or [],
+        "recipient": req.recipient or "",
+        "target": req.target or "all",
+        "status": "queued",
+        "created_at": datetime.now().strftime("%H:%M:%S"),
+        "dispatched_at": None,
+        "completed_at": None,
+        "error": None
+    }
+    q.append(item)
+    save_fleet_queue(q)
+    return {"status": "success", "item": item, "total": len(q)}
+
+@app.delete("/api/fleet/queue/{item_id}")
+async def remove_item_from_fleet_queue(item_id: str):
+    q = load_fleet_queue()
+    q = [x for x in q if x.get("id") != item_id]
+    save_fleet_queue(q)
+    return {"status": "success", "removed_id": item_id}
+
+@app.post("/api/fleet/queue/clear")
+async def clear_fleet_queue():
+    save_fleet_queue([])
+    return {"status": "success", "message": "Queue cleared"}
+
+@app.post("/api/fleet/queue/dispatch-next")
+async def dispatch_next_queued_item():
+    q = load_fleet_queue()
+    target_item = None
+    target_idx = -1
+    for idx, item in enumerate(q):
+        if item.get("status") == "queued":
+            target_item = item
+            target_idx = idx
+            break
+
+    if not target_item:
+        return {"status": "empty", "message": "No pending items in queue"}
+
+    disp_req = MultiPlatformDispatchRequest(
+        platform=target_item.get("platform", "whatsapp"),
+        action=target_item.get("action", "whatsapp_status"),
+        target=target_item.get("target", "all"),
+        media_file=target_item.get("video_file", ""),
+        text=target_item.get("caption", ""),
+        hashtags=target_item.get("hashtags", []),
+        recipient=target_item.get("recipient", "")
+    )
+    try:
+        res = await dispatch_task(disp_req)
+        target_item["status"] = "dispatched"
+        target_item["task_id"] = res.get("task_id")
+        target_item["dispatched_at"] = datetime.now().strftime("%H:%M:%S")
+        q[target_idx] = target_item
+        save_fleet_queue(q)
+        return {"status": "success", "dispatched": target_item, "result": res}
+    except Exception as e:
+        target_item["status"] = "failed"
+        target_item["error"] = str(e)
+        q[target_idx] = target_item
+        save_fleet_queue(q)
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/fleet/queue/run-all")
+async def auto_run_entire_queue():
+    q = load_fleet_queue()
+    pending = [item for item in q if item.get("status") == "queued"]
+    if not pending:
+        return {"status": "empty", "message": "No queued items to dispatch"}
+
+    async def _runner():
+        for item in pending:
+            disp_req = MultiPlatformDispatchRequest(
+                platform=item.get("platform", "whatsapp"),
+                action=item.get("action", "whatsapp_status"),
+                target=item.get("target", "all"),
+                media_file=item.get("video_file", ""),
+                text=item.get("caption", ""),
+                hashtags=item.get("hashtags", []),
+                recipient=item.get("recipient", "")
+            )
+            try:
+                res = await dispatch_task(disp_req)
+                item["status"] = "dispatched"
+                item["task_id"] = res.get("task_id")
+                item["dispatched_at"] = datetime.now().strftime("%H:%M:%S")
+            except Exception as ex:
+                item["status"] = "failed"
+                item["error"] = str(ex)
+            # Safe interval between video posts so phones download and finish auto-touches
+            await asyncio.sleep(12)
+        # Update queue
+        curr_q = load_fleet_queue()
+        for idx, it in enumerate(curr_q):
+            for done in pending:
+                if it.get("id") == done.get("id"):
+                    curr_q[idx] = done
+        save_fleet_queue(curr_q)
+
+    asyncio.create_task(_runner())
+    return {"status": "started", "dispatched_total": len(pending), "message": f"Processing {len(pending)} queued video dispatches in background."}
+
+# ==========================================
+# VOLUNTEER INFLUENCER CONTENT CREATOR ENGINE
+# ==========================================
+
+VOLUNTEER_JOBS: Dict[str, Dict[str, Any]] = {}
+
+
+async def _run_volunteer_transform_job(
+    job_id: str,
+    raw_path: str,
+    raw_filename: str,
+    device_id: str,
+    creator_notes: str,
+    style: str,
+    platforms: str,
+):
+    temp_cleanup: List[str] = [raw_path]
+    try:
+        VOLUNTEER_JOBS[job_id].update({
+            "status": "processing",
+            "progress": 15,
+            "stage": "AI Director analyzing framing & spoken beats..."
+        })
+
+        clean_notes = creator_notes.strip()
+        is_slum_art = ("slum" in clean_notes.lower()) or not clean_notes
+        info = get_media_info(raw_path)
+        clip_dur = float(info.get("duration") or 15.0)
+        target_dur = min(55.0, max(12.0, clip_dur * 0.85 if clip_dur > 25.0 else clip_dur))
+
+        plan = await asyncio.to_thread(
+            llm_director.plan_auto_edit,
+            [{"filename": raw_filename, "media_type": "video", "duration": clip_dur, "source_duration": clip_dur}],
+            target_dur,
+            "balanced",
+            None,
+            None,
+            "Inspirational Documentary Story" if is_slum_art else "Hype & Energetic",
+            clean_notes or None,
+            "auto_match",
+        )
+
+        edited_clips = plan.get("edited_clips") or [{"filename": raw_filename, "media_type": "video", "duration": clip_dur, "reframe_mode": "smart_auto"}]
+        clips_to_stitch: List[str] = []
+        clip_cfgs: List[Dict[str, Any]] = []
+
+        VOLUNTEER_JOBS[job_id].update({
+            "progress": 35,
+            "stage": "Tracking people (YuNet + YOLOv8) & reframing to 9:16..."
+        })
+
+        for idx, c in enumerate(edited_clips):
+            st = float(c.get("start_trim") or 0.0)
+            et = c.get("end_trim")
+            if st > 0.05 or (et is not None and float(et) > st):
+                trimmed = os.path.join(TEMP_DIR, f"trim_vol_{idx}_{int(time.time())}_{raw_filename}")
+                t_cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", str(st)]
+                if et is not None and float(et) > st:
+                    t_cmd.extend(["-to", str(et)])
+                t_cmd.extend(["-i", raw_path, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", trimmed])
+                r = await asyncio.to_thread(subprocess.run, t_cmd)
+                if r.returncode == 0 and os.path.exists(trimmed):
+                    clips_to_stitch.append(trimmed)
+                    temp_cleanup.append(trimmed)
+                else:
+                    clips_to_stitch.append(raw_path)
+            else:
+                clips_to_stitch.append(raw_path)
+            clip_cfgs.append({
+                "reframe_mode": c.get("reframe_mode", "smart_auto"),
+                "zoom_level": c.get("zoom_level", 1.0),
+                "target_x": c.get("target_x"),
+                "transition_out": c.get("transition_out"),
+            })
+
+        title_cfg = plan.get("title_card")
+        credits_cfg = plan.get("end_credits")
+        intro_dur = 0.0
+        if title_cfg:
+            from video_editor.title_credits_renderer import render_title_card_mp4
+            tc_dur = float(title_cfg.get("duration", 2.4) or 2.4)
+            tc_path = os.path.join(TEMP_DIR, f"title_vol_{job_id}.mp4")
+            await asyncio.to_thread(render_title_card_mp4, title_cfg, tc_path, tc_dur, 30)
+            clips_to_stitch.insert(0, tc_path)
+            clip_cfgs.insert(0, {
+                "reframe_mode": "center_crop",
+                "zoom_level": 1.0,
+                "target_x": 0.5,
+                "transition_out": {"type": "fade", "duration": 0.35, "sfx": "whoosh_fast"},
+            })
+            temp_cleanup.append(tc_path)
+            intro_dur = tc_dur
+
+        if credits_cfg:
+            from video_editor.title_credits_renderer import render_end_credits_mp4
+            ec_dur = float(credits_cfg.get("duration", 3.0) or 3.0)
+            ec_path = os.path.join(TEMP_DIR, f"credits_vol_{job_id}.mp4")
+            await asyncio.to_thread(render_end_credits_mp4, credits_cfg, ec_path, ec_dur, 30)
+            if clip_cfgs:
+                clip_cfgs[-1]["transition_out"] = {"type": "fade", "duration": 0.40, "sfx": "none"}
+            clips_to_stitch.append(ec_path)
+            clip_cfgs.append({"reframe_mode": "center_crop", "zoom_level": 1.0, "target_x": 0.5, "transition_out": {"type": "cut", "duration": 0.0}})
+            temp_cleanup.append(ec_path)
+
+        composer = MultiClipComposer(temp_dir=TEMP_DIR)
+        stitched_path = os.path.join(TEMP_DIR, f"vol_stitch_{job_id}.mp4")
+        video_to_process = await asyncio.to_thread(composer.stitch_clips, clips_to_stitch, stitched_path, clip_cfgs)
+        temp_cleanup.append(stitched_path)
+
+        VOLUNTEER_JOBS[job_id].update({
+            "progress": 62,
+            "stage": "Separating audio stems, mixing music & generating captions..."
+        })
+
+        chosen_music = plan.get("music_track") or "keep_original"
+        if chosen_music in ("keep_original", "auto_smart", "none"):
+            music_path = chosen_music if chosen_music != "none" else None
+        else:
+            cand_m = os.path.join(MUSIC_DIR, chosen_music)
+            music_path = cand_m if os.path.exists(cand_m) else "keep_original"
+
+        wm_name = plan.get("recommended_watermark")
+        if not wm_name or wm_name == "none":
+            wm_name = "slum_art_website_pill.png"
+        wm_path = os.path.join(WATERMARK_DIR, wm_name)
+        if not os.path.exists(wm_path):
+            wm_path = os.path.join(WATERMARK_DIR, "slum_art_badge.png")
+        if not os.path.exists(wm_path):
+            wm_path = None
+
+        from main import load_config
+        config = load_config()
+        editor = VideoEditorPipeline(config, style_name=style or "viral_hyper")
+
+        result = await asyncio.to_thread(
+            editor.process_video,
+            input_video_path=video_to_process,
+            music_track=music_path,
+            watermark_path=wm_path,
+            enable_blur_in=False,
+            enable_fades=True,
+            caption_preset=plan.get("recommended_caption_preset") or "slumart",
+            caption_font="Impact",
+            caption_position="smart",
+            caption_custom_lines=plan.get("caption_lines"),
+            skip_jump_cuts=len(clips_to_stitch) > 1,
+            detect_existing_music=False,
+            enable_watermark=(wm_path is not None),
+            watermark_position="top_right",
+            watermark_width=300,
+            watermark_motion="fade_in",
+            sfx_cues=plan.get("sfx_cues"),
+            intro_splash_duration=intro_dur,
+            separate_dialogue_music=True,
+            caption_mode=plan.get("recommended_caption_mode") or "speech_only",
+        )
+
+        output_name = os.path.basename(result["video_path"])
+        hook_text = result.get("hook_text") or plan.get("hook_text", "")
+        hashtags = result.get("hashtags") or plan.get("hashtags", ["#SlumArt", "#StreetArt", "#ViralShorts"])
+        caption_body = clean_notes if clean_notes else (result.get("caption") or "Story brought to life with AI Studio.")
+        full_caption = f"{hook_text}\n\n{caption_body}\n\n{' '.join(hashtags)}" if hook_text else f"{caption_body}\n\n{' '.join(hashtags)}"
+
+        platform_list = [p.strip().lower() for p in platforms.split(",") if p.strip()]
+        if not platform_list:
+            platform_list = ["instagram", "whatsapp", "youtube"]
+
+        action_mapping = {
+            "instagram": "instagram_reel",
+            "whatsapp": "whatsapp_status",
+            "youtube": "youtube_short",
+            "twitter": "twitter_post",
+            "x": "twitter_post",
+            "tiktok": "tiktok_post",
+            "linkedin": "linkedin_post"
+        }
+
+        q = load_fleet_queue()
+        queued_items = []
+        for p in platform_list:
+            act = action_mapping.get(p, f"{p}_post")
+            item = {
+                "id": f"q_vol_{uuid.uuid4().hex[:8]}",
+                "video_file": output_name,
+                "video_url": f"/media/{output_name}",
+                "platform": p,
+                "action": act,
+                "caption": full_caption,
+                "hashtags": hashtags,
+                "recipient": "",
+                "target": device_id if device_id else "all",
+                "status": "queued",
+                "creator": device_id,
+                "notes": clean_notes,
+                "created_at": datetime.now().strftime("%H:%M:%S"),
+                "dispatched_at": None,
+                "completed_at": None,
+                "error": None
+            }
+            q.append(item)
+            queued_items.append(item)
+        save_fleet_queue(q)
+
+        if device_id:
+            await registry.send_to_device(device_id, {
+                "type": "volunteer_video_ready",
+                "video_url": f"/media/{output_name}",
+                "caption": full_caption,
+                "platforms": platform_list,
+                "message": f"AI Video Edit Complete! Queued across {len(platform_list)} platforms."
+            })
+
+        try:
+            first_p = platform_list[0]
+            disp_req = MultiPlatformDispatchRequest(
+                platform=first_p,
+                action=action_mapping.get(first_p, f"{first_p}_post"),
+                target=device_id if device_id else "all",
+                media_file=output_name,
+                text=full_caption,
+                hashtags=hashtags
+            )
+            await dispatch_task(disp_req)
+        except Exception as e:
+            logger.warning(f"Auto-dispatch of first volunteer post deferred to queue runner: {e}")
+
+        payload = {
+            "status": "success",
+            "mode": "ai_edit_dispatch",
+            "output_video": output_name,
+            "video_url": f"/media/{output_name}",
+            "download_url": f"/api/editor/download/{output_name}",
+            "hook_text": hook_text,
+            "caption": full_caption,
+            "hashtags": hashtags,
+            "queued_count": len(queued_items),
+            "platforms": platform_list,
+            "progress": 100,
+            "stage": "AI Edit Complete & Dispatched",
+            "message": f"Transformed into 9:16 short and queued across {len(platform_list)} platform(s)."
+        }
+        VOLUNTEER_JOBS[job_id].update(payload)
+        return payload
+
+    except Exception as ex:
+        logger.error(f"Error in volunteer job {job_id}: {ex}", exc_info=True)
+        VOLUNTEER_JOBS[job_id].update({
+            "status": "error",
+            "progress": 0,
+            "stage": "Processing failed",
+            "error": str(ex),
+        })
+        return {"status": "error", "detail": str(ex)}
+    finally:
+        for fn in os.listdir(TEMP_DIR):
+            if fn.endswith("_subs.ass") and job_id in fn:
+                temp_cleanup.append(os.path.join(TEMP_DIR, fn))
+        for p in temp_cleanup:
+            if p and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except Exception:
+                    pass
+
+
+@app.post("/api/volunteer/upload-and-transform")
+async def volunteer_upload_and_transform(
+    file: UploadFile = File(...),
+    device_id: str = Form(""),
+    creator_notes: str = Form(""),
+    style: str = Form("viral_slum_art"),
+    platforms: str = Form("instagram,whatsapp,youtube,twitter,tiktok,linkedin"),
+    mode: str = Form("ai_edit_dispatch"),
+    async_job: bool = Form(True),
+):
+    try:
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="No video file provided.")
+
+        orig_ext = os.path.splitext(file.filename)[1].lower() or ".mp4"
+        safe_ts = int(time.time())
+        short_hex = uuid.uuid4().hex[:6]
+        raw_filename = f"phone_{safe_ts}_{short_hex}{orig_ext}"
+        dest_dir = TEMP_DIR if mode == "studio_only" else TEMP_DIR
+        raw_path = os.path.join(dest_dir, raw_filename)
+
+        total_bytes = 0
+        with open(raw_path, "wb") as f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                total_bytes += len(chunk)
+
+        logger.info(f"Received phone video: {raw_filename} ({total_bytes} bytes, mode={mode}) from {device_id}")
+
+        if mode == "studio_only":
+            folders_data = load_folders_data()
+            if "Phone Uploads" not in folders_data.get("folders", []):
+                folders_data.setdefault("folders", []).append("Phone Uploads")
+            folders_data.setdefault("file_folders", {})[raw_filename] = "Phone Uploads"
+            save_folders_data(folders_data)
+            info = get_media_info(raw_path)
+            return {
+                "status": "success",
+                "mode": "studio_only",
+                "filename": raw_filename,
+                "video_url": f"/media/{raw_filename}",
+                "duration": info.get("duration", 0.0),
+                "size_mb": round(total_bytes / (1024.0 * 1024.0), 2),
+                "message": f"Sent {raw_filename} directly to Laptop Studio Media Bin (Phone Uploads).",
+            }
+
+        job_id = f"vjob_{safe_ts}_{short_hex}"
+        VOLUNTEER_JOBS[job_id] = {
+            "job_id": job_id,
+            "status": "processing",
+            "progress": 10,
+            "stage": "Upload received. Starting AI Director...",
+            "created_at": time.time(),
+        }
+
+        if async_job:
+            asyncio.create_task(_run_volunteer_transform_job(
+                job_id, raw_path, raw_filename, device_id, creator_notes, style, platforms
+            ))
+            return {
+                "status": "processing",
+                "job_id": job_id,
+                "message": "Video received on laptop! Polling live AI progress...",
+            }
+
+        res = await _run_volunteer_transform_job(
+            job_id, raw_path, raw_filename, device_id, creator_notes, style, platforms
+        )
+        if res.get("status") != "success":
+            raise HTTPException(status_code=500, detail=res.get("detail", "Transformation failed"))
+        return res
+    except HTTPException:
+        raise
+    except Exception as ex:
+        logger.error(f"Error in volunteer_upload_and_transform: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(ex))
+
+
+@app.get("/api/volunteer/job/{job_id}")
+async def get_volunteer_job_status(job_id: str):
+    job = VOLUNTEER_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Upload job not found")
+    return job
+
+@app.get("/api/volunteer/creations")
+async def get_volunteer_creations(device_id: Optional[str] = None):
+    q = load_fleet_queue()
+    if device_id:
+        creations = [item for item in q if item.get("creator") == device_id or item.get("target") == device_id]
+    else:
+        creations = [item for item in q if item.get("creator")]
+    return {"status": "success", "creations": creations}
+
+# ==========================================
 # ENTERPRISE iMOVIE-GRADE DASHBOARD (ZERO EMOJIS)
 # ==========================================
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/legacy-hub", response_class=HTMLResponse)
+@app.head("/legacy-hub", response_class=HTMLResponse)
 async def web_dashboard():
     return """
     <!DOCTYPE html>
@@ -2023,6 +4528,25 @@ async def web_dashboard():
             .btn:active { transform: scale(0.985); }
             .btn-secondary { background: #141418; color: #d4d4d8; border-color: #27272a; }
             .btn-secondary:hover { background: #222228; border-color: #3f3f46; color: #ffffff; }
+            .var-pill {
+                display: inline-flex;
+                align-items: center;
+                background: #18181b;
+                color: #38bdf8;
+                border: 1px solid #27272a;
+                padding: 4px 10px;
+                border-radius: 4px;
+                font-size: 11px;
+                font-family: monospace;
+                cursor: pointer;
+                transition: all 0.15s ease;
+                user-select: none;
+            }
+            .var-pill:hover {
+                background: #27272a;
+                border-color: #38bdf8;
+                color: #ffffff;
+            }
             .btn-cyan, .btn-primary {
                 background: #2563eb;
                 color: #ffffff;
@@ -3168,7 +5692,12 @@ async def web_dashboard():
             /* Track Rows */
             .track-row { display: flex; border-bottom: 1px solid #1a1a1e; height: 58px; position: relative; }
             .track-header { width: 110px; min-width: 110px; background: #0e0e11; border-right: 1px solid var(--border); display: flex; flex-direction: column; justify-content: center; padding: 0 10px; font-size: 11px; font-weight: 600; color: var(--text-muted); z-index: 10; }
-            .track-lane { flex: 1; position: relative; background: #070709; overflow: hidden; display: flex; align-items: center; padding: 4px 0; }
+            .track-lane { flex: 1; position: relative; background: #070709; overflow: hidden; display: flex; align-items: center; padding: 4px 0; transition: background 0.15s, outline 0.15s; }
+            .track-lane.lane-dragover {
+                background: rgba(37,99,235,0.18) !important;
+                outline: 2px dashed #38bdf8 !important;
+                outline-offset: -2px;
+            }
 
             /* Timeline Clip Blocks on V1 */
             .tl-clip-block { 
@@ -3181,10 +5710,15 @@ async def web_dashboard():
                 cursor: pointer; 
                 min-width: 14px; 
                 overflow: hidden; 
-                transition: border-color 0.15s; 
+                transition: border-color 0.15s, transform 0.15s; 
                 border: 1px solid #2563eb; 
                 background: linear-gradient(180deg, rgba(37,99,235,0.22) 0%, rgba(15,23,42,0.92) 100%); 
                 user-select: none; 
+            }
+            .tl-clip-block.clip-dragover {
+                border-color: #38bdf8 !important;
+                box-shadow: 0 0 10px rgba(56,189,248,0.6) !important;
+                transform: translateY(-2px);
             }
             .tl-clip-block::before {
                 content: '';
@@ -3232,6 +5766,99 @@ async def web_dashboard():
             .tl-clip-block.is-image .tl-trim-handle:hover, .tl-clip-block.is-image .tl-trim-handle.dragging { background: rgba(192, 132, 252, 0.5); }
             .handle-bar { width: 2px; height: 20px; background: rgba(255, 255, 255, 0.5); border-radius: 1px; pointer-events: none; }
             .tl-trim-handle:hover .handle-bar, .tl-trim-handle.dragging .handle-bar { background: #fff; box-shadow: none; }
+
+            /* Transition Nodes between Clips on Track V1 */
+            .tl-trans-node {
+                height: 48px;
+                min-width: 22px;
+                background: #101014;
+                border: 1px dashed #3f3f46;
+                border-radius: 4px;
+                margin: 0 1px;
+                display: inline-flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                cursor: pointer;
+                flex-shrink: 0;
+                z-index: 15;
+                transition: all 0.15s ease;
+                user-select: none;
+                padding: 0 4px;
+            }
+            .tl-trans-node:hover {
+                border-color: #38bdf8;
+                background: #181920;
+                transform: scale(1.04);
+            }
+            .tl-trans-node .tl-trans-label {
+                font-size: 8px;
+                font-weight: 800;
+                color: #71717a;
+                font-family: ui-monospace, monospace;
+                letter-spacing: 0.5px;
+                line-height: 1;
+            }
+            .tl-trans-node.is-active {
+                min-width: 52px;
+                background: linear-gradient(180deg, rgba(168, 85, 247, 0.28) 0%, rgba(59, 7, 100, 0.6) 100%);
+                border: 1px solid #c084fc;
+                box-shadow: 0 0 8px rgba(192, 132, 252, 0.25);
+            }
+            .tl-trans-node.is-active:hover {
+                border-color: #e9d5ff;
+                box-shadow: 0 0 12px rgba(192, 132, 252, 0.45);
+            }
+            .tl-trans-node.is-active .tl-trans-label {
+                color: #f5d0fe;
+                font-size: 8.5px;
+                font-weight: 800;
+            }
+            .tl-trans-node .tl-trans-sub {
+                font-size: 7.5px;
+                color: #d8b4fe;
+                font-family: ui-monospace, monospace;
+                margin-top: 2px;
+                white-space: nowrap;
+            }
+
+            /* Transition Picker Grid in Modal */
+            .trans-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+                gap: 8px;
+            }
+            .trans-card {
+                background: #141418;
+                border: 1px solid #27272a;
+                border-radius: 8px;
+                padding: 10px;
+                cursor: pointer;
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+                transition: all 0.15s ease;
+            }
+            .trans-card:hover {
+                background: #1c1c24;
+                border-color: #38bdf8;
+            }
+            .trans-card.selected {
+                background: rgba(168, 85, 247, 0.18);
+                border: 1.5px solid #c084fc;
+                box-shadow: 0 0 10px rgba(192, 132, 252, 0.2);
+            }
+            .trans-card-title {
+                font-size: 11px;
+                font-weight: 700;
+                color: #fff;
+                margin-bottom: 2px;
+            }
+            .trans-card-desc {
+                font-size: 9.5px;
+                color: #a1a1aa;
+                line-height: 1.25;
+            }
 
             /* Music Waveform Block on A1 */
             .tl-music-block { 
@@ -3549,6 +6176,7 @@ async def web_dashboard():
                             <label>Viral Font Style Preset</label>
                             <select id="select-caption-preset" onchange="applyCaptionPreset()">
                                 <option value="hormozi" selected>Hormozi Viral (Impact + Vivid Yellow Word Pop)</option>
+                                <option value="slumart">Slum Art Official (Website Amber Gold + White)</option>
                                 <option value="mrbeast">MrBeast Hype (Arial Black + Neon Yellow/Cyan)</option>
                                 <option value="tiktok">TikTok Clean (Montserrat / Helvetica + White & Cyan)</option>
                                 <option value="cinematic">Cinematic Minimal (Futura / Inter + Emerald)</option>
@@ -3833,7 +6461,7 @@ async def web_dashboard():
                                 <!-- 1. Visual Watermark Badge Preview Box -->
                                 <div id="watermark-preview-box" style="display: flex; align-items: center; gap: 12px; background: #0c0c10; border: 1px solid #1c1c22; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;">
                                     <div style="width: 120px; height: 46px; background: repeating-conic-gradient(#18181f 0% 25%, #0e0e12 0% 50%) 50% / 10px 10px; border: 1px solid #27272a; border-radius: 6px; display: flex; align-items: center; justify-content: center; padding: 4px; overflow: hidden; flex-shrink: 0;">
-                                        <img id="watermark-preview-img" src="/watermarks/slum_art_badge.png" alt="Badge Preview" style="max-width: 100%; max-height: 100%; object-fit: contain; opacity: 0.2;">
+                                        <img id="watermark-preview-img" src="" alt="Badge Preview" style="max-width: 100%; max-height: 100%; object-fit: contain; opacity: 0; display: none;">
                                     </div>
                                     <div style="flex: 1; min-width: 0;">
                                         <div style="display: flex; align-items: center; gap: 6px;">
@@ -3909,11 +6537,12 @@ async def web_dashboard():
                                         <span class="badge-pill badge-green" id="watermark-motion-badge" style="font-size: 9px; padding: 1px 5px;">AI DYNAMIC</span>
                                     </div>
                                     <select id="select-watermark-motion" class="input-control" style="width: 100%; font-size: 11px;" onchange="updateWatermarkSettings()">
-                                        <option value="ai_adaptive" selected>AI Auto-Adaptive (Drift & Cut-Aware Corner Hop)</option>
+                                        <option value="fade_in" selected>Smooth Fade-In & Hold (Website Brand Reveal)</option>
+                                        <option value="ai_adaptive">AI Auto-Adaptive (Drift & Cut-Aware Corner Hop)</option>
                                         <option value="static">Static (Continuous Fixed Corner)</option>
                                         <option value="drift">Subtle Motion (Organic Cinematic Drift)</option>
                                         <option value="interval_hop">Moving Every Few Frames (Periodic 5s Corner Hop)</option>
-                                        <option value="pulse_reveal">Periodic Reveal (Subtle Fade In & Out)</option>
+                                        <option value="pulse_reveal">Smooth Fade Lifecycle (Fade In & End Out)</option>
                                     </select>
                                     <div id="watermark-motion-hint" style="font-size: 10px; color: #71717a; margin-top: 4px; line-height: 1.35;">
                                         AI dynamically shifts corner position and drifts across shots to avoid covering faces or captions.
@@ -3923,18 +6552,31 @@ async def web_dashboard():
                             </div>
                         </div>
 
-                        <!-- Audio Detection Config -->
+                        <!-- Audio Stem Separation & Detection Config -->
                         <div class="settings-card">
-                            <div class="settings-card-header">
+                            <div class="settings-card-header" style="margin-bottom: 10px;">
                                 <div>
                                     <div style="display: flex; align-items: center; gap: 6px;">
-                                        <span class="settings-card-title">Smart Audio Detection</span>
+                                        <span class="settings-card-title">AI Dialogue / Music Separation</span>
+                                        <span class="badge-pill badge-cyan">HDEMUCS AI</span>
+                                    </div>
+                                    <div class="settings-card-desc">Separates clean spoken dialogue from baked-in footage music, discards the old underscore, and mixes your soundtrack cleanly underneath.</div>
+                                </div>
+                                <label class="toggle-switch" title="Toggle AI Vocal/Music Stem Separation">
+                                    <input type="checkbox" id="chk-separate-stems" checked>
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="settings-card-header" style="padding-top: 8px; border-top: 1px solid #1e1e26;">
+                                <div>
+                                    <div style="display: flex; align-items: center; gap: 6px;">
+                                        <span class="settings-card-title">Skip Music if Footage Overloaded</span>
                                         <span class="badge-pill badge-green">AI Guard</span>
                                     </div>
-                                    <div class="settings-card-desc">Automatically inspects footage via FFmpeg volumedetect (&gt; -28dB). If live audio/soundtrack exists, prevents clashing background music.</div>
+                                    <div class="settings-card-desc">Optional: suppresses your Track A1 music if non-separated raw footage audio exceeds -10.5dB.</div>
                                 </div>
                                 <label class="toggle-switch" title="Toggle Smart Audio Detection">
-                                    <input type="checkbox" id="chk-auto-music-detect" checked>
+                                    <input type="checkbox" id="chk-auto-music-detect">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -3998,7 +6640,7 @@ async def web_dashboard():
 
                             <!-- Live Watermark Overlay on Video Player -->
                             <div id="player-watermark-overlay" style="display: none; position: absolute; top: 16px; right: 16px; z-index: 20; pointer-events: none; transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);">
-                                <img id="player-watermark-img" src="/watermarks/slum_art_badge.png" alt="Watermark overlay" style="width: 78px; height: auto; opacity: 0.92; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.7)); display: block;">
+                                <img id="player-watermark-img" src="" alt="Watermark overlay" style="width: 78px; height: auto; opacity: 0; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.7)); display: none;">
                             </div>
 
                             <!-- Center Big Glass Play/Pause Button (@chetanverma16) -->
@@ -4065,6 +6707,13 @@ async def web_dashboard():
                                             <button class="cv-speed-btn" type="button" onclick="setPlaybackSpeed(2.0)" id="speed-btn-20">2x</button>
                                         </div>
 
+                                        <button class="cv-dock-btn" type="button" id="cv-btn-download" style="display:none;" title="Download Rendered Video (MP4)">
+                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                                <polyline points="7 10 12 15 17 10"></polyline>
+                                                <line x1="12" y1="15" x2="12" y2="3"></line>
+                                            </svg>
+                                        </button>
                                         <button class="cv-dock-btn" type="button" onclick="togglePlayerFrameMode()" id="cv-btn-expand" title="Toggle Frame Width">
                                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                                 <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
@@ -4096,6 +6745,29 @@ async def web_dashboard():
                     <button class="btn btn-secondary" onclick="transferToFleet()">
                         Transfer Output to Device Farm Fleet ->
                     </button>
+                    <button type="button" class="btn" onclick="openAddToQueueModal()" style="width: 100%; margin-top: 8px; justify-content: center; align-items: center; gap: 8px; background: #2563eb; color: #ffffff; font-weight: 700; border: none; padding: 10px 16px; border-radius: 6px;">
+                        Queue Video for APK Fleet Auto-Posting
+                    </button>
+                    <a id="btn-download-rendered" class="btn" href="#" download="" style="display:none; width: 100%; margin-top: 8px; justify-content: center; align-items: center; gap: 8px; background: #059669; border: 1px solid #10b981; color: #ffffff; font-weight: 700; text-decoration: none; padding: 10px 16px; border-radius: 6px;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                        Download Rendered Video (MP4)
+                    </a>
+
+                    <!-- FLEET POSTING QUEUE PANEL (EDITOR VIEW) -->
+                    <div class="ai-block" style="margin-top: 14px; background: #0c0c0e; border: 1px solid #27272a; padding: 12px; border-radius: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; color: #e4e4e7; letter-spacing: 0.5px;">Fleet Posting Queue</span>
+                            <span id="queue-count-badge" style="font-size: 10px; font-weight: 700; background: #1e1b4b; color: #a5b4fc; padding: 2px 8px; border-radius: 4px; border: 1px solid #4338ca;">0 PENDING</span>
+                        </div>
+                        <div id="queue-items-container" style="max-height: 180px; overflow-y: auto; font-size: 11px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px;">
+                            <div style="color: #71717a; text-align: center; padding: 12px 0;">No videos queued yet. Click "Queue Video" to add.</div>
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-sm" onclick="dispatchNextQueueItem()" style="flex: 1; min-width: 100px; background: #10b981; border: none; color: #ffffff; font-size: 11px; font-weight: 600;">Dispatch Next</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="autoDispatchQueue()" style="flex: 1; min-width: 100px; font-size: 11px;">Auto-Post All</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="clearPostingQueue()" style="color: var(--red); font-size: 11px;" title="Clear finished items">Clear</button>
+                        </div>
+                    </div>
                 </div>
 
             </div>
@@ -4157,6 +6829,14 @@ async def web_dashboard():
                                     <option value="push_in">Dynamic Push-In (Retention)</option>
                                 </select>
                             </div>
+                            <div class="inspector-input-group" title="Clip Role for AI Sequencing and Music Ducking">
+                                <span style="color: #a855f7; font-weight: 700;">Role:</span>
+                                <select id="insp-video-role" style="padding: 3px 6px; font-size: 11px; background: #18181b; color: #f4f4f5; border: 1px solid #3f3f46; border-radius: 4px;" onchange="updateSelectedClipRole(this.value)">
+                                    <option value="body">Body (Action)</option>
+                                    <option value="intro_splash">Intro Splash</option>
+                                    <option value="outro_splash">Outro CTA</option>
+                                </select>
+                            </div>
                         </div>
 
                         <!-- Controls for Image -->
@@ -4171,6 +6851,14 @@ async def web_dashboard():
                                 <input type="checkbox" id="insp-ken-burns" checked onchange="updateKenBurns(this.checked)">
                                 <span>Ken Burns Motion</span>
                             </label>
+                            <div class="inspector-input-group" title="Image Role for AI Sequencing and Music Ducking">
+                                <span style="color: #a855f7; font-weight: 700;">Role:</span>
+                                <select id="insp-image-role" style="padding: 3px 6px; font-size: 11px; background: #18181b; color: #f4f4f5; border: 1px solid #3f3f46; border-radius: 4px;" onchange="updateSelectedClipRole(this.value)">
+                                    <option value="body">Body (Photo)</option>
+                                    <option value="intro_splash">Intro Splash</option>
+                                    <option value="outro_splash">Outro CTA</option>
+                                </select>
+                            </div>
                         </div>
 
                         <!-- Controls for Music (Track A1) -->
@@ -4270,7 +6958,7 @@ async def web_dashboard():
                             <span>TRACK V1</span>
                             <span style="font-size: 9px; color: var(--cyan);">Footages & Photos</span>
                         </div>
-                        <div class="track-lane" id="lane-v1"></div>
+                        <div class="track-lane" id="lane-v1" ondragover="onLaneDragOver(event)" ondragleave="onLaneDragLeave(event)" ondrop="onLaneDrop(event)"></div>
                     </div>
 
                     <!-- Track 2: A1 Music Track -->
@@ -4374,6 +7062,9 @@ async def web_dashboard():
                             <a id="btn-download-apk-link" href="/download/SlumArtFleetAgent.apk" download class="btn" style="width: auto; padding: 9px 20px; font-size: 12px; font-weight: 600; background: #10b981; border: none; text-decoration: none; display: inline-flex; align-items: center; gap: 8px;">
                                 Download SlumArtFleetAgent.apk
                             </a>
+                            <a href="/instructions" target="_blank" class="btn" style="width: auto; padding: 9px 18px; font-size: 12px; font-weight: 600; background: #6366f1; border: none; text-decoration: none; color: #ffffff; display: inline-flex; align-items: center; gap: 8px;">
+                                Volunteer Setup Guide (Screenshots &amp; Steps)
+                            </a>
                             <button type="button" class="btn" onclick="copyApkDownloadLink()" style="width: auto; padding: 9px 16px; font-size: 12px; background: #27272a; border: 1px solid #3f3f46; color: #f4f4f5;">
                                 Copy Shareable Link
                             </button>
@@ -4451,14 +7142,110 @@ async def web_dashboard():
                     <input type="text" id="fleet-recipient" placeholder="@username">
                 </div>
 
+                <!-- Multi-Contact Sequence Settings (Shown for whatsapp_sequence) -->
+                <div class="field" id="wrap-sequence-options" style="display: none; background: #121215; border: 1px solid #27272a; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
+                    <label style="color: #38bdf8; font-weight: 700; margin-bottom: 6px; display: block; font-size: 12px; text-transform: uppercase;">Sequential Messaging Automation</label>
+                    <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 10px; line-height: 1.4;">
+                        Each phone sends messages in sequence with automatic pacing delays. Use <code>{name}</code> anywhere in the message to personalize with contact's name.
+                    </div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <div style="flex: 2; min-width: 220px;">
+                            <label style="font-size: 11px; color: #71717a; margin-bottom: 4px; display: block;">Fleet Contact Allocation</label>
+                            <select id="fleet-dist-mode" style="width: 100%; background: #18181b; color: #f4f4f5; border: 1px solid #27272a; padding: 6px 10px; border-radius: 6px; font-size: 12px;">
+                                <option value="distributed">Distribute Harvested DB evenly across online phones</option>
+                                <option value="local">Local Phone Contacts (Each phone uses its own contacts)</option>
+                            </select>
+                        </div>
+                        <div style="flex: 1; min-width: 110px;">
+                            <label style="font-size: 11px; color: #71717a; margin-bottom: 4px; display: block;">Contacts / Phone</label>
+                            <input type="number" id="fleet-seq-count" value="5" min="1" max="50" style="width: 100%; background: #18181b; color: #f4f4f5; border: 1px solid #27272a; padding: 6px 10px; border-radius: 6px; font-size: 12px;">
+                        </div>
+                        <div style="flex: 1; min-width: 130px;">
+                            <label style="font-size: 11px; color: #71717a; margin-bottom: 4px; display: block;">Pacing Delay</label>
+                            <select id="fleet-seq-delay" style="width: 100%; background: #18181b; color: #f4f4f5; border: 1px solid #27272a; padding: 6px 10px; border-radius: 6px; font-size: 12px;">
+                                <option value="5">5s (Rapid)</option>
+                                <option value="8" selected>8s (Recommended)</option>
+                                <option value="12">12s (Conservative)</option>
+                                <option value="18">18s (Stealth Mode)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="field" id="wrap-media">
-                    <label>Attached Asset (Downloaded to Phone)</label>
+                    <label>Attached Asset (Distributed & Downloaded to Phones)</label>
                     <select id="fleet-media"></select>
                 </div>
 
                 <div class="field">
-                    <label id="lbl-text">Caption / Message</label>
-                    <textarea id="fleet-text" placeholder="Message content..."></textarea>
+                    <!-- Presets & Template Library Bar -->
+                    <div style="background: #141417; border: 1px solid #27272a; border-radius: 8px; padding: 12px; margin-bottom: 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+                            <span style="font-size: 11px; font-weight: 700; color: #f4f4f5; text-transform: uppercase; letter-spacing: 0.5px;">
+                                Saved Message Templates & Presets
+                            </span>
+                            <div style="display: flex; gap: 6px;">
+                                <button type="button" onclick="saveCurrentAsTemplate()" style="padding: 4px 10px; font-size: 11px; background: #1a2e22; color: #34d399; border: 1px solid rgba(52,211,153,0.3); border-radius: 4px; cursor: pointer; font-weight: 600;">
+                                    + Save Current Text
+                                </button>
+                                <button type="button" onclick="deleteSelectedTemplate()" style="padding: 4px 10px; font-size: 11px; background: #2e1a1e; color: #f87171; border: 1px solid rgba(239,68,68,0.3); border-radius: 4px; cursor: pointer; font-weight: 600;">
+                                    Delete
+                                </button>
+                            </div>
+                        </div>
+
+                        <select id="fleet-template-preset" onchange="applySavedTemplate(this.value)" style="width: 100%; background: #09090b; color: #f4f4f5; border: 1px solid #27272a; padding: 7px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px;">
+                            <option value="">-- Load Saved Message Preset --</option>
+                        </select>
+
+                        <!-- Variable Insertion Pills -->
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <span style="font-size: 11px; color: #71717a; font-weight: 600;">Insert Variable:</span>
+                            <button type="button" class="var-pill" onclick="insertVariable('{name}')" title="Insert contact first name (or empty if unsaved)">+ {name} (First Name)</button>
+                            <button type="button" class="var-pill" onclick="insertVariable('{phone}')" title="Insert contact phone number">+ {phone} (Phone)</button>
+                            <button type="button" class="var-pill" onclick="insertVariable('{username}')" title="Insert recipient username/handle">+ {username} (Username / Handle)</button>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
+                        <label id="lbl-text" style="margin-bottom: 0;">Caption / Message</label>
+                        <div style="display: flex; gap: 6px;">
+                            <button type="button" id="btn-ai-rewrite" onclick="rewriteCurrentMessageWithAI()" style="padding: 4px 10px; font-size: 11px; border-radius: 4px; background: #1e1b4b; color: #a5b4fc; border: 1px solid #6366f1; cursor: pointer; font-weight: 600;" title="Rewrite with local Llama-3.2-3B into short, authentic human text">
+                                AI Humanize & Rewrite (Short & Casual)
+                            </button>
+                            <button type="button" class="btn btn-secondary" onclick="toggleAIGenerator()" style="padding: 4px 10px; font-size: 11px; border-radius: 4px; background: #27272a; color: #38bdf8; border: 1px solid #38bdf8; cursor: pointer;">
+                                AI Generate Viral Captions & #Tags
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- AI Viral Generation Drawer -->
+                    <div id="ai-caption-drawer" style="display: none; background: #18181b; border: 1px solid #3f3f46; border-radius: 8px; padding: 12px; margin-bottom: 10px;">
+                        <div style="display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                            <input type="text" id="ai-topic-input" placeholder="Topic: e.g. viral street art mural transformation from blank wall" style="flex: 2; min-width: 200px; background: #09090b; color: #f4f4f5; border: 1px solid #27272a; padding: 6px 10px; border-radius: 6px; font-size: 12px;">
+                            <select id="ai-tone-select" style="flex: 1; min-width: 140px; background: #09090b; color: #f4f4f5; border: 1px solid #27272a; padding: 6px 10px; border-radius: 6px; font-size: 12px;">
+                                <option value="viral_hype">Viral Hype & Hook</option>
+                                <option value="curiosity_shock">Shock & Curiosity Gap</option>
+                                <option value="personal_dm">Conversational Direct DM</option>
+                                <option value="underground_raw">Raw Underground Art</option>
+                            </select>
+                            <button type="button" class="btn" id="btn-run-ai-captions" onclick="generateAICaptions()" style="padding: 6px 14px; font-size: 12px; white-space: nowrap;">
+                                Generate with AI
+                            </button>
+                        </div>
+                        <div id="ai-results-list" style="display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;">
+                            <div style="font-size: 11px; color: #71717a; text-align: center; padding: 8px;">Click 'Generate with AI' to write viral hooks, copy & hashtag clusters using local Llama-3.2-3B.</div>
+                        </div>
+                    </div>
+
+                    <textarea id="fleet-text" placeholder="Message content... (Use {name} to personalize for each contact)"></textarea>
+
+                    <div style="margin-top: 8px; display: flex; align-items: center; gap: 8px;">
+                        <input type="checkbox" id="fleet-ai-variations" style="accent-color: #38bdf8; width: 15px; height: 15px; cursor: pointer;">
+                        <label for="fleet-ai-variations" style="font-size: 11px; color: #e4e4e7; cursor: pointer; margin-bottom: 0;">
+                            <b>AI Unique Variations per Device:</b> Dispatch distinct phrasing and rotating hashtag clusters to each phone to maximize viral reach and avoid spam filters.
+                        </label>
+                    </div>
                 </div>
 
                 <div class="field" id="wrap-tags">
@@ -4496,6 +7283,21 @@ async def web_dashboard():
                             <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 24px;">No devices connected. Launch SlumArt Agent APK on phones.</td></tr>
                         </tbody>
                     </table>
+                </div>
+
+                <!-- Fleet Posting Automation Queue in Fleet View -->
+                <div style="margin-top: 16px; padding: 14px; background: #0c0c0e; border: 1px solid #27272a; border-radius: 8px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+                        <span style="font-weight: 700; font-size: 12px; color: #f4f4f5; text-transform: uppercase; letter-spacing: 0.5px;">Fleet Video Posting Queue</span>
+                        <div style="display: flex; gap: 6px;">
+                            <button type="button" class="btn btn-sm" onclick="dispatchNextQueueItem()" style="background: #10b981; border: none; color: #ffffff; font-size: 11px; padding: 4px 10px;">Dispatch Next</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="autoDispatchQueue()" style="font-size: 11px; padding: 4px 10px;">Auto-Post All</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="clearPostingQueue()" style="font-size: 11px; color: var(--red); padding: 4px 8px;">Clear</button>
+                        </div>
+                    </div>
+                    <div id="fleet-view-queue-container" style="max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;">
+                        <div style="color: #71717a; text-align: center; padding: 12px 0; font-size: 11px;">Queue empty. Queue videos from the Editor or Dispatcher.</div>
+                    </div>
                 </div>
 
                 <!-- Client App Guide -->
@@ -4719,7 +7521,17 @@ async def web_dashboard():
                 dropZone.querySelector('.drop-zone-title').innerText = `Importing ${fileList.length} file(s) into '${folderToAssign || 'library'}'...`;
                 try {
                     const res = await fetch('/api/editor/upload-multiple', { method: 'POST', body: fd });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (folderToAssign && currentFolder !== folderToAssign) {
                         currentFolder = folderToAssign;
                     }
@@ -5099,7 +7911,17 @@ async def web_dashboard():
             async function loadRawFiles() {
                 try {
                     const res = await fetch('/api/editor/raw-files');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     rawMediaFiles = d.files || [];
                     if (d.folders) rawMediaFolders = d.folders;
 
@@ -5131,7 +7953,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ name: folderName })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         if (d.folders) rawMediaFolders = d.folders;
                         if (currentFolder === folderName) {
@@ -5162,7 +7994,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ name: cleanName })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (d.folders) rawMediaFolders = d.folders;
                     currentFolder = cleanName;
                     renderFolderPills();
@@ -5200,7 +8042,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ folder: target })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     logTerm(`Permanently deleted ${d.deleted_count || 0} file(s) from disk.`);
                     await loadRawFiles();
                     const remainingNames = new Set(rawMediaFiles.map(f => f.name));
@@ -5234,7 +8086,17 @@ async def web_dashboard():
                             duration_sec: duration
                         })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         logTerm(`YouTube clip ready with 9:16 cinema effects: ${d.name}`);
                         currentFolder = 'YouTube & Web';
@@ -5255,8 +8117,14 @@ async def web_dashboard():
             function initStarterTimeline() {
                 timelineClips = [];
                 if (rawMediaFiles && rawMediaFiles.length > 0) {
-                    const validFiles = rawMediaFiles.filter(f => !f.name.startsWith('stitched_'));
-                    validFiles.slice(0, 4).forEach(found => {
+                    const validFiles = rawMediaFiles.filter(f => 
+                        !f.name.toLowerCase().startsWith('slum_art_') && 
+                        !f.name.toLowerCase().startsWith('badge') && 
+                        !f.name.toLowerCase().startsWith('watermark')
+                    );
+                    const ordered = validFiles.slice(0, 4);
+
+                    ordered.forEach(found => {
                         const dur = found.duration || (found.media_type === 'image' ? 3.0 : 4.0);
                         timelineClips.push({
                             filename: found.name,
@@ -5268,7 +8136,8 @@ async def web_dashboard():
                             ken_burns: true,
                             speed: 1.0,
                             reframe_mode: 'smart_auto',
-                            zoom_level: 1.0
+                            zoom_level: 1.0,
+                            role: 'body'
                         });
                     });
                 }
@@ -5426,7 +8295,7 @@ async def web_dashboard():
                     ).join('');
 
                     return `
-                        <div class="clip-card" draggable="true" ondragstart="onClipCardDragStart(event, '${f.name}')" onclick="previewMediaInPlayer('${f.url}', '${f.media_type}', '${f.name}')">
+                        <div class="clip-card" draggable="true" ondragstart="onClipCardDragStart(event, '${f.name}')" ondblclick="addClipToTimeline('${f.name}', '${f.media_type}', ${f.duration || 3.0})" onclick="previewMediaInPlayer('${f.url}', '${f.media_type}', '${f.name}')" title="Double click to add to timeline or drag directly onto the timeline track">
                             <div class="clip-thumb-wrap" 
                                  onmouseenter="${isImg ? '' : 'playClipHover(this)'}" 
                                  onmouseleave="${isImg ? '' : 'stopClipHover(this)'}">
@@ -5584,6 +8453,11 @@ async def web_dashboard():
                     sizeInp.value = 48;
                     baseCol.value = '#ffffff';
                     hlCol.value = '#ffff00';
+                } else if (preset === 'slumart') {
+                    fontSel.value = 'Impact';
+                    sizeInp.value = 50;
+                    baseCol.value = '#ffffff';
+                    hlCol.value = '#f59e0b';
                 } else if (preset === 'mrbeast') {
                     fontSel.value = 'Arial Black';
                     sizeInp.value = 52;
@@ -5744,7 +8618,17 @@ async def web_dashboard():
                             timeline_clips: timelineClips
                         })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     
                     if (d.status === 'success') {
                         detectedVideoPlacement = d.detected_placement || 'top';
@@ -5812,7 +8696,17 @@ async def web_dashboard():
                             caption_lines: captionLines
                         })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (d.status === 'success') {
                         document.getElementById('diag-score').innerText = `RETENTION: ${d.retention_score || 92} / 100`;
                         document.getElementById('diag-hook').innerText = `"${d.hook_text}"`;
@@ -5886,13 +8780,13 @@ async def web_dashboard():
             }
 
             // TIMELINE MANIPULATION
-            function addClipToTimeline(filename, mediaType, duration) {
-                const raw = rawMediaFiles.find(f => f.name === filename);
+            function addClipToTimeline(filename, mediaType, duration, insertIndex) {
+                const raw = (rawMediaFiles || []).find(f => f.name === filename);
                 const sourceDur = (raw && raw.duration) ? raw.duration : (mediaType === 'image' ? 30.0 : 10.0);
                 duration = duration || (mediaType === 'image' ? 3.0 : Math.min(4.0, sourceDur));
-                timelineClips.push({
+                const newClip = {
                     filename,
-                    media_type: mediaType,
+                    media_type: mediaType || 'video',
                     source_duration: sourceDur,
                     duration: duration,
                     start_trim: 0.0,
@@ -5900,16 +8794,21 @@ async def web_dashboard():
                     ken_burns: true,
                     speed: 1.0,
                     reframe_mode: 'smart_auto',
-                    zoom_level: 1.0
-                });
+                    zoom_level: 1.0,
+                    role: 'body'
+                };
+                if (insertIndex !== undefined && insertIndex !== null && insertIndex >= 0 && insertIndex < timelineClips.length) {
+                    timelineClips.splice(insertIndex, 0, newClip);
+                    selectedClipIdx = insertIndex;
+                } else {
+                    timelineClips.push(newClip);
+                    selectedClipIdx = timelineClips.length - 1;
+                }
                 hasUserModifiedTimeline = true;
-                selectedClipIdx = timelineClips.length - 1;
                 renderTimeline();
                 updateClipInspector();
-                if (timelineClips.length === 1) {
-                    previewMediaInPlayer(`/media/${filename}`, mediaType, filename, 0.0, false);
-                }
-                logTerm(`Added '${filename}' to timeline.`);
+                previewMediaInPlayer(`/media/${filename}`, mediaType, filename, 0.0, false);
+                logTerm(`Added '${filename}' to timeline at #${selectedClipIdx + 1}.`);
             }
 
             let musicStartSec = 0.0;
@@ -6071,6 +8970,16 @@ async def web_dashboard():
                     pill.innerText = isImg ? 'PHOTO' : 'VIDEO';
                 }
 
+                const roleVal = c.role || (
+                    /splash|intro|logo|title|badge|brand/i.test(c.filename) ? 'intro_splash' :
+                    /outro|end|cta|subscribe|credits/i.test(c.filename) ? 'outro_splash' : 'body'
+                );
+                c.role = roleVal;
+                const vidRole = document.getElementById('insp-video-role');
+                if (vidRole) vidRole.value = roleVal;
+                const imgRole = document.getElementById('insp-image-role');
+                if (imgRole) imgRole.value = roleVal;
+
                 if (isImg) {
                     imgCtrl.style.display = 'flex';
                     document.getElementById('insp-img-slider').value = c.duration;
@@ -6147,6 +9056,16 @@ async def web_dashboard():
                 logTerm(`Clip #${selectedClipIdx + 1} zoom set to: ${val}`);
             }
 
+            function updateSelectedClipRole(val) {
+                if (selectedClipIdx < 0 || selectedClipIdx >= timelineClips.length) return;
+                const c = timelineClips[selectedClipIdx];
+                c.role = val;
+                hasUserModifiedTimeline = true;
+                renderTimeline();
+                if (typeof updateMusicTrackUI === 'function') updateMusicTrackUI();
+                logTerm(`Clip #${selectedClipIdx + 1} (${c.filename}) role set to: ${val}`);
+            }
+
             function applyPlayerTargetZoom(c) {
                 const p = document.getElementById('player');
                 if (!p || !c) return;
@@ -6190,9 +9109,23 @@ async def web_dashboard():
                     const res = await fetch('/api/editor/detect-target', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ filename: c.filename })
+                        body: JSON.stringify({
+                            filename: c.filename,
+                            start_trim: c.start_trim || 0.0,
+                            end_trim: c.end_trim || null
+                        })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok && d.status === 'success') {
                         c.target_x = d.target_x;
                         c.target_x_pct = d.target_x_pct;
@@ -6261,6 +9194,20 @@ async def web_dashboard():
                 hasUserModifiedTimeline = true;
                 renderTimeline();
                 updateClipInspector();
+            }
+
+function removeTransitionFromModal() {
+                if (activeTransitionCutIdx >= 0 && activeTransitionCutIdx < timelineClips.length - 1) {
+                    timelineClips[activeTransitionCutIdx].transition_out = {
+                        type: 'cut',
+                        duration: 0.0,
+                        sfx: 'none'
+                    };
+                    logTerm(`Reverted Cut #${activeTransitionCutIdx + 1} to straight cut.`);
+                }
+                hasUserModifiedTimeline = true;
+                closeTransitionModal();
+                renderTimeline();
             }
 
             function updateKenBurns(val) {
@@ -6558,6 +9505,20 @@ async def web_dashboard():
                 updateClipInspector();
             }
 
+function removeTransitionFromModal() {
+                if (activeTransitionCutIdx >= 0 && activeTransitionCutIdx < timelineClips.length - 1) {
+                    timelineClips[activeTransitionCutIdx].transition_out = {
+                        type: 'cut',
+                        duration: 0.0,
+                        sfx: 'none'
+                    };
+                    logTerm(`Reverted Cut #${activeTransitionCutIdx + 1} to straight cut.`);
+                }
+                hasUserModifiedTimeline = true;
+                closeTransitionModal();
+                renderTimeline();
+            }
+
             function moveSelectedClip(direction) {
                 if (timelineClips.length === 0 || selectedClipIdx < 0) return;
                 const newIdx = selectedClipIdx + direction;
@@ -6568,6 +9529,20 @@ async def web_dashboard():
                 selectedClipIdx = newIdx;
                 renderTimeline();
                 updateClipInspector();
+            }
+
+function removeTransitionFromModal() {
+                if (activeTransitionCutIdx >= 0 && activeTransitionCutIdx < timelineClips.length - 1) {
+                    timelineClips[activeTransitionCutIdx].transition_out = {
+                        type: 'cut',
+                        duration: 0.0,
+                        sfx: 'none'
+                    };
+                    logTerm(`Reverted Cut #${activeTransitionCutIdx + 1} to straight cut.`);
+                }
+                hasUserModifiedTimeline = true;
+                closeTransitionModal();
+                renderTimeline();
             }
 
             function deleteSelectedClip() {
@@ -6656,10 +9631,25 @@ async def web_dashboard():
                         const widthPx = Math.max(16, Math.round(c.duration * zoomScale));
                         const isSel = (i === selectedClipIdx);
                         const isCompact = widthPx < 55;
-                        return `
+                        const role = c.role || (
+                            /splash|intro|logo|title|badge|brand/i.test(c.filename) ? 'intro_splash' :
+                            /outro|end|cta|subscribe|credits/i.test(c.filename) ? 'outro_splash' : 'body'
+                        );
+                        let roleBadge = '';
+                        if (role === 'intro_splash' && !isCompact) {
+                            roleBadge = `<span style="font-size:8px; font-weight:700; background:#065f46; color:#34d399; padding:1px 4px; border-radius:3px; margin-bottom:2px; display:inline-block; border:1px solid rgba(52,211,153,0.3);">SPLASH INTRO</span>`;
+                        } else if (role === 'outro_splash' && !isCompact) {
+                            roleBadge = `<span style="font-size:8px; font-weight:700; background:#581c87; color:#c084fc; padding:1px 4px; border-radius:3px; margin-bottom:2px; display:inline-block; border:1px solid rgba(192,132,252,0.3);">OUTRO CTA</span>`;
+                        }
+                        const clipHtml = `
                             <div class="tl-clip-block ${isImg ? 'is-image' : ''} ${isSel ? 'selected' : ''}" 
                                  id="tl-clip-${i}"
                                  data-idx="${i}"
+                                 draggable="true"
+                                 ondragstart="onClipDragStart(event, ${i})"
+                                 ondragover="onClipDragOver(event, ${i})"
+                                 ondragleave="onClipDragLeave(event, ${i})"
+                                 ondrop="onClipDrop(event, ${i})"
                                  style="width: ${widthPx}px;"
                                  onclick="selectClip(${i})">
                                 
@@ -6671,6 +9661,7 @@ async def web_dashboard():
                                 </div>
 
                                 <div class="tl-clip-inner">
+                                    ${roleBadge}
                                     <span class="tl-clip-title" title="${c.filename}" style="${isCompact ? 'font-size:9px;' : ''}">${c.filename}</span>
                                     <div class="tl-clip-dur-row">
                                         <span class="tl-clip-dur" id="clip-dur-lbl-${i}">${c.duration.toFixed(1)}s ${isImg && !isCompact ? '(PHOTO)' : ''}</span>
@@ -6691,6 +9682,41 @@ async def web_dashboard():
                                         onclick="event.stopPropagation(); removeClipAtIndex(${i})">×</button>
                             </div>
                         `;
+
+                        let transHtml = '';
+                        if (i < timelineClips.length - 1) {
+                            const t = c.transition_out;
+                            const isTrans = t && t.type && t.type !== 'cut' && (parseFloat(t.duration || 0) > 0.05);
+                            let typeLabel = '+';
+                            if (isTrans) {
+                                const tp = String(t.type).toLowerCase();
+                                if (tp === 'fade') typeLabel = 'DISSOLVE';
+                                else if (tp === 'slideleft') typeLabel = 'WHIP L';
+                                else if (tp === 'slideright') typeLabel = 'WHIP R';
+                                else if (tp === 'wipeleft') typeLabel = 'WIPE L';
+                                else if (tp === 'wiperight') typeLabel = 'WIPE R';
+                                else if (tp === 'zoomin') typeLabel = 'ZOOM';
+                                else if (tp === 'fadewhite') typeLabel = 'FLASH W';
+                                else if (tp === 'fadeblack') typeLabel = 'DIP BLK';
+                                else if (tp === 'smoothleft') typeLabel = 'SMOOTH';
+                                else if (tp === 'circlecrop') typeLabel = 'IRIS';
+                                else if (tp === 'pixelize') typeLabel = 'GLITCH';
+                                else typeLabel = tp.toUpperCase().slice(0, 8);
+                            }
+                            const durLabel = isTrans ? `${parseFloat(t.duration || 0.4).toFixed(1)}s` : '';
+                            const hasSfx = isTrans && t.sfx && t.sfx !== 'none';
+                            transHtml = `
+                                <div class="tl-trans-node ${isTrans ? 'is-active' : ''}" 
+                                     id="tl-trans-${i}" 
+                                     title="${isTrans ? `Transition: ${t.type} (${durLabel})${hasSfx ? ' + SFX' : ''} (Click to edit)` : `Cut between Clip #${i+1} and #${i+2} (Click to add transition)`}"
+                                     onclick="event.stopPropagation(); openTransitionModal(${i});">
+                                    <span class="tl-trans-label">${typeLabel}</span>
+                                    ${isTrans ? `<span class="tl-trans-sub">${durLabel}${hasSfx ? ' • SFX' : ''}</span>` : ''}
+                                </div>
+                            `;
+                        }
+
+                        return clipHtml + transHtml;
                     }).join('');
                 }
 
@@ -6715,24 +9741,214 @@ async def web_dashboard():
                 updateClipInspector();
             }
 
-            // TIMELINE DRAG-TO-REORDER
+            // TRANSITION PICKER LOGIC
+            let activeTransitionCutIdx = -1;
+            let selectedTransType = 'cut';
+
+            function openTransitionModal(cutIdx) {
+                if (cutIdx < 0 || cutIdx >= timelineClips.length - 1) return;
+                activeTransitionCutIdx = cutIdx;
+                const c = timelineClips[cutIdx];
+                const nextC = timelineClips[cutIdx + 1];
+                const titleEl = document.getElementById('trans-modal-cut-title');
+                if (titleEl) {
+                    const name1 = (c.filename || 'Clip 1').slice(0, 16);
+                    const name2 = (nextC.filename || 'Clip 2').slice(0, 16);
+                    titleEl.innerText = `Cut between #${cutIdx + 1} (${name1}) and #${cutIdx + 2} (${name2})`;
+                }
+
+                const t = c.transition_out || { type: 'cut', duration: 0.4, sfx: 'none' };
+                selectedTransType = t.type || 'cut';
+                const dur = parseFloat(t.duration || 0.4);
+                const sfx = t.sfx || 'none';
+
+                // Update cards selection
+                document.querySelectorAll('#trans-modal-grid .trans-card').forEach(card => {
+                    const cardType = card.getAttribute('data-trans-type');
+                    if (cardType === selectedTransType) {
+                        card.classList.add('selected');
+                    } else {
+                        card.classList.remove('selected');
+                    }
+                });
+
+                // Update duration slider
+                const slider = document.getElementById('trans-modal-dur-slider');
+                const durLbl = document.getElementById('trans-modal-dur-lbl');
+                if (slider) slider.value = dur > 0 ? dur : 0.4;
+                if (durLbl) durLbl.innerText = (dur > 0 ? dur : 0.4).toFixed(2) + 's';
+
+                // Update SFX select
+                const sfxSel = document.getElementById('trans-modal-sfx-select');
+                if (sfxSel) sfxSel.value = sfx;
+
+                const modal = document.getElementById('modal-transition-picker');
+                if (modal) modal.classList.add('active');
+            }
+
+            function closeTransitionModal() {
+                const modal = document.getElementById('modal-transition-picker');
+                if (modal) modal.classList.remove('active');
+                activeTransitionCutIdx = -1;
+            }
+
+            function selectTransitionTypeInModal(type) {
+                selectedTransType = type;
+                document.querySelectorAll('#trans-modal-grid .trans-card').forEach(card => {
+                    if (card.getAttribute('data-trans-type') === type) {
+                        card.classList.add('selected');
+                    } else {
+                        card.classList.remove('selected');
+                    }
+                });
+                // Suggest sensible default SFX based on transition
+                const sfxSel = document.getElementById('trans-modal-sfx-select');
+                if (sfxSel && type !== 'cut') {
+                    if (['slideleft', 'slideright', 'wipeleft', 'wiperight'].includes(type)) {
+                        sfxSel.value = 'whoosh_fast';
+                    } else if (type === 'zoomin') {
+                        sfxSel.value = 'whip_pan_swish';
+                    } else if (type === 'fadewhite') {
+                        sfxSel.value = 'camera_shutter_snap';
+                    } else if (type === 'pixelize') {
+                        sfxSel.value = 'vinyl_scratch_stop';
+                    } else if (type === 'fadeblack') {
+                        sfxSel.value = 'sub_boom_impact';
+                    }
+                } else if (sfxSel && type === 'cut') {
+                    sfxSel.value = 'none';
+                }
+            }
+
+            function testModalSfx() {
+                const sfxSel = document.getElementById('trans-modal-sfx-select');
+                if (!sfxSel) return;
+                const sfxId = sfxSel.value;
+                if (sfxId && sfxId !== 'none') {
+                    const audio = new Audio(`/sounds/${sfxId}.mp3`);
+                    audio.volume = 0.8;
+                    audio.play().catch(e => console.warn('SFX preview blocked:', e));
+                }
+            }
+
+            function saveTransitionFromModal(applyToAll = false) {
+                if (timelineClips.length <= 1) return closeTransitionModal();
+                const slider = document.getElementById('trans-modal-dur-slider');
+                const sfxSel = document.getElementById('trans-modal-sfx-select');
+                const dur = selectedTransType === 'cut' ? 0.0 : (slider ? parseFloat(slider.value) : 0.4);
+                const sfx = selectedTransType === 'cut' ? 'none' : (sfxSel ? sfxSel.value : 'none');
+
+                if (applyToAll) {
+                    for (let i = 0; i < timelineClips.length - 1; i++) {
+                        timelineClips[i].transition_out = {
+                            type: selectedTransType,
+                            duration: dur,
+                            sfx: sfx
+                        };
+                    }
+                    logTerm(`Applied ${selectedTransType.toUpperCase()} transition (${dur.toFixed(2)}s, SFX: ${sfx}) to all ${timelineClips.length - 1} cuts!`);
+                } else if (activeTransitionCutIdx >= 0 && activeTransitionCutIdx < timelineClips.length - 1) {
+                    timelineClips[activeTransitionCutIdx].transition_out = {
+                        type: selectedTransType,
+                        duration: dur,
+                        sfx: sfx
+                    };
+                    logTerm(`Updated Cut #${activeTransitionCutIdx + 1} transition to ${selectedTransType.toUpperCase()} (${dur.toFixed(2)}s, SFX: ${sfx}).`);
+                }
+
+                hasUserModifiedTimeline = true;
+                closeTransitionModal();
+                renderTimeline();
+            }
+
+            function removeTransitionFromModal() {
+                if (activeTransitionCutIdx >= 0 && activeTransitionCutIdx < timelineClips.length - 1) {
+                    timelineClips[activeTransitionCutIdx].transition_out = {
+                        type: 'cut',
+                        duration: 0.0,
+                        sfx: 'none'
+                    };
+                    logTerm(`Reverted Cut #${activeTransitionCutIdx + 1} to straight cut.`);
+                }
+                hasUserModifiedTimeline = true;
+                closeTransitionModal();
+                renderTimeline();
+            }
+
+            // TIMELINE DRAG-TO-REORDER & MEDIA-BIN-TO-TIMELINE DROP
             let draggedIndex = null;
+
+            function onLaneDragOver(e) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                const lane = document.getElementById('lane-v1');
+                if (lane) lane.classList.add('lane-dragover');
+            }
+
+            function onLaneDragLeave(e) {
+                const lane = document.getElementById('lane-v1');
+                if (lane) lane.classList.remove('lane-dragover');
+            }
+
+            function onLaneDrop(e) {
+                e.preventDefault();
+                const lane = document.getElementById('lane-v1');
+                if (lane) lane.classList.remove('lane-dragover');
+
+                const cardFile = draggedMediaCardFile || e.dataTransfer.getData('text/plain');
+                if (cardFile) {
+                    const raw = (rawMediaFiles || []).find(f => f.name === cardFile);
+                    const mediaType = (raw && raw.media_type) ? raw.media_type : (/\\.(jpg|jpeg|png|webp)$/i.test(cardFile) ? 'image' : 'video');
+                    const dur = (raw && raw.duration) ? raw.duration : (mediaType === 'image' ? 3.0 : 4.0);
+                    addClipToTimeline(cardFile, mediaType, dur);
+                    draggedMediaCardFile = null;
+                }
+            }
+
             function onClipDragStart(e, idx) {
                 draggedIndex = idx;
+                draggedMediaCardFile = null;
                 e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('application/timeline-index', String(idx));
             }
-            function onClipDragOver(e) {
+
+            function onClipDragOver(e, idx) {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
+                const el = document.getElementById(`tl-clip-${idx}`);
+                if (el) el.classList.add('clip-dragover');
             }
+
+            function onClipDragLeave(e, idx) {
+                const el = document.getElementById(`tl-clip-${idx}`);
+                if (el) el.classList.remove('clip-dragover');
+            }
+
             function onClipDrop(e, targetIdx) {
                 e.preventDefault();
-                if (draggedIndex === null || draggedIndex === targetIdx) return;
-                const item = timelineClips.splice(draggedIndex, 1)[0];
-                timelineClips.splice(targetIdx, 0, item);
-                selectedClipIdx = targetIdx;
-                renderTimeline();
-                updateClipInspector();
+                e.stopPropagation();
+                const el = document.getElementById(`tl-clip-${targetIdx}`);
+                if (el) el.classList.remove('clip-dragover');
+
+                const cardFile = draggedMediaCardFile || e.dataTransfer.getData('text/plain');
+                if (cardFile && draggedIndex === null) {
+                    const raw = (rawMediaFiles || []).find(f => f.name === cardFile);
+                    const mediaType = (raw && raw.media_type) ? raw.media_type : (/\\.(jpg|jpeg|png|webp)$/i.test(cardFile) ? 'image' : 'video');
+                    const dur = (raw && raw.duration) ? raw.duration : (mediaType === 'image' ? 3.0 : 4.0);
+                    addClipToTimeline(cardFile, mediaType, dur, targetIdx);
+                    draggedMediaCardFile = null;
+                    return;
+                }
+
+                if (draggedIndex !== null && draggedIndex !== targetIdx) {
+                    const item = timelineClips.splice(draggedIndex, 1)[0];
+                    timelineClips.splice(targetIdx, 0, item);
+                    hasUserModifiedTimeline = true;
+                    selectedClipIdx = targetIdx;
+                    renderTimeline();
+                    updateClipInspector();
+                    logTerm(`Moved clip '${item.filename}' to position #${targetIdx + 1}`);
+                }
                 draggedIndex = null;
             }
 
@@ -7070,7 +10286,17 @@ async def web_dashboard():
             async function loadSfxCatalog() {
                 try {
                     const res = await fetch('/api/editor/sfx-catalog');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     loadedSfxCatalog = d.sfx || [];
                     renderSfxList();
                 } catch(e) {
@@ -7281,7 +10507,17 @@ async def web_dashboard():
             async function loadOnlineMusicCatalog() {
                 try {
                     const res = await fetch('/api/editor/online-catalog');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     loadedOnlineCatalog = d.catalog || [];
                     const countEl = document.getElementById('online-music-count');
                     if (countEl) countEl.innerText = loadedOnlineCatalog.length;
@@ -7442,7 +10678,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ track_id: id })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok && d.track) {
                         if (match) match.is_local = true;
                         await loadMusicTracks();
@@ -7469,7 +10715,17 @@ async def web_dashboard():
             async function loadMusicTracks() {
                 try {
                     const res = await fetch('/api/editor/music-tracks');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     loadedMusicTracks = d.tracks || [];
 
                     const countEl = document.getElementById('music-track-count');
@@ -7479,7 +10735,8 @@ async def web_dashboard():
 
                     const sel = document.getElementById('select-music-track');
                     if (sel) {
-                        sel.innerHTML = '<option value="none">-- No Background Music --</option>' + 
+                        sel.innerHTML = '<option value="none">-- No Background Music --</option>' +
+                            '<option value="keep_original">Preserve &amp; Remaster Original Score</option>' +
                             loadedMusicTracks.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
                         if (sel.value && sel.value !== 'none') {
                             // preserve selection
@@ -7618,7 +10875,17 @@ async def web_dashboard():
                         method: 'POST',
                         body: fd
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok && d.uploaded && d.uploaded.length > 0) {
                         await loadMusicTracks();
                         setTimelineMusicTrack(d.uploaded[0].id);
@@ -7707,9 +10974,16 @@ async def web_dashboard():
                         const l = Math.round(musicStartSec * zoomScale);
                         musicBlock.style.width = `${w}px`;
                         musicBlock.style.marginLeft = `${l}px`;
+                        const hasIntroSplash = timelineClips.some(c => (c.role === 'intro_splash' || /splash|intro|logo|title|bumper/i.test(c.filename)));
                         const badge = document.getElementById('tl-music-dur-badge');
                         if (badge) {
-                            badge.innerText = (w < 110) ? `${dur.toFixed(1)}s` : `${dur.toFixed(1)}s (Auto-Ducked)`;
+                            if (w < 110) {
+                                badge.innerText = `${dur.toFixed(1)}s`;
+                            } else if (hasIntroSplash) {
+                                badge.innerText = `${dur.toFixed(1)}s (Ducked on Splash & Speech)`;
+                            } else {
+                                badge.innerText = `${dur.toFixed(1)}s (Auto-Ducked)`;
+                            }
                         }
                     }
                 }
@@ -7995,7 +11269,17 @@ async def web_dashboard():
                         method: 'POST',
                         body: formData
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         logTerm(`Custom watermark "${d.watermark.name}" uploaded successfully.`);
                         // Turn ON watermark toggle
@@ -8215,19 +11499,37 @@ async def web_dashboard():
                 const selMusic = document.getElementById('select-modal-music');
                 const curMusicSel = document.getElementById('select-music-track');
                 if (curMusicSel && selMusic && curMusicSel.options.length > 0) {
+                    const prevModalVal = selMusic.value || 'auto_match';
                     selMusic.innerHTML = '';
+                    const autoOpt = document.createElement('option');
+                    autoOpt.value = 'auto_match';
+                    autoOpt.text = 'Smart Auto (Respect Source Score / Fit Catalog)';
+                    selMusic.appendChild(autoOpt);
+                    const keepOpt = document.createElement('option');
+                    keepOpt.value = 'keep_original';
+                    keepOpt.text = 'Preserve & Remaster Original Score';
+                    selMusic.appendChild(keepOpt);
+                    const replaceOpt = document.createElement('option');
+                    replaceOpt.value = 'replace_music';
+                    replaceOpt.text = 'AI Pick Fresh Catalog Track (Strip Old Score)';
+                    selMusic.appendChild(replaceOpt);
+                    const noneOpt = document.createElement('option');
+                    noneOpt.value = 'none';
+                    noneOpt.text = 'No Background Music (Dialogue Only)';
+                    selMusic.appendChild(noneOpt);
                     for (let i = 0; i < curMusicSel.options.length; i++) {
                         const opt = curMusicSel.options[i];
+                        if (!opt.value || ['none', 'auto_match', 'keep_original', 'replace_music'].includes(opt.value)) continue;
                         const newOpt = document.createElement('option');
                         newOpt.value = opt.value;
                         newOpt.text = opt.text;
                         selMusic.appendChild(newOpt);
                     }
-                    if (curMusicSel.value) selMusic.value = curMusicSel.value;
+                    selMusic.value = (curMusicSel.value && curMusicSel.value !== 'none') ? curMusicSel.value : prevModalVal;
                 }
 
                 const selCaps = document.getElementById('select-modal-captions');
-                if (selCaps) selCaps.value = captionPreset || 'hormozi';
+                if (selCaps) selCaps.value = captionPreset || 'slumart';
 
                 const selCapPos = document.getElementById('select-modal-caption-pos');
                 if (selCapPos) selCapPos.value = captionPosition || 'smart';
@@ -8235,13 +11537,17 @@ async def web_dashboard():
                 const selCapMode = document.getElementById('select-modal-caption-mode');
                 if (selCapMode) selCapMode.value = captionMode || 'speech_only';
 
+                const chkSepStems = document.getElementById('chk-modal-separate-stems');
+                const chkMainSepStems = document.getElementById('chk-separate-stems');
+                if (chkSepStems && chkMainSepStems) chkSepStems.checked = chkMainSepStems.checked;
+
                 const chkMusicDetect = document.getElementById('chk-modal-music-detect');
                 const chkMainMusicDetect = document.getElementById('chk-auto-music-detect');
                 if (chkMusicDetect && chkMainMusicDetect) chkMusicDetect.checked = chkMainMusicDetect.checked;
 
                 const selWm = document.getElementById('select-modal-watermark');
                 const selWmMain = document.getElementById('select-watermark');
-                if (selWm && selWmMain && selWmMain.value) selWm.value = selWmMain.value;
+                if (selWm && selWmMain && selWmMain.value && selWmMain.value !== 'none') selWm.value = selWmMain.value;
 
                 const selWmPos = document.getElementById('select-modal-watermark-pos');
                 const selWmPosMain = document.getElementById('select-watermark-pos');
@@ -8297,7 +11603,7 @@ async def web_dashboard():
                 const selMusic = document.getElementById('select-modal-music');
                 if (selMusic) {
                     const curMusicSel = document.getElementById('select-music-track');
-                    if (curMusicSel) {
+                    if (curMusicSel && selMusic.value !== 'auto_match') {
                         curMusicSel.value = selMusic.value;
                         updateTimelineMusic();
                     }
@@ -8320,6 +11626,10 @@ async def web_dashboard():
 
                 const selCapMode = document.getElementById('select-modal-caption-mode');
                 if (selCapMode) setCaptionMode(selCapMode.value);
+
+                const chkSepStems = document.getElementById('chk-modal-separate-stems');
+                const chkMainSepStems = document.getElementById('chk-separate-stems');
+                if (chkSepStems && chkMainSepStems) chkMainSepStems.checked = chkSepStems.checked;
 
                 const chkMusicDetect = document.getElementById('chk-modal-music-detect');
                 const chkMainMusicDetect = document.getElementById('chk-auto-music-detect');
@@ -8344,32 +11654,87 @@ async def web_dashboard():
                 logTerm('AI Director settings saved.');
             }
 
-            async function applySettingsAndRunAutoEdit() {
-                saveAiSettingsOnly();
-                await triggerAiAutoEdit();
+            let aiSelectedMood = 'Hype & Energetic';
+
+            function selectVideoMood(mood) {
+                aiSelectedMood = mood;
+                const moodMap = {
+                    'Hype & Energetic': 'mood-hype',
+                    'Chill Lo-Fi Aesthetic': 'mood-chill',
+                    'Dark & Gritty Street': 'mood-dark',
+                    'Cinematic Dramatic': 'mood-cinematic',
+                    'Fast-Paced Viral Hook': 'mood-viral',
+                    'Custom': 'mood-custom'
+                };
+                Object.values(moodMap).forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.classList.remove('active');
+                });
+                const activeId = moodMap[mood];
+                if (activeId) {
+                    const activeEl = document.getElementById(activeId);
+                    if (activeEl) activeEl.classList.add('active');
+                }
+                const badge = document.getElementById('modal-mood-badge');
+                if (badge) badge.innerText = mood.toUpperCase();
+
+                const customWrap = document.getElementById('custom-mood-input-wrap');
+                if (customWrap) {
+                    customWrap.style.display = (mood === 'Custom') ? 'block' : 'none';
+                    if (mood === 'Custom') {
+                        document.getElementById('input-modal-custom-mood')?.focus();
+                    }
+                }
             }
 
-            // AI AUTO-EDIT ENGINE (AGENTIC VIDEO DIRECTOR)
-            async function triggerAiAutoEdit() {
-                if (timelineClips.length === 0) {
-                    initStarterTimeline();
-                }
-                if (timelineClips.length === 0 && !aiIncludeBinMedia) {
-                    return alert('Add clips to the timeline or enable Media Bin Auto-Fill before running AI Auto-Edit.');
+            function openAiDirectorModal() {
+                const modal = document.getElementById('modal-ai-settings');
+                if (modal) modal.style.display = 'flex';
+            }
+
+            function openAiSettingsModal() {
+                openAiDirectorModal();
+            }
+
+            function closeAiSettingsModal() {
+                const modal = document.getElementById('modal-ai-settings');
+                if (modal) modal.style.display = 'none';
+            }
+
+            function triggerAiAutoEdit() {
+                openAiDirectorModal();
+            }
+
+            async function runAiDirectorFromModal() {
+                let effectiveMood = aiSelectedMood;
+                const nicheInp = document.getElementById('input-modal-niche-prompt');
+                const customInp = document.getElementById('input-modal-custom-mood');
+                let customPrompt = (nicheInp && nicheInp.value.trim()) ? nicheInp.value.trim() : ((customInp && customInp.value.trim()) ? customInp.value.trim() : null);
+                if (aiSelectedMood === 'Custom') {
+                    if (!customPrompt) {
+                        return alert('Please enter your niche/subtitle vision in the prompt box.');
+                    }
+                    effectiveMood = customPrompt;
+                } else if (customPrompt) {
+                    effectiveMood = `${aiSelectedMood} — ${customPrompt}`;
                 }
 
-                const btn = document.getElementById('btn-ai-auto-edit');
-                const origText = btn ? btn.innerHTML : 'AI Auto-Edit';
-                if (btn) {
-                    btn.innerHTML = `AI Director Cutting (${aiTargetDurationSec}s)...`;
-                    btn.disabled = true;
+                const musicPref = document.getElementById('select-modal-music')?.value || 'auto_match';
+                const runBtn = document.getElementById('btn-modal-run-director');
+                const mainBtn = document.getElementById('btn-ai-auto-edit');
+
+                if (runBtn) {
+                    runBtn.innerHTML = 'Directing with Llama-3.2-3B...';
+                    runBtn.disabled = true;
                 }
-                logTerm(`Local AI Director (Llama-3.2-3B) auto-editing footage to hit ${aiTargetDurationSec}s target (${aiPacingMode} pacing)...`);
+                if (mainBtn) {
+                    mainBtn.innerHTML = `AI Directing (${aiTargetDurationSec}s)...`;
+                    mainBtn.disabled = true;
+                }
+
+                logTerm(`Local AI Director (Llama-3.2-3B via MLX) analyzing footage for "${effectiveMood}" mood with ${aiPacingMode} pacing...`);
 
                 try {
-                    const musicSel = document.getElementById('select-music-track');
-                    const chosenMusic = (musicSel && musicSel.value) ? musicSel.value : 'viral_hype_beat.mp3';
-
                     const res = await fetch('/api/editor/ai-auto-edit', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -8378,47 +11743,108 @@ async def web_dashboard():
                             target_duration: aiTargetDurationSec,
                             pacing_mode: aiPacingMode,
                             include_bin_media: aiIncludeBinMedia,
-                            music_track: chosenMusic,
+                            music_preference: musicPref,
+                            video_mood: aiSelectedMood,
+                            custom_mood_prompt: customPrompt,
                             caption_preset: captionPreset || 'hormozi'
                         })
                     });
-                    const d = await res.json();
+
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : `Server returned HTTP ${res.status}.`;
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+
                     if (res.ok && d.status === 'success') {
-                        // VISIBLY UPDATE TIMELINE CLIPS IN REAL-TIME
                         timelineClips = d.edited_clips;
+                        window.aiTitleCardConfig = d.title_card || null;
+                        window.aiEndCreditsConfig = d.end_credits || null;
                         hasUserModifiedTimeline = true;
                         selectedClipIdx = 0;
 
                         // Sync Music Track A1
                         if (d.music_duration) musicDurationSec = d.music_duration;
+                        const musicSel = document.getElementById('select-music-track');
                         if (d.music_track && musicSel) {
                             musicSel.value = d.music_track;
                             updateTimelineMusic();
                         }
 
-                        // Sync Blur & Captions Track O1
-                        if (d.blur_in_duration) blurDurationSec = d.blur_in_duration;
-                        captionStartSec = 0.0;
-                        captionEndSec = d.total_duration;
-
-                        // Sync generated caption lines if provided
-                        if (d.caption_lines && Array.isArray(d.caption_lines) && d.caption_lines.length > 0) {
-                            captionLines = d.caption_lines;
-                            renderCaptionLines();
-                            updateOverlayText();
+                        if (d.sfx_cues && d.sfx_cues.length > 0) {
+                            timelineSfxCues = d.sfx_cues;
+                            updateSfxCuesBadge();
                         }
 
-                        // Update AI Intelligence Sidebar
+                        // Sync Watermark & Captions state from AI Director (including generated niche logos)
+                        if (d.recommended_watermark && d.recommended_watermark !== 'none' && typeof loadStylesAndWatermarks === 'function') {
+                            await loadStylesAndWatermarks();
+                        }
+                        const chkWm = document.getElementById('chk-watermark');
+                        const selWm = document.getElementById('select-watermark');
+                        const selWmModal = document.getElementById('select-modal-watermark');
+                        const chkWmModal = document.getElementById('chk-modal-watermark');
+                        const wmMotionSel = document.getElementById('select-watermark-motion');
+                        if (d.enable_watermark && d.recommended_watermark && d.recommended_watermark !== 'none') {
+                            if (chkWm) chkWm.checked = true;
+                            if (chkWmModal) chkWmModal.checked = true;
+                            if (selWm) {
+                                if (![...selWm.options].some(o => o.value === d.recommended_watermark)) {
+                                    const opt = document.createElement('option');
+                                    opt.value = d.recommended_watermark;
+                                    opt.text = d.recommended_watermark;
+                                    selWm.appendChild(opt);
+                                }
+                                selWm.value = d.recommended_watermark;
+                            }
+                            if (selWmModal) selWmModal.value = d.recommended_watermark;
+                        } else {
+                            if (chkWm && chkWmModal) chkWm.checked = chkWmModal.checked;
+                            if (selWm && selWmModal && selWmModal.value) selWm.value = selWmModal.value;
+                        }
+                        if (wmMotionSel && wmMotionSel.value === 'ai_adaptive') wmMotionSel.value = 'fade_in';
+                        if (typeof updateWatermarkSettings === 'function') updateWatermarkSettings();
+
+                        if (d.recommended_caption_mode && typeof setCaptionMode === 'function') {
+                            setCaptionMode(d.recommended_caption_mode);
+                        }
+                        if (d.recommended_caption_preset) {
+                            captionPreset = d.recommended_caption_preset;
+                            const presetSel = document.getElementById('select-caption-preset');
+                            if (presetSel) {
+                                presetSel.value = captionPreset;
+                                if (typeof applyCaptionPreset === 'function') applyCaptionPreset();
+                            }
+                        }
+
+                        // Sync AI Auto-Music Guard off when AI selected an explicit soundtrack
+                        const chkMusicDetect = document.getElementById('chk-auto-music-detect');
+                        if (chkMusicDetect && d.music_track && d.music_track !== 'none') {
+                            chkMusicDetect.checked = false;
+                        }
+
+                        // Populate preview caption lines if provided while keeping true speech ASR burn-in
+                        captionLines = Array.isArray(d.caption_lines) ? d.caption_lines : [];
+                        renderCaptionLines();
+                        updateOverlayText();
+
+                        // Update AI Intelligence Sidebar with real Llama-3.2-3B reasoning
                         const diagScore = document.getElementById('diag-score');
-                        if (diagScore) diagScore.innerText = `RETENTION: ${d.retention_score || 96} / 100`;
+                        if (diagScore) diagScore.innerText = `RETENTION: ${d.retention_score || 95} / 100`;
                         const diagHook = document.getElementById('diag-hook');
                         if (diagHook) diagHook.innerText = `"${d.hook_text}"`;
                         const diagReason = document.getElementById('diag-reason');
-                        if (diagReason) diagReason.innerText = d.reasoning || 'Optimized pacing arc with hook visual cut.';
+                        if (diagReason) diagReason.innerText = d.reasoning || 'Directed sequence matching target aesthetic arc.';
                         const diagCaption = document.getElementById('diag-caption');
-                        if (diagCaption) diagCaption.value = `${d.hook_text}\n\n#streetart #viral #shorts`;
+                        if (diagCaption) diagCaption.value = `${d.caption || d.hook_text}\n\n${(d.hashtags || ['#streetart', '#slumart', '#viral', '#shorts']).join(' ')}`;
 
-                        // Re-render timeline to show live visual adjustments on Track V1, A1, O1
+                        closeAiSettingsModal();
                         renderTimeline();
                         updateClipInspector();
                         if (timelineClips.length > 0) {
@@ -8426,16 +11852,21 @@ async def web_dashboard():
                             previewMediaInPlayer(`/media/${first.filename}`, first.media_type, first.filename, 0.0, false);
                         }
 
-                        logTerm(`AI Auto-Edit complete! Score: ${d.retention_score}/100. Paced into ${timelineClips.length} cuts (${d.total_duration.toFixed(1)}s total).`);
+                        logTerm(`AI Director (Llama-3.2-3B): ${d.reasoning}`);
+                        logTerm(`AI Edit ready! ${timelineClips.length} cuts (${d.total_duration.toFixed(1)}s total). Soundtrack: ${d.music_track}`);
                     } else {
                         alert('AI Auto-Edit failed: ' + (d.detail || d.message || 'Unknown error'));
                     }
                 } catch(e) {
-                    alert('AI Auto-Edit error: ' + e.message);
+                    alert('AI Director error: ' + e.message);
                 } finally {
-                    if (btn) {
-                        btn.innerHTML = `AI Auto-Edit Timeline (${aiTargetDurationSec}s)`;
-                        btn.disabled = false;
+                    if (runBtn) {
+                        runBtn.innerHTML = 'Run AI Director (Llama-3.2-3B)';
+                        runBtn.disabled = false;
+                    }
+                    if (mainBtn) {
+                        mainBtn.innerHTML = `AI Auto-Edit Timeline (${aiTargetDurationSec}s)`;
+                        mainBtn.disabled = false;
                     }
                 }
             }
@@ -8455,7 +11886,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ query: q, limit: 4 })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     const list = d.results || [];
                     if (list.length === 0) {
                         resDiv.innerHTML = '<div style="color:var(--text-muted); font-size:11px; padding:6px;">No tracks found. Try different vibe words.</div>';
@@ -8489,7 +11930,17 @@ async def web_dashboard():
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ id, title })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         await loadMusicTracks();
                         setTimelineMusicTrack(d.track.id);
@@ -8538,12 +11989,15 @@ async def web_dashboard():
                         selWm.innerHTML = '<option value="none">-- No Watermark --</option>' + 
                             (resMarks.watermarks || []).map(w => `<option value="${w.id}">${w.name}${w.is_custom ? ' (Custom)' : ''}</option>`).join('');
                         
-                        // Watermark is strictly DISABLED by default
-                        selWm.value = 'none';
+                        const preferredWm = (resMarks.watermarks || []).find(w => w.id === 'slum_art_website_pill.png')
+                            || (resMarks.watermarks || [])[0];
+                        selWm.value = preferredWm ? preferredWm.id : 'none';
                         const chkWm = document.getElementById('chk-watermark');
-                        if (chkWm) chkWm.checked = false;
+                        if (chkWm) chkWm.checked = Boolean(preferredWm);
                         const wrap = document.getElementById('watermark-controls-wrap');
-                        if (wrap) wrap.style.display = 'none';
+                        if (wrap) wrap.style.display = preferredWm ? 'block' : 'none';
+                        const wmMotionSel = document.getElementById('select-watermark-motion');
+                        if (wmMotionSel) wmMotionSel.value = 'fade_in';
 
                         updateWatermarkSettings();
                     }
@@ -8566,8 +12020,9 @@ async def web_dashboard():
 
                 const watermarkPos = document.getElementById('select-watermark-pos') ? document.getElementById('select-watermark-pos').value : 'top_right';
                 const watermarkWidth = document.getElementById('select-watermark-size') ? parseInt(document.getElementById('select-watermark-size').value) : 280;
-                const watermarkMotion = document.getElementById('select-watermark-motion') ? document.getElementById('select-watermark-motion').value : 'ai_adaptive';
-                const detectMusic = document.getElementById('chk-auto-music-detect') ? document.getElementById('chk-auto-music-detect').checked : true;
+                const watermarkMotion = document.getElementById('select-watermark-motion') ? document.getElementById('select-watermark-motion').value : 'fade_in';
+                const detectMusic = document.getElementById('chk-auto-music-detect') ? document.getElementById('chk-auto-music-detect').checked : false;
+                const separateStems = document.getElementById('chk-separate-stems') ? document.getElementById('chk-separate-stems').checked : true;
 
                 const font = document.getElementById('select-caption-font').value;
                 const preset = document.getElementById('select-caption-preset').value;
@@ -8597,17 +12052,55 @@ async def web_dashboard():
                             caption_start: captionStartSec,
                             caption_end: captionEndSec,
                             detect_existing_music: detectMusic,
+                            separate_dialogue_music: separateStems,
                             enable_watermark: enableWatermark,
                             watermark_position: watermarkPos,
                             watermark_width: watermarkWidth,
                             watermark_motion: watermarkMotion,
                             caption_mode: captionMode,
-                            sfx_cues: timelineSfxCues
+                            sfx_cues: timelineSfxCues,
+                            enable_title_card: !!window.aiTitleCardConfig,
+                            title_card_config: window.aiTitleCardConfig || null,
+                            enable_end_credits: !!window.aiEndCreditsConfig,
+                            end_credits_config: window.aiEndCreditsConfig || null
                         })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         latestRenderedVideo = d.output_video;
+
+                        const dlUrl = d.download_url || `/api/editor/download/${d.output_video}`;
+                        const dlBtn = document.getElementById('btn-download-rendered');
+                        if (dlBtn) {
+                            dlBtn.href = dlUrl;
+                            dlBtn.download = d.output_video;
+                            dlBtn.style.display = 'inline-flex';
+                        }
+                        const dockDl = document.getElementById('cv-btn-download');
+                        if (dockDl) {
+                            dockDl.style.display = 'inline-flex';
+                            dockDl.onclick = () => { window.location.href = dlUrl; };
+                        }
+                        try {
+                            const autoDl = document.createElement('a');
+                            autoDl.href = dlUrl;
+                            autoDl.download = d.output_video;
+                            document.body.appendChild(autoDl);
+                            autoDl.click();
+                            document.body.removeChild(autoDl);
+                        } catch(dlErr) {}
+
+                        logTerm(`Video compiled & rendered to ${d.output_video}. Direct download initiated.`);
 
                         document.getElementById('diag-score').innerText = `RETENTION: ${d.retention_score || 92} / 100`;
                         document.getElementById('diag-hook').innerText = `"${d.hook_text}"`;
@@ -8654,16 +12147,16 @@ async def web_dashboard():
                     { id: 'send_dm', label: 'Direct Message', needsMedia: false, hasTags: false, recipient: true, recipLabel: 'Instagram Username' }
                 ],
                 whatsapp: [
-                    { id: 'whatsapp_status', label: 'Post Status Update (Video)', needsMedia: true, hasTags: false, recipient: false },
-                    { id: 'whatsapp_message', label: 'Send Direct Message', needsMedia: false, hasTags: false, recipient: true, recipLabel: 'Phone with Country Code' }
+                    { id: 'whatsapp_message', label: 'Send Direct Message (Single Contact)', needsMedia: true, hasTags: false, recipient: true, recipLabel: 'Phone with Country Code' },
+                    { id: 'whatsapp_sequence', label: 'Send Multi-Contact Sequence (Personalized with {name})', needsMedia: true, hasTags: false, recipient: false },
+                    { id: 'whatsapp_status', label: 'Post Status Update (Video)', needsMedia: true, hasTags: false, recipient: false }
                 ],
                 twitter: [
                     { id: 'tweet', label: 'Publish Tweet / Post', needsMedia: true, hasTags: true, recipient: false },
                     { id: 'send_dm', label: 'Direct Message', needsMedia: false, hasTags: false, recipient: true, recipLabel: 'Recipient Handle' }
                 ],
                 linkedin: [
-                    { id: 'linkedin_post', label: 'Share Update', needsMedia: true, hasTags: true, recipient: false },
-                    { id: 'post_short', label: 'Upload Short', needsMedia: true, hasTags: true, recipient: false }
+                    { id: 'linkedin_post', label: 'Share Update', needsMedia: true, hasTags: true, recipient: false }
                 ],
                 youtube: [
                     { id: 'post_short', label: 'Upload Short', needsMedia: true, hasTags: true, recipient: false }
@@ -8680,7 +12173,17 @@ async def web_dashboard():
             async function loadHarvestedContacts() {
                 try {
                     const res = await fetch('/api/fleet/contacts');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     const sel = document.getElementById('fleet-harvested-contacts');
                     if (!sel) return;
                     sel.innerHTML = `
@@ -8690,6 +12193,7 @@ async def web_dashboard():
                     (d.contacts || []).forEach(c => {
                         const opt = document.createElement('option');
                         opt.value = c.phone;
+                        opt.setAttribute('data-name', c.name || '');
                         opt.innerText = `${c.name} (${c.phone})`;
                         sel.appendChild(opt);
                     });
@@ -8701,8 +12205,13 @@ async def web_dashboard():
                 if (val === 'auto_contacts') {
                     document.getElementById('fleet-phone').value = 'auto_contacts';
                     document.getElementById('phone-preview-badge').innerHTML = '<span style="color:#38bdf8; font-weight: bold;">Autonomous Multi-Disperse: Every connected phone sends to its own first 20 contacts!</span>';
+                    window.selectedFleetContactName = '';
                     return;
                 }
+                const sel = document.getElementById('fleet-harvested-contacts');
+                const opt = (sel && sel.selectedIndex >= 0) ? sel.options[sel.selectedIndex] : null;
+                window.selectedFleetContactName = opt ? (opt.getAttribute('data-name') || '') : '';
+
                 let phone = val.replace(/[^0-9]/g, '');
                 const ccSel = document.getElementById('fleet-country-code');
                 for (let opt of ccSel.options) {
@@ -8744,6 +12253,10 @@ async def web_dashboard():
                 document.getElementById('wrap-tags').style.display = act.hasTags ? 'block' : 'none';
                 document.getElementById('wrap-recipient').style.display = act.recipient ? 'block' : 'none';
 
+                const isSeq = (plat === 'whatsapp' && actId === 'whatsapp_sequence');
+                const seqOpt = document.getElementById('wrap-sequence-options');
+                if (seqOpt) seqOpt.style.display = isSeq ? 'block' : 'none';
+
                 const isWhatsAppPhone = (plat === 'whatsapp' && actId === 'whatsapp_message');
                 document.getElementById('wrap-phone-input').style.display = isWhatsAppPhone ? 'block' : 'none';
                 document.getElementById('fleet-recipient').style.display = isWhatsAppPhone ? 'none' : 'block';
@@ -8761,11 +12274,244 @@ async def web_dashboard():
                 }
             }
 
+            async function rewriteCurrentMessageWithAI() {
+                const ta = document.getElementById('fleet-text');
+                const curText = ta.value.trim();
+                if (!curText) {
+                    alert('Type a draft message into the text box first before rewriting.');
+                    return;
+                }
+                const btn = document.getElementById('btn-ai-rewrite');
+                const origHtml = btn.innerHTML;
+                btn.innerHTML = 'Rewriting with Local AI...';
+                btn.disabled = true;
+
+                const platform = document.getElementById('fleet-platform').value;
+
+                try {
+                    const res = await fetch('/api/fleet/rewrite-human', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text: curText, platform: platform, tone: 'casual' })
+                    });
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    if (res.ok && d.rewritten) {
+                        ta.value = d.rewritten;
+                        logTerm(`AI humanized message: "${d.rewritten}"`);
+                    } else {
+                        alert('Rewrite failed: ' + (d.detail || 'Unknown error'));
+                    }
+                } catch(e) {
+                    alert('Rewrite error: ' + e.message);
+                } finally {
+                    btn.innerHTML = origHtml;
+                    btn.disabled = false;
+                }
+            }
+
+            function toggleAIGenerator() {
+                const d = document.getElementById('ai-caption-drawer');
+                if (!d) return;
+                d.style.display = (d.style.display === 'none' || !d.style.display) ? 'block' : 'none';
+            }
+
+            async function generateAICaptions() {
+                const topic = document.getElementById('ai-topic-input').value.trim() || 'street art transformation from blank wall to viral mural';
+                const tone = document.getElementById('ai-tone-select').value;
+                const platform = document.getElementById('fleet-platform').value;
+                const btn = document.getElementById('btn-run-ai-captions');
+                const list = document.getElementById('ai-results-list');
+
+                btn.disabled = true;
+                btn.innerText = 'Analyzing with LLM...';
+                list.innerHTML = '<div style="font-size:11px; color:#38bdf8; padding:8px; text-align:center;">Local Llama-3.2-3B running neural inference...</div>';
+
+                try {
+                    const res = await fetch('/api/fleet/generate-captions', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ topic, platform, count: 5, tone })
+                    });
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    if (res.ok && d.variations && d.variations.length > 0) {
+                        list.innerHTML = d.variations.map((v, idx) => `
+                            <div style="background:#09090b; border:1px solid #27272a; border-radius:6px; padding:8px; cursor:pointer;" onclick="applyAICaption(${idx})">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                                    <span style="font-size:10px; font-weight:700; color:#38bdf8; text-transform:uppercase;">Variant ${v.variant_id}: ${v.hook || 'High Retention'}</span>
+                                    <span style="font-size:9px; color:#34d399; background:rgba(52,211,153,0.1); padding:2px 6px; border-radius:3px;">USE THIS</span>
+                                </div>
+                                <div style="font-size:11px; color:#e4e4e7; margin-bottom:4px;">${v.caption}</div>
+                                <div style="font-size:10px; color:#71717a;">${(v.hashtags || []).join(' ')}</div>
+                            </div>
+                        `).join('');
+                        window._currentAIVariations = d.variations;
+                    } else {
+                        list.innerHTML = `<div style="color:#f87171; font-size:11px; padding:8px;">Generation failed: ${d.detail || 'Error'}</div>`;
+                    }
+                } catch(e) {
+                    list.innerHTML = `<div style="color:#f87171; font-size:11px; padding:8px;">Error: ${e.message}</div>`;
+                } finally {
+                    btn.disabled = false;
+                    btn.innerText = 'Generate with AI';
+                }
+            }
+
+            function applyAICaption(idx) {
+                if (!window._currentAIVariations || !window._currentAIVariations[idx]) return;
+                const v = window._currentAIVariations[idx];
+                document.getElementById('fleet-text').value = v.caption;
+                if (v.hashtags && v.hashtags.length > 0) {
+                    document.getElementById('fleet-tags').value = v.hashtags.join(' ');
+                }
+                logTerm(`Loaded AI Variant ${v.variant_id}: "${v.hook || v.caption.substring(0, 30)}..."`);
+                toggleAIGenerator();
+            }
+
+            // SAVED MESSAGE TEMPLATES & VARIABLES
+            async function loadSavedTemplates() {
+                try {
+                    const res = await fetch('/api/fleet/templates');
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    const sel = document.getElementById('fleet-template-preset');
+                    if (!sel) return;
+                    sel.innerHTML = '<option value="">-- Load Saved Message Preset --</option>' + 
+                        (d.templates || []).map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+                    window._savedTemplates = d.templates || [];
+                } catch(e) {}
+            }
+
+            function applySavedTemplate(tplId) {
+                if (!tplId) return;
+                const tpl = (window._savedTemplates || []).find(t => t.id === tplId);
+                if (!tpl) return;
+                document.getElementById('fleet-text').value = tpl.text;
+                if (tpl.hashtags) {
+                    document.getElementById('fleet-tags').value = tpl.hashtags;
+                }
+                logTerm(`Loaded template preset: "${tpl.name}"`);
+            }
+
+            async function saveCurrentAsTemplate() {
+                const text = document.getElementById('fleet-text').value.trim();
+                const hashtags = document.getElementById('fleet-tags').value.trim();
+                if (!text) {
+                    alert('Please enter message text to save as a preset.');
+                    return;
+                }
+                const name = prompt('Enter a name for this message template preset:', 'My Viral Template');
+                if (!name || !name.trim()) return;
+
+                try {
+                    const res = await fetch('/api/fleet/templates', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name: name.trim(), text, hashtags })
+                    });
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    if (res.ok) {
+                        logTerm(`Saved template preset: "${name}"`);
+                        await loadSavedTemplates();
+                        document.getElementById('fleet-template-preset').value = d.template.id;
+                    } else {
+                        alert('Failed to save template: ' + (d.detail || 'Error'));
+                    }
+                } catch(e) {
+                    alert('Error saving template: ' + e.message);
+                }
+            }
+
+            async function deleteSelectedTemplate() {
+                const sel = document.getElementById('fleet-template-preset');
+                const tplId = sel ? sel.value : '';
+                if (!tplId) {
+                    alert('Select a saved template preset from the dropdown to delete.');
+                    return;
+                }
+                const tpl = (window._savedTemplates || []).find(t => t.id === tplId);
+                const name = tpl ? tpl.name : tplId;
+                if (!confirm(`Delete template preset "${name}"?`)) return;
+
+                try {
+                    const res = await fetch(`/api/fleet/templates/${tplId}`, { method: 'DELETE' });
+                    if (res.ok) {
+                        logTerm(`Deleted template preset: "${name}"`);
+                        await loadSavedTemplates();
+                        document.getElementById('fleet-template-preset').value = '';
+                    } else {
+                        alert('Failed to delete template.');
+                    }
+                } catch(e) {
+                    alert('Error deleting template: ' + e.message);
+                }
+            }
+
+            function insertVariable(varText) {
+                const ta = document.getElementById('fleet-text');
+                if (!ta) return;
+                const start = ta.selectionStart;
+                const end = ta.selectionEnd;
+                const val = ta.value;
+                ta.value = val.substring(0, start) + varText + val.substring(end);
+                ta.focus();
+                ta.selectionStart = ta.selectionEnd = start + varText.length;
+                logTerm(`Inserted variable ${varText} into message.`);
+            }
+
             async function loadMediaFiles() {
                 try {
                     const res = await fetch('/api/media-files');
-                    const d = await res.json();
-                    document.getElementById('fleet-media').innerHTML = '<option value="">-- No Attachment --</option>' + 
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    document.getElementById('fleet-media').innerHTML = '<option value="">-- No Attachment (Text Only) --</option>' + 
                         (d.files || []).map(f => `<option value="${f}">${f}</option>`).join('');
                 } catch(e) {}
             }
@@ -8784,8 +12530,20 @@ async def web_dashboard():
                 const text = document.getElementById('fleet-text').value;
                 const tags = document.getElementById('fleet-tags').value.split(' ').filter(Boolean);
                 const media = document.getElementById('fleet-media').value;
-                
+                const use_ai_variations = document.getElementById('fleet-ai-variations').checked;
+
+                const distModeEl = document.getElementById('fleet-dist-mode');
+                const seqCountEl = document.getElementById('fleet-seq-count');
+                const seqDelayEl = document.getElementById('fleet-seq-delay');
+
+                const distribution_mode = distModeEl ? distModeEl.value : 'distributed';
+                const sequence_count = seqCountEl ? parseInt(seqCountEl.value || '5') : 5;
+                const delay_sec = seqDelayEl ? parseInt(seqDelayEl.value || '8') : 8;
+
                 let recipient = document.getElementById('fleet-recipient').value.trim();
+                let recipientName = window.selectedFleetContactName || '';
+                let recipientUsername = '';
+
                 if (platform === 'whatsapp' && action === 'whatsapp_message') {
                     const rawVal = document.getElementById('fleet-phone').value.trim();
                     if (rawVal === 'auto_contacts') {
@@ -8802,20 +12560,39 @@ async def web_dashboard():
                             recipient = cc + num;
                         }
                     }
+                } else if (platform === 'instagram' || platform === 'twitter') {
+                    recipientUsername = recipient.replace('@', '').trim();
                 }
 
                 logTerm(`Dispatching [${platform.toUpperCase()} -> ${action}] to ${target}...`);
-                logTerm(`Device will trigger Heads-Up notification alert & execute screen touches.`);
+                if (use_ai_variations) {
+                    logTerm(`AI Variations enabled: Generating unique hook and copy per phone/contact.`);
+                }
+                if (action === 'whatsapp_sequence') {
+                    logTerm(`Sequential mode: ${sequence_count} contacts/phone, ${delay_sec}s pacing delay, mode: ${distribution_mode}.`);
+                }
 
                 try {
                     const res = await fetch('/api/dispatch', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
-                            target, platform, action, text, hashtags: tags, media_file: media, recipient
+                            target, platform, action, text, hashtags: tags, media_file: media, recipient,
+                            recipient_name: recipientName, recipient_username: recipientUsername,
+                            sequence_count, delay_sec, use_ai_variations, distribution_mode
                         })
                     });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     if (res.ok) {
                         logTerm(`Success: Task ${d.task_id} queued to ${d.dispatched_count || 1} node(s). Heads-up notification fired on hardware.`);
                     } else {
@@ -8829,7 +12606,17 @@ async def web_dashboard():
             async function pollDevices() {
                 try {
                     const res = await fetch('/api/devices');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     document.getElementById('fleet-count').innerText = d.total_online;
                     const tbody = document.getElementById('fleet-table');
                     const sel = document.getElementById('fleet-target');
@@ -8841,11 +12628,19 @@ async def web_dashboard():
                     } else {
                         tbody.innerHTML = d.devices.map(dev => {
                             opts += `<option value="${dev.device_id}">${dev.device_id} (${dev.model})</option>`;
+                            const a11yBadge = dev.accessibility_active 
+                                ? `<span style="font-size:10px; font-weight:700; background:#064e3b; color:#34d399; padding:2px 6px; border-radius:4px; border:1px solid rgba(52,211,153,0.3);">AUTO-TOUCH ACTIVE</span>`
+                                : `<span style="font-size:10px; font-weight:700; background:#3f1d24; color:#f87171; padding:2px 6px; border-radius:4px; border:1px solid rgba(239,68,68,0.3);">AUTO-TOUCH OFF</span>`;
                             return `<tr>
                                 <td><b>${dev.device_id}</b></td>
                                 <td>${dev.model}</td>
                                 <td>${dev.battery}%</td>
-                                <td><span style="font-size:11px; font-weight:600; color:${dev.status==='IDLE'?'#10b981':'#eab308'}">${dev.status}</span></td>
+                                <td>
+                                    <div style="display:flex; gap:6px; align-items:center;">
+                                        <span style="font-size:11px; font-weight:600; color:${dev.status==='IDLE'?'#10b981':'#eab308'}">${dev.status}</span>
+                                        ${a11yBadge}
+                                    </div>
+                                </td>
                                 <td><button class="btn btn-secondary btn-sm" onclick="selectDevice('${dev.device_id}')">Select</button></td>
                             </tr>`;
                         }).join('');
@@ -8861,10 +12656,60 @@ async def web_dashboard():
                 logTerm(`Target pinned to: ${id}`);
             }
 
+            let lastFleetLogId = 0;
+            async function pollFleetLogs() {
+                try {
+                    const res = await fetch(`/api/fleet/activity-logs?since_id=${lastFleetLogId}`);
+                    if (!res.ok) return;
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
+                    if (d.logs && d.logs.length > 0) {
+                        const t = document.getElementById('term');
+                        d.logs.forEach(log => {
+                            lastFleetLogId = Math.max(lastFleetLogId, log.id);
+                            let style = '';
+                            if (log.level === 'SUCCESS') {
+                                style = 'color: #34d399; font-weight: 700; background: rgba(52,211,153,0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(52,211,153,0.3);';
+                            } else if (log.level === 'ERROR') {
+                                style = 'color: #f87171; font-weight: 700; background: rgba(239,68,68,0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(239,68,68,0.3);';
+                            } else if (log.level === 'QUEUED') {
+                                style = 'color: #fbbf24; font-weight: 600;';
+                            } else if (log.level === 'PROGRESS') {
+                                style = 'color: #60a5fa;';
+                            }
+                            const line = style ? `<span style="${style}">${log.message}</span>` : log.message;
+                            if (t) {
+                                t.innerHTML += `<div class="term-line"><span class="term-time">[${log.time}]</span> ${line}</div>`;
+                                t.scrollTop = t.scrollHeight;
+                            }
+                        });
+                    }
+                } catch(e) {}
+            }
+
             async function checkAuth() {
                 try {
                     const res = await fetch('/api/scout/auth-status');
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     document.getElementById('dot-ig').className = d.instagram ? 'dot dot-green' : 'dot dot-red';
                     document.getElementById('lbl-ig').innerText = d.instagram ? 'Active' : 'Unauthenticated';
                     document.getElementById('dot-yt').className = d.youtube ? 'dot dot-green' : 'dot dot-red';
@@ -8875,7 +12720,17 @@ async def web_dashboard():
             async function openChrome() {
                 try {
                     const res = await fetch('/api/scout/open-login-window', { method: 'POST' });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     alert(d.message || 'Google Chrome launched. Log in to Instagram and Google/YouTube, then click Verify Session.');
                 } catch(e) {
                     alert('Error launching Chrome: ' + e);
@@ -9016,7 +12871,17 @@ async def web_dashboard():
                 if (toggleBtn) toggleBtn.innerText = isOnline ? 'Disconnecting...' : 'Connecting...';
                 try {
                     const res = await fetch(endpoint, { method: 'POST' });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     await loadServerInfo();
                     logTerm(isOnline ? 'Worldwide tunnel stopped safely. Local network mode restored.' : `Worldwide tunnel active at ${d.public_url}`);
                 } catch(e) {
@@ -9030,7 +12895,17 @@ async def web_dashboard():
                 if (restartBtn) restartBtn.innerText = 'Rotating link...';
                 try {
                     const res = await fetch('/api/fleet/tunnel/restart', { method: 'POST' });
-                    const d = await res.json();
+                    const respText = await res.text();
+                    let d;
+                    try {
+                        d = JSON.parse(respText);
+                    } catch(parseErr) {
+                        if (!res.ok) {
+                            const errHint = res.status === 530 ? 'Cloudflare Tunnel session expired or disconnected. Please reload the dashboard on the active tunnel link.' : (res.status === 524 ? 'Gateway timeout: video compilation took longer than 100s. The process is still rendering in the background.' : `Server returned HTTP ${res.status}.`);
+                            throw new Error(errHint);
+                        }
+                        throw new Error(`Invalid response format: ${respText.slice(0, 120)}`);
+                    }
                     await loadServerInfo();
                     logTerm(`Generated new worldwide tunnel link: ${d.public_url}. Re-baked APK with new link.`);
                 } catch(e) {
@@ -9052,6 +12927,271 @@ async def web_dashboard():
                 }
             }
 
+            // FLEET POSTING AUTOMATION QUEUE CLIENT
+            let fleetPostingQueue = [];
+
+            async function loadPostingQueue() {
+                try {
+                    const res = await fetch('/api/fleet/queue');
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    if (data && data.status === 'success') {
+                        fleetPostingQueue = data.queue || [];
+                        renderPostingQueue(data);
+                    }
+                } catch(e) {}
+            }
+
+            function renderPostingQueue(data) {
+                const queue = data.queue || [];
+                const pending = data.pending || 0;
+                const badge = document.getElementById('queue-count-badge');
+                if (badge) badge.innerText = `${pending} PENDING`;
+
+                const containers = [
+                    document.getElementById('queue-items-container'),
+                    document.getElementById('fleet-view-queue-container')
+                ];
+
+                const html = queue.length === 0 
+                    ? '<div style="color: #71717a; text-align: center; padding: 12px 0; font-size: 11px;">No videos queued yet. Click "Queue Video" to add.</div>'
+                    : queue.map(item => {
+                        let pillBg = '#1e1b4b';
+                        let pillCol = '#a5b4fc';
+                        let pillBrd = '#4338ca';
+                        let pillTxt = 'QUEUED';
+                        if (item.status === 'dispatched') {
+                            pillBg = '#064e3b'; pillCol = '#6ee7b7'; pillBrd = '#059669'; pillTxt = 'DISPATCHED';
+                        } else if (item.status === 'waiting_prerequisite') {
+                            pillBg = '#78350f'; pillCol = '#fde68a'; pillBrd = '#d97706'; pillTxt = 'WAITING SETUP';
+                        } else if (item.status === 'completed') {
+                            pillBg = '#14532d'; pillCol = '#86efac'; pillBrd = '#16a34a'; pillTxt = 'POSTED';
+                        } else if (item.status === 'failed') {
+                            pillBg = '#7f1d1d'; pillCol = '#fca5a5'; pillBrd = '#dc2626'; pillTxt = 'FAILED';
+                        }
+
+                        const recipInfo = item.recipient ? ` &bull; To: ${item.recipient}` : '';
+
+                        return `
+                            <div style="background: #18181b; border: 1px solid #27272a; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                                    <span style="font-weight: 600; color: #f4f4f5; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px;" title="${item.video_file}">${item.video_file}</span>
+                                    <span style="font-size: 9px; font-weight: 700; background: ${pillBg}; color: ${pillCol}; padding: 2px 6px; border-radius: 3px; border: 1px solid ${pillBrd}; text-transform: uppercase;">${pillTxt}</span>
+                                </div>
+                                <div style="display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #a1a1aa;">
+                                    <span>${(item.platform || 'whatsapp').toUpperCase()} &bull; ${item.action || 'video'}${recipInfo}</span>
+                                    <span>${item.created_at || ''}</span>
+                                </div>
+                                ${item.caption ? `<div style="font-size: 10px; color: #71717a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${item.caption}</div>` : ''}
+                                <div style="display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px;">
+                                    ${item.status === 'queued' ? `<button type="button" class="btn btn-sm" onclick="dispatchNextQueueItem()" style="background: #10b981; border: none; color: #fff; font-size: 10px; padding: 2px 8px; font-weight: 600;">Post Now</button>` : ''}
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="deleteQueueItem('${item.id}')" style="font-size: 10px; color: #f43f5e; padding: 2px 6px;">Delete</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+
+                containers.forEach(c => {
+                    if (c) c.innerHTML = html;
+                });
+            }
+
+            function openAddToQueueModal(videoFile) {
+                const modal = document.getElementById('modal-queue-posting');
+                if (!modal) return;
+
+                // Populate video dropdown
+                const vidSelect = document.getElementById('queue-modal-video');
+                if (vidSelect) {
+                    const videoOpts = [];
+                    if (latestRenderedVideo) {
+                        videoOpts.push(`<option value="${latestRenderedVideo}" selected>[Rendered Output] ${latestRenderedVideo}</option>`);
+                    }
+                    (rawMediaFiles || []).filter(f => f.media_type === 'video' || (f.name && f.name.endsWith('.mp4'))).forEach(f => {
+                        if (f.name !== latestRenderedVideo) {
+                            videoOpts.push(`<option value="${f.name}">${f.name} (${formatSeconds(f.duration)})</option>`);
+                        }
+                    });
+                    videoOpts.push(`<option value="__custom__">-- Custom Video Filename --</option>`);
+                    vidSelect.innerHTML = videoOpts.join('');
+
+                    if (videoFile) {
+                        vidSelect.value = videoFile;
+                    }
+                }
+
+                // Populate caption if available
+                const diagCaption = document.getElementById('diag-caption');
+                const modalCaption = document.getElementById('queue-modal-caption');
+                if (modalCaption && (!modalCaption.value || modalCaption.value.trim() === '')) {
+                    if (diagCaption && diagCaption.value.trim()) {
+                        modalCaption.value = diagCaption.value.trim();
+                    }
+                }
+
+                // Populate device options
+                const devSelect = document.getElementById('queue-modal-device');
+                if (devSelect) {
+                    const devOpts = [`<option value="all" selected>Broadcast to All Connected Devices</option>`];
+                    (connectedDevices || []).forEach(d => {
+                        devOpts.push(`<option value="${d.device_id}">${d.model || 'Android Node'} (${d.device_id.slice(0, 8)}...)</option>`);
+                    });
+                    devSelect.innerHTML = devOpts.join('');
+                }
+
+                updateQueueModalActions();
+                modal.classList.add('active');
+            }
+
+            function closeQueueModal() {
+                const modal = document.getElementById('modal-queue-posting');
+                if (modal) modal.classList.remove('active');
+            }
+
+            function onQueueVideoSelectChange() {
+                const sel = document.getElementById('queue-modal-video');
+                const customWrap = document.getElementById('queue-custom-video-wrap');
+                if (sel && customWrap) {
+                    customWrap.style.display = sel.value === '__custom__' ? 'block' : 'none';
+                }
+            }
+
+            function updateQueueModalActions() {
+                const plat = document.getElementById('queue-modal-platform').value;
+                const acts = ACTIONS[plat] || [];
+                const actSelect = document.getElementById('queue-modal-action');
+                if (actSelect) {
+                    actSelect.innerHTML = acts.map(a => `<option value="${a.id}">${a.label}</option>`).join('');
+                }
+                onQueueModalActionChange();
+            }
+
+            function onQueueModalActionChange() {
+                const plat = document.getElementById('queue-modal-platform').value;
+                const actId = document.getElementById('queue-modal-action').value;
+                const acts = ACTIONS[plat] || [];
+                const act = acts.find(a => a.id === actId);
+                const recipWrap = document.getElementById('queue-recipient-wrap');
+                const recipLbl = document.getElementById('queue-recipient-lbl');
+                if (recipWrap && recipLbl) {
+                    if (act && act.recipient) {
+                        recipWrap.style.display = 'block';
+                        recipLbl.innerText = act.recipLabel || 'Recipient';
+                    } else {
+                        recipWrap.style.display = 'none';
+                    }
+                }
+            }
+
+            function copyCaptionToQueueModal() {
+                const diag = document.getElementById('diag-caption');
+                const modalCap = document.getElementById('queue-modal-caption');
+                if (diag && modalCap) {
+                    modalCap.value = diag.value;
+                }
+            }
+
+            async function submitAddToQueue() {
+                const vidSelect = document.getElementById('queue-modal-video');
+                let vidFile = vidSelect ? vidSelect.value : '';
+                if (vidFile === '__custom__') {
+                    const customInp = document.getElementById('queue-custom-video-input');
+                    vidFile = customInp ? customInp.value.trim() : '';
+                }
+                if (!vidFile) {
+                    alert('Please select or specify a video file to queue.');
+                    return;
+                }
+
+                const plat = document.getElementById('queue-modal-platform').value;
+                const act = document.getElementById('queue-modal-action').value;
+                const dev = document.getElementById('queue-modal-device').value;
+                const cap = document.getElementById('queue-modal-caption').value;
+                const tagStr = document.getElementById('queue-modal-hashtags').value;
+                const recip = document.getElementById('queue-modal-recipient') ? document.getElementById('queue-modal-recipient').value.trim() : '';
+
+                const tags = tagStr.split(/[\\s,]+/).filter(t => t.startsWith('#') || t.length > 0).map(t => t.startsWith('#') ? t : `#${t}`);
+
+                try {
+                    const res = await fetch('/api/fleet/queue/add', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            video_file: vidFile,
+                            platform: plat,
+                            action: act,
+                            target: dev,
+                            caption: cap,
+                            hashtags: tags,
+                            recipient: recip
+                        })
+                    });
+                    if (res.ok) {
+                        closeQueueModal();
+                        logTerm(`Queued '${vidFile}' for APK Fleet Auto-Posting (${plat.toUpperCase()} - ${act}).`);
+                        await loadPostingQueue();
+                    } else {
+                        const err = await res.json();
+                        alert('Failed to queue video: ' + (err.detail || 'Server error'));
+                    }
+                } catch(e) {
+                    alert('Queue submission error: ' + e.message);
+                }
+            }
+
+            async function dispatchNextQueueItem() {
+                try {
+                    const res = await fetch('/api/fleet/queue/dispatch-next', { method: 'POST' });
+                    const data = await res.json();
+                    if (data.status === 'success') {
+                        const item = data.dispatched;
+                        logTerm(`Dispatched queued task (${item.platform} -> ${item.action}) for video '${item.video_file}'.`);
+                        await loadPostingQueue();
+                    } else if (data.status === 'empty') {
+                        logTerm('No pending items in queue.');
+                    } else {
+                        alert('Dispatch failed: ' + (data.message || 'Unknown error'));
+                    }
+                } catch(e) {
+                    alert('Dispatch error: ' + e.message);
+                }
+            }
+
+            async function autoDispatchQueue() {
+                try {
+                    const res = await fetch('/api/fleet/queue/run-all', { method: 'POST' });
+                    const data = await res.json();
+                    if (data.status === 'started') {
+                        logTerm(data.message || 'Started auto-posting queued videos.');
+                        await loadPostingQueue();
+                    } else if (data.status === 'empty') {
+                        logTerm('No queued videos to dispatch.');
+                    }
+                } catch(e) {
+                    alert('Auto-dispatch error: ' + e.message);
+                }
+            }
+
+            async function deleteQueueItem(itemId) {
+                try {
+                    const res = await fetch(`/api/fleet/queue/${itemId}`, { method: 'DELETE' });
+                    if (res.ok) {
+                        await loadPostingQueue();
+                    }
+                } catch(e) {}
+            }
+
+            async function clearPostingQueue() {
+                if (!confirm('Clear all queued and posted items from the queue?')) return;
+                try {
+                    const res = await fetch('/api/fleet/queue/clear', { method: 'POST' });
+                    if (res.ok) {
+                        await loadPostingQueue();
+                        logTerm('Posting queue cleared.');
+                    }
+                } catch(e) {}
+            }
+
             // Init
             updatePlatformActions();
             checkAuth();
@@ -9062,27 +13202,74 @@ async def web_dashboard():
             loadSfxCatalog();
             loadStylesAndWatermarks();
             loadMediaFiles();
+            loadSavedTemplates();
             renderCaptionLines();
             applyCaptionPreset();
+            loadPostingQueue();
+            setInterval(loadPostingQueue, 3500);
             setInterval(pollDevices, 2000);
             pollDevices();
+            setInterval(pollFleetLogs, 1000);
+            pollFleetLogs();
         </script>
-        <!-- AI DIRECTOR SETTINGS MODAL -->
+        <!-- AI DIRECTOR SETTINGS & MOOD MODAL -->
         <div id="modal-ai-settings" class="modal-overlay" onclick="if(event.target === this) closeAiSettingsModal()">
-            <div class="ai-modal-card">
+            <div class="ai-modal-card" style="max-width: 620px;">
                 <div class="ai-modal-header">
                     <div class="ai-modal-title">
-                        <span style="color: #38bdf8;">[AI]</span>
-                        <span>AI Director & Auto-Edit Settings</span>
+                        <span style="color: #38bdf8;">[LOCAL AI DIRECTOR]</span>
+                        <span>AI Video Director Studio (Llama-3.2-3B)</span>
                     </div>
                     <button type="button" class="ai-modal-close" onclick="closeAiSettingsModal()" title="Close">&times;</button>
                 </div>
                 <div class="ai-modal-body">
                     
-                    <!-- Final Video Duration -->
+                    <!-- 1. Video Mood & Creative Aesthetic (The Core AI Prompting Section) -->
                     <div class="ai-setting-section">
                         <div class="ai-setting-label">
-                            <span>Final Video Duration</span>
+                            <span>1. Video Mood & Creative Vibe</span>
+                            <span id="modal-mood-badge" style="font-size: 11px; color: #38bdf8; font-weight: 700;">HYPE & ENERGETIC</span>
+                        </div>
+                        <div class="ai-setting-desc">Direct your local Llama-3.2-3B neural model. The AI will evaluate all footage cuts, select the soundtrack, and pace storytelling to match this mood.</div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 8px;">
+                            <div class="pacing-card active" id="mood-hype" onclick="selectVideoMood('Hype & Energetic')">
+                                <div class="pacing-title">Hype & Energetic</div>
+                                <div class="pacing-sub">Fast viral cuts, high beat intensity, punchy transitions.</div>
+                            </div>
+                            <div class="pacing-card" id="mood-chill" onclick="selectVideoMood('Chill Lo-Fi Aesthetic')">
+                                <div class="pacing-title">Chill Lo-Fi Aesthetic</div>
+                                <div class="pacing-sub">Smooth relaxed flow, artistic visual reveals, coffee-shop vibe.</div>
+                            </div>
+                            <div class="pacing-card" id="mood-dark" onclick="selectVideoMood('Dark & Gritty Street')">
+                                <div class="pacing-title">Dark & Gritty Street</div>
+                                <div class="pacing-sub">Raw contrast, underground urban focus, intense shadows.</div>
+                            </div>
+                            <div class="pacing-card" id="mood-cinematic" onclick="selectVideoMood('Cinematic Dramatic')">
+                                <div class="pacing-title">Cinematic Dramatic</div>
+                                <div class="pacing-sub">Story arc progression, wide-to-detail reveals, atmospheric pacing.</div>
+                            </div>
+                            <div class="pacing-card" id="mood-viral" onclick="selectVideoMood('Fast-Paced Viral Hook')">
+                                <div class="pacing-title">Fast-Paced Viral Hook</div>
+                                <div class="pacing-sub">Rapid retention hooks, sub-2s cuts, high curiosity gap.</div>
+                            </div>
+                            <div class="pacing-card" id="mood-custom" onclick="selectVideoMood('Custom')">
+                                <div class="pacing-title">Custom Creative Mood</div>
+                                <div class="pacing-sub">Type your own directorial vibe or vision prompt below.</div>
+                            </div>
+                        </div>
+                        <div id="custom-mood-input-wrap" style="display: none; margin-top: 8px;">
+                            <input type="text" id="input-modal-custom-mood" class="input-control" placeholder="e.g. Cyberpunk night alley graffiti with raw spray paint sounds..." style="width: 100%; font-size: 11px;">
+                        </div>
+                        <div style="margin-top: 10px;">
+                            <div style="font-size: 11px; color: #7dd3fc; font-weight: 600; margin-bottom: 4px;">Creative Niche, Subtitles &amp; Brand Logo Prompt (Optional — works for silent B-roll &amp; any niche):</div>
+                            <textarea id="input-modal-niche-prompt" rows="2" class="input-control" placeholder="e.g. These are clips of our specialty coffee roast popup — write punchy captions about craftsmanship &amp; morning ritual, add an Iron Roast logo" style="width: 100%; font-size: 11px; resize: vertical;"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- 2. Final Video Duration -->
+                    <div class="ai-setting-section">
+                        <div class="ai-setting-label">
+                            <span>2. Target Video Duration</span>
                             <span id="modal-duration-display" style="font-family: ui-monospace, monospace; color: #fff;">30.0s</span>
                         </div>
                         <div class="ai-setting-desc">Set the target length for your exported YouTube Shorts or Instagram Reel. The AI Director paces cuts to fit this exact duration.</div>
@@ -9097,9 +13284,9 @@ async def web_dashboard():
                         </div>
                     </div>
 
-                    <!-- Pacing & Energy Mode -->
+                    <!-- 3. Pacing & Energy Mode -->
                     <div class="ai-setting-section">
-                        <div class="ai-setting-label">Pacing Arc & Cut Speed</div>
+                        <div class="ai-setting-label">3. Pacing Arc & Cut Speed</div>
                         <div class="ai-setting-desc">Determines how quickly the AI director cuts between camera angles and actions.</div>
                         <div class="pacing-grid">
                             <div class="pacing-card active" id="pacing-hyper_viral" onclick="setPacingMode('hyper_viral')">
@@ -9117,58 +13304,22 @@ async def web_dashboard():
                         </div>
                     </div>
 
-                    <!-- Media Bin Auto-Fill -->
+                    <!-- 4. Soundtrack & Audio Choice -->
                     <div class="ai-setting-section">
-                        <div class="ai-setting-label">Footage Sourcing & Filling</div>
-                        <div style="display: flex; flex-direction: column; gap: 8px;">
-                            <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: #e4e4e7; cursor: pointer;">
-                                <input type="checkbox" id="chk-modal-autofill" checked style="margin-top: 2px;">
-                                <div>
-                                    <b>Smart Fill from Media Bin:</b> If timeline clips are shorter than target duration, automatically pull raw footage and photos from the media bin to reach the desired length.
-                                </div>
-                            </label>
-                            <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: #e4e4e7; cursor: pointer;">
-                                <input type="checkbox" id="chk-modal-multicut" checked style="margin-top: 2px;">
-                                <div>
-                                    <b>Multi-Segment Dynamic Slicing:</b> Slice long raw footage (e.g. 26s master shots) into distinct rhythm cuts (opening hook, painting action, climax reveal).
-                                </div>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Framing & Ken Burns -->
-                    <div class="ai-setting-section">
-                        <div class="ai-setting-label">Framing & Visual Motion</div>
+                        <div class="ai-setting-label">4. Soundtrack & Audio Choice</div>
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                             <div>
-                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Horizontal to 9:16 Framing:</div>
-                                <select id="select-modal-framing" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="ambient_blur" selected>Ambient Gaussian Blur (No Head Cutoff)</option>
-                                    <option value="crop_center">Center Action Crop (Zoom 9:16)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Photo Motion (Ken Burns):</div>
-                                <select id="select-modal-kenburns" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="enabled" selected>Smooth Pan & Zoom (Ken Burns)</option>
-                                    <option value="disabled">Static Still Frame</option>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Music Track & Ducking -->
-                    <div class="ai-setting-section">
-                        <div class="ai-setting-label">Soundtrack & Speech Ducking</div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                            <div>
-                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Background Music Track:</div>
+                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Soundtrack Option:</div>
                                 <select id="select-modal-music" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="viral_hype_beat.mp3" selected>Viral Hype Beat (Shorts Energy)</option>
-                                    <option value="dark_phonk_drill.mp3">Dark Phonk Drill (Aggressive)</option>
-                                    <option value="cinematic_boom.mp3">Cinematic Boom (Epic Art Reveal)</option>
-                                    <option value="ambient_lofi.mp3">Ambient Lo-Fi Chill</option>
-                                    <option value="none">-- No Background Music --</option>
+                                    <option value="auto_match" selected>Auto-Match to Mood (AI Selected)</option>
+                                    <option value="none">No Music (Original Audio Only)</option>
+                                    <option value="wallpaper.mp3">Wallpaper (Documentary Storytelling)</option>
+                                    <option value="groove_grove.mp3">Groove Grove (Soulful Rhodes & Bass)</option>
+                                    <option value="lofi_chill_vibe.mp3">Lo-Fi Chill Vibe (Relaxed Aesthetic)</option>
+                                    <option value="viral_hype_beat.mp3">Viral Hype Beat (Shorts Energy)</option>
+                                    <option value="aggressive_phonk_2025.mp3">Aggressive Phonk (Dark / Drift)</option>
+                                    <option value="cinematic_ambient.mp3">Cinematic Ambient (Epic Reveal)</option>
+                                    <option value="funkorama.mp3">Funkorama (Upbeat & Vibrant)</option>
                                 </select>
                             </div>
                             <div>
@@ -9180,54 +13331,66 @@ async def web_dashboard():
                                 </select>
                             </div>
                         </div>
-                        <div style="margin-top: 8px;">
+                        <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+                            <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #7dd3fc; cursor: pointer;">
+                                <input type="checkbox" id="chk-modal-separate-stems" checked>
+                                <span>AI Stem Separation: Separate dialogue from old music &amp; mix our soundtrack cleanly</span>
+                            </label>
                             <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #a7f3d0; cursor: pointer;">
-                                <input type="checkbox" id="chk-modal-music-detect" checked>
-                                <span>Smart Audio Detection: Do not add music if video already has music/sound</span>
+                                <input type="checkbox" id="chk-modal-music-detect">
+                                <span>Smart Audio Guard: Skip adding music if non-separated footage exceeds -10.5dB</span>
                             </label>
                         </div>
                     </div>
 
-                    <!-- Auto-Captions Style -->
+                    <!-- 5. Media Bin Auto-Fill -->
                     <div class="ai-setting-section">
-                        <div class="ai-setting-label">Auto-Captions & Opening Hook</div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                            <div>
-                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Viral Caption Style Preset:</div>
-                                <select id="select-modal-captions" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="hormozi" selected>Hormozi Viral (Impact + Vivid Yellow Pop)</option>
-                                    <option value="mrbeast">MrBeast Box (Bold White + Red Highlight)</option>
-                                    <option value="cyber">Cyber Neon (Cyan Glow + Uppercase)</option>
-                                    <option value="clean">Clean Minimalist (Inter Sans Serif)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Caption Placement on Video:</div>
-                                <select id="select-modal-caption-pos" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="smart" selected>Smart Auto (AI Detects Safe Zone)</option>
-                                    <option value="top">Top Zone (High Retention Hook)</option>
-                                    <option value="middle">Middle Center Punch</option>
-                                    <option value="bottom">Bottom Standard</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div style="margin-top: 8px;">
-                            <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Caption Trigger Mode:</div>
-                            <select id="select-modal-caption-mode" class="input-control" style="width: 100%; font-size: 11px;">
-                                <option value="speech_only" selected>Speech-Only (Captions only pop up when speech is detected)</option>
-                                <option value="continuous">Continuous Narrative (Captions across all clips)</option>
-                            </select>
+                        <div class="ai-setting-label">5. Footage Sourcing</div>
+                        <div style="display: flex; flex-direction: column; gap: 8px;">
+                            <label style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: #e4e4e7; cursor: pointer;">
+                                <input type="checkbox" id="chk-modal-autofill" checked style="margin-top: 2px;">
+                                <div>
+                                    <b>Smart Fill from Media Bin:</b> If timeline clips are shorter than target duration, pull real user footage and photos to reach desired length.
+                                </div>
+                            </label>
                         </div>
                     </div>
 
-                    <!-- Brand Watermark & Logo -->
+                    <!-- 6. Auto-Captions -->
                     <div class="ai-setting-section">
-                        <div class="ai-setting-label">Brand Watermark & Logo Badge</div>
+                        <div class="ai-setting-label">6. Dynamic Captions</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                            <div>
+                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Caption Mode:</div>
+                                <select id="select-modal-caption-mode" class="input-control" style="width: 100%; font-size: 11px;">
+                                    <option value="speech_only" selected>Speech-Only (Captions when speech detected)</option>
+                                    <option value="ai_narrative">AI Niche Captions (Prompt-Directed for B-Roll &amp; Niches)</option>
+                                    <option value="none">No Captions</option>
+                                </select>
+                            </div>
+                            <div>
+                                <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Viral Caption Style Preset:</div>
+                                <select id="select-modal-captions" class="input-control" style="width: 100%; font-size: 11px;">
+                                    <option value="slumart" selected>Slum Art Official (Website Amber Gold + White)</option>
+                                    <option value="hormozi">Hormozi Viral (Impact + Vivid Yellow Pop)</option>
+                                    <option value="mrbeast">MrBeast Hype (Arial Black + Neon Yellow/Cyan)</option>
+                                    <option value="tiktok">TikTok Clean (Montserrat + White &amp; Cyan)</option>
+                                    <option value="cinematic">Cinematic Minimal (Futura + Emerald)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 7. Brand Watermark -->
+                    <div class="ai-setting-section">
+                        <div class="ai-setting-label">7. Brand Logo Watermark (Fade-In Overlay)</div>
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                             <div>
                                 <div style="font-size: 11px; color: #a1a1aa; margin-bottom: 4px;">Logo Badge Style:</div>
                                 <select id="select-modal-watermark" class="input-control" style="width: 100%; font-size: 11px;">
-                                    <option value="slum_art_badge.png" selected>Slum Art (Retina Neon Cyan Pill)</option>
+                                    <option value="slum_art_website_pill.png" selected>Slum Art Website Official (Amber Glass Pill)</option>
+                                    <option value="slum_art_website_logo.png">Slum Art Website Official (Clean White &amp; Gold)</option>
+                                    <option value="slum_art_badge.png">Slum Art (Retina Neon Cyan Pill)</option>
                                     <option value="slum_art_gold.png">Slum Art Gold (Streetwear Gold)</option>
                                     <option value="slum_art_neon.png">Slum Art Cyber (Purple/Cyan)</option>
                                     <option value="none">-- No Watermark --</option>
@@ -9245,19 +13408,206 @@ async def web_dashboard():
                         </div>
                         <div style="margin-top: 8px;">
                             <label style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #e4e4e7; cursor: pointer;">
-                                <input type="checkbox" id="chk-modal-watermark">
-                                <span>Overlay Retina Brand Watermark Logo on final video (off by default)</span>
+                                <input type="checkbox" id="chk-modal-watermark" checked>
+                                <span>Overlay Slum Art Logo on final video (Smooth Fade-In enabled)</span>
                             </label>
                         </div>
                     </div>
 
                 </div>
-                <div class="ai-modal-footer">
+                <div class="ai-modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
                     <button type="button" class="btn btn-secondary btn-sm" onclick="closeAiSettingsModal()">Cancel</button>
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="saveAiSettingsOnly()" style="border-color: #3f3f46;">Save Settings</button>
-                    <button type="button" class="btn btn-cyan btn-sm" onclick="applySettingsAndRunAutoEdit()" style="background: #2563eb; color: #ffffff; font-weight: 600; border: 1px solid #3b82f6; border-radius: 6px; box-shadow: none;">
-                        Apply & Run AI Auto-Edit
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveAiSettingsOnly()" style="border-color: #3f3f46;">Save Settings Only</button>
+                        <button type="button" class="btn btn-cyan btn-sm" id="btn-modal-run-director" onclick="runAiDirectorFromModal()" style="background: #2563eb; color: #ffffff; font-weight: 700; border: 1px solid #3b82f6; border-radius: 6px; box-shadow: none; padding: 6px 18px;">
+                            Run AI Director (Llama-3.2-3B)
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- FLEET POSTING QUEUE MODAL -->
+        <div id="modal-queue-posting" class="modal-overlay" onclick="if(event.target === this) closeQueueModal()">
+            <div class="ai-modal-card" style="max-width: 580px;">
+                <div class="ai-modal-header">
+                    <div class="ai-modal-title">
+                        <span style="color: #38bdf8;">[APK FLEET POSTING QUEUE]</span>
+                        <span>Queue Video for Autonomous Posting</span>
+                    </div>
+                    <button type="button" class="ai-modal-close" onclick="closeQueueModal()" title="Close">&times;</button>
+                </div>
+                <div class="ai-modal-body" style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;">
+                    
+                    <div class="field">
+                        <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Video File to Post</label>
+                        <select id="queue-modal-video" class="input-control" style="width: 100%; font-size: 12px;" onchange="onQueueVideoSelectChange()"></select>
+                        <div id="queue-custom-video-wrap" style="display: none; margin-top: 6px;">
+                            <input type="text" id="queue-custom-video-input" class="input-control" placeholder="e.g. stitched_master_16s_viral.mp4" style="width: 100%; font-size: 11px;">
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                        <div class="field">
+                            <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Target Platform</label>
+                            <select id="queue-modal-platform" class="input-control" style="width: 100%; font-size: 12px;" onchange="updateQueueModalActions()">
+                                <option value="whatsapp" selected>WhatsApp</option>
+                                <option value="instagram">Instagram</option>
+                                <option value="twitter">X / Twitter</option>
+                                <option value="youtube">YouTube</option>
+                                <option value="linkedin">LinkedIn</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Action</label>
+                            <select id="queue-modal-action" class="input-control" style="width: 100%; font-size: 12px;" onchange="onQueueModalActionChange()"></select>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Target Hardware Device</label>
+                        <select id="queue-modal-device" class="input-control" style="width: 100%; font-size: 12px;">
+                            <option value="all">Broadcast to All Connected Devices</option>
+                        </select>
+                    </div>
+
+                    <div class="field" id="queue-recipient-wrap" style="display: none;">
+                        <label id="queue-recipient-lbl" style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Recipient</label>
+                        <input type="text" id="queue-modal-recipient" class="input-control" placeholder="e.g. +919100401241" style="width: 100%; font-size: 12px;">
+                    </div>
+
+                    <div class="field">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; display: block;">Post Caption / Message</label>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="copyCaptionToQueueModal()" style="font-size: 10px; padding: 2px 6px;">Copy from Editor AI Caption</button>
+                        </div>
+                        <textarea id="queue-modal-caption" class="input-control" style="width: 100%; height: 70px; font-size: 11px; resize: vertical;" placeholder="Video caption or direct message text... Use {name} for personalization."></textarea>
+                    </div>
+
+                    <div class="field">
+                        <label style="font-weight: 700; font-size: 11px; color: #e4e4e7; margin-bottom: 4px; display: block;">Hashtags</label>
+                        <input type="text" id="queue-modal-hashtags" class="input-control" value="#streetart #slumart #viral" style="width: 100%; font-size: 12px;">
+                    </div>
+
+                </div>
+                <div class="ai-modal-footer" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-top: 1px solid #1e1e24; background: #090a0e;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeQueueModal()">Cancel</button>
+                    <button type="button" class="btn btn-cyan btn-sm" onclick="submitAddToQueue()" style="background: #2563eb; color: #ffffff; font-weight: 700; border: 1px solid #3b82f6; border-radius: 6px; padding: 7px 18px;">
+                        Add Video to Posting Queue
                     </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TRANSITION PICKER MODAL -->
+        <div id="modal-transition-picker" class="modal-overlay" onclick="if(event.target === this) closeTransitionModal()">
+            <div class="ai-modal-card" style="max-width: 650px;">
+                <div class="ai-modal-header">
+                    <div class="ai-modal-title">
+                        <span style="color: #c084fc;">[TRANSITIONS & SFX]</span>
+                        <span id="trans-modal-cut-title">Cut Transition Settings</span>
+                    </div>
+                    <button type="button" class="ai-modal-close" onclick="closeTransitionModal()" title="Close">&times;</button>
+                </div>
+                <div class="ai-modal-body" style="gap: 14px; padding: 16px 20px;">
+                    <div>
+                        <div style="font-size: 11px; font-weight: 700; color: #e4e4e7; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Select Transition Style:</div>
+                        <div class="trans-grid" id="trans-modal-grid">
+                            <div class="trans-card selected" data-trans-type="cut" onclick="selectTransitionTypeInModal('cut')">
+                                <div class="trans-card-title">Straight Cut</div>
+                                <div class="trans-card-desc">Hard instant cut between clips (0.0s).</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="fade" onclick="selectTransitionTypeInModal('fade')">
+                                <div class="trans-card-title">Cross Dissolve</div>
+                                <div class="trans-card-desc">Classic smooth cinematic crossfade blend.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="slideleft" onclick="selectTransitionTypeInModal('slideleft')">
+                                <div class="trans-card-title">Whip Pan Left</div>
+                                <div class="trans-card-desc">High kinetic horizontal sweep to the left.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="slideright" onclick="selectTransitionTypeInModal('slideright')">
+                                <div class="trans-card-title">Whip Pan Right</div>
+                                <div class="trans-card-desc">High kinetic horizontal sweep to the right.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="zoomin" onclick="selectTransitionTypeInModal('zoomin')">
+                                <div class="trans-card-title">Zoom Push In</div>
+                                <div class="trans-card-desc">Aggressive focal push zoom into next scene.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="fadewhite" onclick="selectTransitionTypeInModal('fadewhite')">
+                                <div class="trans-card-title">Flash White</div>
+                                <div class="trans-card-desc">Camera flash / overexposure impact pop.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="fadeblack" onclick="selectTransitionTypeInModal('fadeblack')">
+                                <div class="trans-card-title">Dip to Black</div>
+                                <div class="trans-card-desc">Dramatic chapter reset & cinematic pause.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="wipeleft" onclick="selectTransitionTypeInModal('wipeleft')">
+                                <div class="trans-card-title">Wipe Left</div>
+                                <div class="trans-card-desc">Clean directional wipe from right to left.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="wiperight" onclick="selectTransitionTypeInModal('wiperight')">
+                                <div class="trans-card-title">Wipe Right</div>
+                                <div class="trans-card-desc">Clean directional wipe from left to right.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="smoothleft" onclick="selectTransitionTypeInModal('smoothleft')">
+                                <div class="trans-card-title">Smooth Pan</div>
+                                <div class="trans-card-desc">Soft continuous camera motion slide.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="circlecrop" onclick="selectTransitionTypeInModal('circlecrop')">
+                                <div class="trans-card-title">Circle Iris</div>
+                                <div class="trans-card-desc">Retro circular spotlight reveal iris.</div>
+                            </div>
+                            <div class="trans-card" data-trans-type="pixelize" onclick="selectTransitionTypeInModal('pixelize')">
+                                <div class="trans-card-title">Glitch Pixelize</div>
+                                <div class="trans-card-desc">Urban digital glitch and pixel dissolution.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; background: #0c0d11; padding: 12px; border-radius: 8px; border: 1px solid #1f2028;">
+                        <div>
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                                <label style="font-size: 11px; font-weight: 600; color: #d4d4d8;">Transition Duration:</label>
+                                <span id="trans-modal-dur-lbl" style="font-size: 11px; color: #c084fc; font-family: ui-monospace, monospace; font-weight: 700;">0.40s</span>
+                            </div>
+                            <input type="range" id="trans-modal-dur-slider" min="0.15" max="1.0" step="0.05" value="0.4" style="width: 100%; cursor: pointer;" oninput="document.getElementById('trans-modal-dur-lbl').innerText = parseFloat(this.value).toFixed(2) + 's';">
+                            <div style="display: flex; justify-content: space-between; font-size: 9px; color: #71717a; margin-top: 2px;">
+                                <span>Fast (0.15s)</span>
+                                <span>Standard (0.40s)</span>
+                                <span>Slow (1.00s)</span>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                <label style="font-size: 11px; font-weight: 600; color: #d4d4d8;">Paired Sound Effect (SFX):</label>
+                                <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 9px;" onclick="testModalSfx()">Test Audio</button>
+                            </div>
+                            <select id="trans-modal-sfx-select" class="form-select" style="width: 100%; background: #181920; border: 1px solid #27272a; color: #fff; padding: 6px 8px; border-radius: 6px; font-size: 11px;">
+                                <option value="none">-- No SFX (Silent Transition) --</option>
+                                <option value="whoosh_fast" selected>Fast Transition Whoosh (0.35s)</option>
+                                <option value="whip_pan_swish">Whip Pan Swish (0.20s)</option>
+                                <option value="sub_boom_impact">Sub Boom Impact (1.20s)</option>
+                                <option value="vinyl_scratch_stop">Vinyl Scratch Stop (0.42s)</option>
+                                <option value="tape_rewind">Cassette Tape Rewind (0.50s)</option>
+                                <option value="camera_shutter_snap">Camera Shutter & Flash (0.18s)</option>
+                                <option value="bass_drop_thud">Bass Drop Thud (0.75s)</option>
+                                <option value="bubble_word_pop">Bubble Word Pop (0.08s)</option>
+                            </select>
+                            <div style="font-size: 9.5px; color: #71717a; margin-top: 4px;">Automatically mixes audio whoosh/swish on cut boundary.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ai-modal-footer" style="display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-top: 1px solid #1e1e24; background: #090a0e;">
+                    <div>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="removeTransitionFromModal()" style="color: #f87171;" title="Revert this cut to a standard hard cut">Remove Transition (Cut)</button>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="closeTransitionModal()">Cancel</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveTransitionFromModal(true)" style="border-color: #a855f7; color: #e9d5ff;" title="Apply this transition style and SFX across every cut in timeline">Apply to All Cuts</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="saveTransitionFromModal(false)" style="background: #9333ea; border-color: #a855f7;">Apply to This Cut</button>
+                    </div>
                 </div>
             </div>
         </div>

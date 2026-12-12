@@ -1,0 +1,50 @@
+{
+  "name": "cinecut-studio-desktop",
+  "version": "1.0.0",
+  "description": "Cross-platform AI Movie Review & Movie Recap Video Studio for macOS, Windows, and Linux.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "dist:all": "electron-builder -mwl"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.slumart.cinecutstudio",
+    "productName": "CineCut Studio",
+    "directories": {
+      "output": "../dist/installers"
+    },
+    "files": [
+      "main.js",
+      "hardware_id.js",
+      "splash.html",
+      "launcher.py"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist_protected",
+        "to": "engine"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "linux": {
+      "category": "AudioVideo",
+      "target": ["AppImage", "tar.gz"]
+    }
+  }
+}

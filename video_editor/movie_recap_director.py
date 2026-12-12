@@ -1,0 +1,1390 @@
+"""
+AI Movie Recap Director
+Autonomous full-movie storyline analyzer, OCR title-screen locator,
+frame-by-frame subject tracker & two-speaker cut reframer, fast realistic
+Telugu/Hindi/Tamil/English AI narrator (Edge TTS), word-synced subtitles,
+and progressive-blur Part-1 Cliffhanger + Subscribe/Bell overlay renderer.
+
+Strictly serious storytelling mode (no comedy trolls / memes).
+"""
+
+import asyncio
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from video_editor.reframer import (
+    _get_yolo_person_detector,
+    _get_yunet_detector,
+    _pick_best_detection,
+)
+from video_editor.subtitle_generator import SubtitleGenerator
+
+logger = logging.getLogger(__name__)
+
+_EASYOCR_READER = None
+
+
+def _get_ocr_reader():
+    """Lazy-load shared EasyOCR reader for credit/title detection."""
+    global _EASYOCR_READER
+    if _EASYOCR_READER is None:
+        import easyocr
+        _EASYOCR_READER = easyocr.Reader(["en", "ko"], gpu=False, verbose=False)
+    return _EASYOCR_READER
+
+
+@dataclass
+class RecapBeat:
+    """One narrative + visual segment of the recap video."""
+    index: int
+    narration: str
+    scene_start: float
+    scene_end: float
+    shot_mode: str = "scene_wide"  # title_wide | track_pan | two_speaker_cut | scene_wide
+    is_title_card: bool = False
+    is_cliffhanger: bool = False
+    cta_narration: str = ""  # Optional second phase over blur + Subscribe/Bell popup
+    chapter_label: str = ""
+    audio_path: str = ""
+    audio_dur: float = 0.0
+    cta_audio_path: str = ""
+    cta_audio_dur: float = 0.0
+    words: List[Dict[str, Any]] = field(default_factory=list)
+    cta_words: List[Dict[str, Any]] = field(default_factory=list)
+
+
+def _ffprobe_info(path: str) -> Dict[str, Any]:
+    cmd = [
+        "ffprobe", "-v", "quiet", "-print_format", "json",
+        "-show_format", "-show_streams", path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return {}
+    try:
+        return json.loads(res.stdout)
+    except Exception:
+        return {}
+
+
+def _ffprobe_duration(path: str) -> float:
+    cmd = [
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        return max(0.0, float((res.stdout or "0").strip()))
+    except Exception:
+        return 0.0
+
+
+def extract_subtitles_from_movie(
+    video_path: str,
+    out_srt_path: str,
+    preferred_langs: Tuple[str, ...] = ("eng", "en", "kor", "ko", "hin", "hi", "tel", "te"),
+) -> List[Tuple[float, float, str]]:
+    """
+    Extracts embedded subtitles via ffmpeg (or falls back to Whisper ASR if none exist)
+    and returns parsed [(start_s, end_s, text), ...].
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(out_srt_path)), exist_ok=True)
+    if not os.path.exists(out_srt_path) or os.path.getsize(out_srt_path) < 100:
+        info = _ffprobe_info(video_path)
+        sub_streams = [s for s in info.get("streams", []) if s.get("codec_type") == "subtitle"]
+        chosen_idx = None
+        if sub_streams:
+            for pref in preferred_langs:
+                for st in sub_streams:
+                    lang = str((st.get("tags") or {}).get("language", "")).lower()
+                    if lang.startswith(pref):
+                        chosen_idx = st.get("index")
+                        break
+                if chosen_idx is not None:
+                    break
+            if chosen_idx is None:
+                chosen_idx = sub_streams[0].get("index")
+
+        if chosen_idx is not None:
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", video_path, "-map", f"0:{chosen_idx}", out_srt_path],
+                capture_output=True, check=False,
+            )
+
+    if not os.path.exists(out_srt_path) or os.path.getsize(out_srt_path) < 80:
+        logger.warning("No embedded subtitle stream found; falling back to Whisper ASR transcription.")
+        try:
+            from video_editor.audio_transcriber import AudioTranscriber
+            tr = AudioTranscriber(model_size="base")
+            words = tr.transcribe_with_word_timestamps(video_path, language="en")
+            cues = []
+            buf, b0, b1 = [], None, None
+            for w in words:
+                if b0 is None:
+                    b0 = w["start"]
+                buf.append(w["word"])
+                b1 = w["end"]
+                if len(buf) >= 9 or (b1 - b0 >= 4.0):
+                    cues.append((b0, b1, " ".join(buf)))
+                    buf, b0, b1 = [], None, None
+            if buf and b0 is not None:
+                cues.append((b0, b1 or b0 + 2.0, " ".join(buf)))
+            return cues
+        except Exception as e:
+            logger.error(f"Subtitle extraction fallback failed: {e}")
+            return []
+
+    return parse_srt_file(out_srt_path)
+
+
+def parse_srt_file(srt_path: str) -> List[Tuple[float, float, str]]:
+    """Parses standard SRT timestamp blocks into [(start_s, end_s, clean_text), ...]."""
+    with open(srt_path, "r", encoding="utf-8", errors="ignore") as f:
+        raw = f.read()
+
+    def _to_sec(t: str) -> float:
+        h, m, rest = t.strip().split(":")
+        sec, ms = rest.replace(",", ".").split(".")
+        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000.0
+
+    cues: List[Tuple[float, float, str]] = []
+    for blk in re.split(r"\n\s*\n", raw.strip()):
+        lines = blk.splitlines()
+        if len(lines) >= 3 and "-->" in lines[1]:
+            p1, p2 = [x.strip() for x in lines[1].split("-->")[:2]]
+            p2 = p2.split(" ")[0]
+            txt = re.sub(r"\{[^}]*\}|<[^>]+>", "", " ".join(lines[2:])).strip()
+            if txt:
+                cues.append((_to_sec(p1), _to_sec(p2), txt))
+    return cues
+
+
+def find_movie_title_card_ocr(
+    video_path: str,
+    movie_name: str,
+    duration_sec: float,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Runs EasyOCR across opening & closing credit windows of a full movie to locate
+    exact timestamps where the big standalone movie title card appears on screen.
+    """
+    target_clean = re.sub(r"[^a-z0-9]", "", (movie_name or "").lower())
+    if not target_clean:
+        return None
+
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        return None
+
+    try:
+        reader = _get_ocr_reader()
+    except Exception as e:
+        logger.warning(f"EasyOCR unavailable ({e}); skipping OCR title search.")
+        cap.release()
+        return None
+
+    ignore_tokens = {"neon", "westworld", "plus", "entertainment", "forged", "films", "presents", "directed"}
+    win_opening = list(np.arange(8.0, min(220.0, duration_sec * 0.08), 3.0))
+    # Many Korean / world films drop the main title card at the start of closing credits
+    win_closing = []
+    if duration_sec > 600.0:
+        c_start = max(240.0, duration_sec - 360.0)
+        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 120.0), 3.5))
+
+    sample_times = win_opening + win_closing
+    best_hit: Optional[Dict[str, Any]] = None
+    best_score = -1.0
+
+    for idx, ts in enumerate(sample_times):
+        if progress_cb and idx % 10 == 0:
+            progress_cb(min(18, 4 + int((idx / max(1, len(sample_times))) * 14)), f"OCR scanning title screen at {int(ts)}s...")
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
+        ret, frame = cap.read()
+        if not ret or frame is None:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if float(gray.mean()) < 16.0 or float(gray.std()) < 10.0:
+            continue
+
+        h, w = frame.shape[:2]
+        res = reader.readtext(frame, detail=1)
+        if not res:
+            continue
+        texts = [r[1].strip() for r in res if r[1].strip()]
+        joined_clean = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
+        if any(bad in joined_clean for bad in ignore_tokens) and target_clean not in joined_clean:
+            continue
+
+        for box, txt, conf in res:
+            t_clean = re.sub(r"[^a-z0-9]", "", txt.lower())
+            if target_clean == t_clean or (len(target_clean) >= 4 and target_clean in t_clean and len(t_clean) <= len(target_clean) + 2):
+                xs = [p[0] for p in box]
+                ys = [p[1] for p in box]
+                area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, w * h))
+                cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, w))
+                center_bonus = 1.0 - abs(cx_norm - 0.5) * 1.2
+                # Big standalone centered title gets huge score vs tiny inline subtitles
+                score = area_ratio * 10.0 + center_bonus * 0.6 + float(conf) * 0.4 + (0.5 if len(texts) <= 2 else 0.0)
+                if score > best_score and area_ratio >= 0.018:
+                    best_score = score
+                    best_hit = {
+                        "peak": float(ts),
+                        "text": txt,
+                        "area_ratio": round(area_ratio, 4),
+                        "score": round(score, 3),
+                    }
+
+    if best_hit is not None:
+        # Refine exact [start, end] at 0.5s steps around peak so transition/fade-in looks surgical
+        peak = best_hit["peak"]
+        t_start = peak
+        for off in np.arange(0.5, 5.5, 0.5):
+            probe = max(0.0, peak - float(off))
+            cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
+            ret, fr = cap.read()
+            if not ret or fr is None:
+                break
+            texts = [r[1].strip() for r in reader.readtext(fr, detail=1)]
+            jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
+            if target_clean in jc:
+                t_start = probe
+            else:
+                # Include 1.0s of leading scenic pan right before title fades in
+                t_start = max(0.0, probe - 0.8)
+                break
+
+        t_end = peak + 1.0
+        for off in np.arange(0.5, 5.5, 0.5):
+            probe = min(duration_sec - 1.0, peak + float(off))
+            cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
+            ret, fr = cap.read()
+            if not ret or fr is None:
+                break
+            texts = [r[1].strip() for r in reader.readtext(fr, detail=1)]
+            jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
+            if target_clean in jc:
+                t_end = probe + 0.5
+            else:
+                break
+
+        best_hit["start"] = round(max(0.0, t_start), 2)
+        best_hit["end"] = round(min(duration_sec, max(t_start + 3.0, t_end)), 2)
+
+    cap.release()
+    return best_hit
+
+
+def _llm_chat_generate(llm_director: Any, system_msg: str, user_msg: str, max_tokens: int = 140) -> str:
+    """Formats messages cleanly using tokenizer chat template when supported by local MLX LLM."""
+    if llm_director is None or not getattr(llm_director, "has_llm", False):
+        return ""
+    import mlx_lm
+    tok = llm_director.tokenizer
+    prompt = f"{system_msg}\n\n{user_msg}"
+    if hasattr(tok, "apply_chat_template"):
+        try:
+            prompt = tok.apply_chat_template(
+                [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+        except Exception:
+            pass
+    raw = mlx_lm.generate(llm_director.model, tok, prompt=prompt, max_tokens=max_tokens, verbose=False)
+    cleaned = re.sub(r"^(?:Here is[^:\n]*:|Translation:|Summary:)\s*", "", raw.strip(), flags=re.IGNORECASE).strip()
+    return cleaned.strip('"').strip("'")
+
+
+def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_name: str) -> str:
+    """Uses local LLMDirector to translate/adapt an English recap beat into crisp Telugu."""
+    if llm_director is None or not getattr(llm_director, "has_llm", False):
+        return english_line
+    try:
+        cleaned = _llm_chat_generate(
+            llm_director,
+            system_msg=f"You are a serious Telugu movie thriller narrator recapping '{movie_name}'. Translate strictly into fluent natural spoken Telugu script (తెలుగు లిపి). Return only 1 Telugu sentence and nothing else.",
+            user_msg=english_line,
+            max_tokens=140,
+        )
+        if any("\u0c00" <= ch <= "\u0c7f" for ch in cleaned):
+            return cleaned.splitlines()[0].strip()
+    except Exception as e:
+        logger.debug(f"LLM Telugu adaptation fallback: {e}")
+    return english_line
+
+
+def _auto_pick_visual_shot(
+    cap: Optional[cv2.VideoCapture],
+    yunet: Any,
+    yolo: Any,
+    sub_cues: List[Tuple[float, float, str]],
+    duration_sec: float,
+) -> Tuple[float, float, str]:
+    """
+    Inspects candidate frames at dramatic dialogue timestamps within a chapter window,
+    rejects dark/blank shots, detects subjects via YuNet + YOLOv8n, and selects both
+    the best scene timestamp and the optimal framing mode (`two_speaker_cut`, `track_pan`, `scene_wide`).
+    """
+    if not sub_cues:
+        return 0.0, 6.0, "scene_wide"
+    mid_cue = sub_cues[len(sub_cues) // 2]
+    best_s, best_e, best_mode = max(0.0, mid_cue[0] - 2.0), min(duration_sec, mid_cue[1] + 5.0), "scene_wide"
+    if cap is None or not cap.isOpened():
+        return best_s, best_e, best_mode
+
+    tension_words = ("monster", "alien", "shoot", "gun", "dead", "kill", "blood", "run", "ship", "baby", "trap", "help")
+    ranked = sorted(
+        sub_cues,
+        key=lambda c: sum(2 for w in tension_words if w in c[2].lower()) + min(2.0, len(c[2]) * 0.03),
+        reverse=True,
+    )[:4]
+
+    best_score = -1.0
+    for c in ranked:
+        t_probe = max(0.0, min(duration_sec - 4.0, c[0]))
+        cap.set(cv2.CAP_PROP_POS_MSEC, t_probe * 1000.0)
+        ret1, f1 = cap.read()
+        if not ret1 or f1 is None:
+            continue
+        gray1 = cv2.cvtColor(f1, cv2.COLOR_BGR2GRAY)
+        luma = float(gray1.mean())
+        std = float(gray1.std())
+        if luma < 22.0 or std < 12.0:
+            continue
+
+        cap.set(cv2.CAP_PROP_POS_MSEC, min(duration_sec - 1.0, t_probe + 0.8) * 1000.0)
+        ret2, f2 = cap.read()
+        mot = 0.0
+        if ret2 and f2 is not None:
+            mot = float(cv2.absdiff(gray1, cv2.cvtColor(f2, cv2.COLOR_BGR2GRAY)).mean())
+
+        h, w = f1.shape[:2]
+        cands: List[Tuple[float, float, float]] = []
+        if yunet is not None:
+            try:
+                yunet.setInputSize((w, h))
+                _, faces = yunet.detect(f1)
+                if faces is not None:
+                    for fc in faces:
+                        cands.append(((float(fc[0]) + float(fc[2]) * 0.5) / w, (float(fc[2]) * float(fc[3])) / max(1, w * h), float(fc[14])))
+            except Exception:
+                pass
+        if not cands and yolo is not None:
+            try:
+                preds = yolo.predict(f1, classes=[0], conf=0.30, imgsz=384, verbose=False)
+                if preds and preds[0].boxes is not None:
+                    for box, conf in zip(preds[0].boxes.xyxy.cpu().numpy(), preds[0].boxes.conf.cpu().numpy()):
+                        cx = ((float(box[0]) + float(box[2])) * 0.5) / w
+                        area = ((float(box[2]) - float(box[0])) * (float(box[3]) - float(box[1]))) / max(1, w * h)
+                        cands.append((cx, area, float(conf)))
+            except Exception:
+                pass
+
+        mode = "scene_wide"
+        subject_bonus = 0.0
+        if len(cands) >= 2:
+            xs = sorted(d[0] for d in cands)
+            if (xs[-1] - xs[0]) >= 0.24:
+                mode = "two_speaker_cut"
+                subject_bonus = 24.0
+        elif len(cands) == 1 or mot >= 6.5:
+            mode = "track_pan"
+            subject_bonus = 18.0
+
+        vis_score = min(85.0, luma * 0.65) + min(45.0, std * 0.8) + min(25.0, mot * 1.2) + subject_bonus
+        if vis_score > best_score:
+            best_score = vis_score
+            best_s = max(0.0, t_probe - 1.5)
+            best_e = min(duration_sec, t_probe + 8.5)
+            best_mode = mode
+    return best_s, best_e, best_mode
+
+
+def generate_recap_beat_plan_from_cues(
+    cues: List[Tuple[float, float, str]],
+    duration_sec: float,
+    movie_name: str,
+    industry: str = "South Korea",
+    release_year: str = "2026",
+    title_hit: Optional[Dict[str, Any]] = None,
+    language: str = "te",
+    part: int = 1,
+    num_parts: int = 2,
+    target_duration: float = 265.0,
+    llm_director: Any = None,
+    video_path: Optional[str] = None,
+) -> List[RecapBeat]:
+    """
+    Autonomous movie recap script + frame-by-frame visual matcher.
+    Analyzes chronological SRT chapters across Part 1 / Part 2, locates the cliffhanger peak,
+    inspects visual frames in every chapter via OpenCV + YuNet/YOLOv8n to select clear non-dark shots
+    and assign camera behavior (`two_speaker_cut`, `track_pan`, `scene_wide`), binds the OCR title screen,
+    and crafts serious narration beats via local LLMDirector.
+    """
+    if not cues:
+        return []
+    part1_end = min(duration_sec - 60.0, duration_sec * (0.66 if num_parts >= 2 else 0.96))
+    start_t = cues[0][0]
+    end_t = part1_end if part == 1 else duration_sec - 60.0
+
+    # Look for highest-tension twist cue around 58%-70% of full movie for Part 1 ending
+    twist_kws = ("alien", "spaceship", "trap", "baby", "secret", "monster", "dead", "kill", "truth", "run")
+    if part == 1 and num_parts >= 2:
+        cand_cues = [c for c in cues if duration_sec * 0.56 <= c[0] <= duration_sec * 0.70]
+        if cand_cues:
+            best_c = max(cand_cues, key=lambda c: sum(2 for k in twist_kws if k in c[2].lower()) + len(c[2]) * 0.02)
+            end_t = min(duration_sec - 60.0, best_c[1] + 25.0)
+
+    num_beats = max(14, min(32, int(target_duration / 8.5)))
+    step = (end_t - start_t) / float(max(1, num_beats - 2))
+    beats: List[RecapBeat] = []
+
+    title_s = float(title_hit["start"]) if title_hit else start_t + 3.0
+    title_e = float(title_hit["end"]) if title_hit else start_t + 8.0
+
+    intro_line = (
+        f"ఈరోజు మనం రీక్యాప్ చేయబోతున్న సైన్స్ ఫిక్షన్ థ్రిల్లర్ సినిమా పేరు... {movie_name}!"
+        if language == "te"
+        else f"Today we are recapping the thriller movie {movie_name}."
+    )
+    beats.append(RecapBeat(
+        index=1,
+        narration=intro_line,
+        scene_start=title_s,
+        scene_end=title_e,
+        shot_mode="title_wide",
+        is_title_card=True,
+        chapter_label="Title Card",
+    ))
+
+    cap = cv2.VideoCapture(video_path) if (video_path and os.path.exists(video_path)) else None
+    yunet = _get_yunet_detector() if cap is not None else None
+    yolo = _get_yolo_person_detector() if cap is not None else None
+
+    for idx in range(num_beats - 2):
+        w0 = start_t + idx * step
+        w1 = w0 + step
+        sub_cues = [c for c in cues if w0 <= c[0] < w1]
+        if not sub_cues:
+            continue
+        scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec)
+        snippet_text = " | ".join(c[2] for c in sub_cues[:10])[:420]
+        mid_cue = sub_cues[len(sub_cues) // 2]
+        eng_summary = f"Tension rises sharply as they confront the danger: {mid_cue[2]}"
+        if llm_director is not None and getattr(llm_director, "has_llm", False):
+            out = _llm_chat_generate(
+                llm_director,
+                system_msg=f"Summarize this movie scene of '{movie_name}' in 1 tense third-person English recap sentence (max 20 words, serious thriller tone, no quotes).",
+                user_msg=snippet_text,
+                max_tokens=70,
+            )
+            if out:
+                eng_summary = out.splitlines()[0].strip()
+        nar = _translate_or_clean_telugu_llm(llm_director, eng_summary, movie_name) if language == "te" else eng_summary
+        is_last = idx == (num_beats - 3)
+        beats.append(RecapBeat(
+            index=len(beats) + 1,
+            narration=nar,
+            scene_start=scene_s,
+            scene_end=scene_e,
+            shot_mode=auto_mode,
+            is_cliffhanger=is_last,
+            cta_narration=(
+                "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే SUBSCRIBE చేసి బెల్ ఐకాన్ నొక్కండి!"
+                if (is_last and language == "te")
+                else ("Subscribe now with the bell icon to see what happens in Part 2!" if is_last else "")
+            ),
+            chapter_label=f"Chapter {idx + 1}",
+        ))
+
+    if cap is not None:
+        cap.release()
+    return beats
+
+
+def _build_word_timings(text: str, total_dur: float, start_offset: float = 0.0) -> List[Dict[str, Any]]:
+    """
+    Distributes spoken word timestamps proportionally by character length
+    across a beat's verified MP3 duration for tight Telugu/Indic sync.
+    """
+    raw_words = [w.strip() for w in re.split(r"\s+", (text or "").strip()) if w.strip()]
+    if not raw_words:
+        return []
+    weights = [max(2, len(re.sub(r"[^\w\u0c00-\u0c7f\u0900-\u097f\u0b80-\u0bff]", "", w)) + 1) for w in raw_words]
+    w_sum = float(sum(weights) or len(raw_words))
+    # Tiny pause cushion at very start & very end
+    lead = min(0.06, total_dur * 0.03)
+    usable = max(0.25, total_dur - lead - 0.05)
+    cursor = start_offset + lead
+    out: List[Dict[str, Any]] = []
+    for word, wt in zip(raw_words, weights):
+        wdur = usable * (wt / w_sum)
+        out.append({
+            "word": word,
+            "start": round(cursor, 3),
+            "end": round(cursor + wdur, 3),
+        })
+        cursor += wdur
+    return out
+
+
+async def _tts_single_sentence_async(
+    text: str,
+    raw_mp3: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+) -> None:
+    comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+    await comm.save(raw_mp3)
+
+
+def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
+    """Trims leading/trailing dead air cleanly so scene cuts snap tightly to narration."""
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", raw_mp3,
+            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.04,"
+                   "areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.06,areverse",
+            "-ar", "44100", "-ac", "2", clean_wav,
+        ],
+        capture_output=True, check=False,
+    )
+    if not os.path.exists(clean_wav) or _ffprobe_duration(clean_wav) < 0.35:
+        subprocess.run(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "2", clean_wav], capture_output=True, check=False)
+    return _ffprobe_duration(clean_wav)
+
+
+def synthesize_beats_voiceover(
+    beats: List[RecapBeat],
+    temp_dir: str,
+    language: str = "te",
+    rate: str = "+15%",
+    pitch: str = "-2Hz",
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> float:
+    """
+    Synthesizes realistic, fast, clear storytelling Edge TTS audio for every beat,
+    computes exact durations & synced word lists, and returns total timeline length.
+    """
+    import edge_tts  # noqa: F401
+    os.makedirs(temp_dir, exist_ok=True)
+    voice_map = {
+        "te": "te-IN-MohanNeural",
+        "hi": "hi-IN-MadhurNeural",
+        "ta": "ta-IN-ValluvarNeural",
+        "en": "en-US-AndrewMultilingualNeural",
+    }
+    voice = voice_map.get(language, "te-IN-MohanNeural")
+
+    async def _run_all():
+        for i, beat in enumerate(beats):
+            if progress_cb:
+                progress_cb(20 + int((i / max(1, len(beats))) * 18), f"Synthesizing Telugu VO beat {i + 1}/{len(beats)}...")
+            raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
+            clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
+            comm = edge_tts.Communicate(beat.narration, voice=voice, rate=rate, pitch=pitch)
+            await comm.save(raw_mp3)
+            dur = _trim_silence_and_measure(raw_mp3, clean_wav)
+            beat.audio_path = clean_wav
+            beat.audio_dur = dur
+
+            if beat.is_cliffhanger and beat.cta_narration:
+                cta_raw = os.path.join(temp_dir, f"vo_cta_raw_{i:02d}.mp3")
+                cta_wav = os.path.join(temp_dir, f"vo_cta_{i:02d}.wav")
+                comm_cta = edge_tts.Communicate(beat.cta_narration, voice=voice, rate="+12%", pitch=pitch)
+                await comm_cta.save(cta_raw)
+                cta_dur = _trim_silence_and_measure(cta_raw, cta_wav)
+                beat.cta_audio_path = cta_wav
+                beat.cta_audio_dur = cta_dur
+
+    asyncio.run(_run_all())
+
+    timeline_cursor = 0.0
+    for beat in beats:
+        gap = 0.14
+        slot_dur = beat.audio_dur + gap
+        beat.words = _build_word_timings(beat.narration, beat.audio_dur, start_offset=timeline_cursor)
+        timeline_cursor += slot_dur
+        if beat.is_cliffhanger and beat.cta_narration and beat.cta_audio_dur > 0:
+            cta_gap = 0.45  # Keep crisp final frame hold
+            beat.cta_words = _build_word_timings(beat.cta_narration, beat.cta_audio_dur, start_offset=timeline_cursor)
+            timeline_cursor += beat.cta_audio_dur + cta_gap
+    return round(timeline_cursor, 3)
+
+
+def _find_bright_scene_window(
+    cap: cv2.VideoCapture,
+    scene_start: float,
+    scene_end: float,
+    needed_dur: float,
+    movie_dur: float,
+) -> Tuple[float, float]:
+    """
+    Checks sampled frames across [scene_start, scene_end] and nudges window if leading
+    frames are dark/black/empty, guaranteeing crisp visible visuals on every beat.
+    """
+    best_t = scene_start
+    best_score = -1.0
+    span = max(2.0, scene_end - scene_start)
+    for off in np.linspace(0.0, max(1.0, span - min(needed_dur * 0.5, 3.0)), 6):
+        probe = max(0.0, min(movie_dur - needed_dur - 1.0, scene_start + float(off)))
+        cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
+        ret, fr = cap.read()
+        if not ret or fr is None:
+            continue
+        gray = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
+        luma = float(gray.mean())
+        contrast = float(gray.std())
+        score = luma + contrast * 1.4
+        if luma >= 32.0 and contrast >= 18.0:
+            return probe, min(movie_dur, probe + needed_dur + 0.5)
+        if score > best_score:
+            best_score = score
+            best_t = probe
+    return best_t, min(movie_dur, best_t + needed_dur + 0.5)
+
+
+def _analyze_clip_subjects(
+    cap: cv2.VideoCapture,
+    yunet: Any,
+    yolo: Any,
+    t0: float,
+    dur: float,
+    src_w: int,
+    src_h: int,
+) -> Dict[str, Any]:
+    """
+    Analyzes faces & people across [t0, t0 + dur] at ~2.5 fps using YuNet + YOLOv8n
+    to drive smooth camera pan tracking OR crisp two-speaker alternation cuts.
+    """
+    steps = max(4, min(20, int(dur * 2.5)))
+    sample_ts = np.linspace(t0 + 0.15, t0 + max(0.3, dur - 0.15), steps)
+    centers_x: List[float] = []
+    two_speaker_pairs: List[Tuple[float, float]] = []
+    prev_cx: Optional[float] = None
+
+    for ts in sample_ts:
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
+        ret, fr = cap.read()
+        if not ret or fr is None:
+            centers_x.append(centers_x[-1] if centers_x else 0.5)
+            continue
+
+        h, w = fr.shape[:2]
+        frame_area = float(max(1, w * h))
+        cands: List[Tuple[float, float, float]] = []
+
+        if yunet is not None:
+            try:
+                yunet.setInputSize((w, h))
+                _, faces = yunet.detect(fr)
+                if faces is not None:
+                    for f in faces:
+                        fx, fy, fw, fh, conf = float(f[0]), float(f[1]), float(f[2]), float(f[3]), float(f[14])
+                        cands.append(((fx + fw * 0.5) / w, max(1e-5, (fw * fh) / frame_area), conf))
+            except Exception:
+                pass
+
+        if not cands and yolo is not None:
+            try:
+                preds = yolo.predict(fr, classes=[0], conf=0.30, imgsz=384, verbose=False)
+                if preds and preds[0].boxes is not None and len(preds[0].boxes) > 0:
+                    xyxy = preds[0].boxes.xyxy.cpu().numpy()
+                    confs = preds[0].boxes.conf.cpu().numpy()
+                    for box, c in zip(xyxy, confs):
+                        bw = max(1.0, float(box[2] - box[0]))
+                        bh = max(1.0, float(box[3] - box[1]))
+                        cands.append((((float(box[0]) + float(box[2])) * 0.5) / w, (bw * bh) / frame_area, float(c)))
+            except Exception:
+                pass
+
+        if len(cands) >= 2:
+            s_cands = sorted(cands, key=lambda d: d[0])
+            lx, rx = s_cands[0][0], s_cands[-1][0]
+            if (rx - lx) >= 0.24:
+                two_speaker_pairs.append((lx, rx))
+
+        best = _pick_best_detection(cands, prev_cx) if cands else None
+        if best is not None:
+            prev_cx = float(best)
+            centers_x.append(prev_cx)
+        else:
+            centers_x.append(centers_x[-1] if centers_x else 0.5)
+
+    # Smooth EMA on primary subject trajectory
+    smooth_x = []
+    cur = centers_x[0]
+    for cx in centers_x:
+        cur = 0.62 * cur + 0.38 * cx
+        smooth_x.append(cur)
+
+    span_x = (max(smooth_x) - min(smooth_x)) if smooth_x else 0.0
+    speaker_a = float(np.median([p[0] for p in two_speaker_pairs])) if two_speaker_pairs else None
+    speaker_b = float(np.median([p[1] for p in two_speaker_pairs])) if two_speaker_pairs else None
+    return {
+        "smooth_x": smooth_x,
+        "median_x": float(np.median(smooth_x)) if smooth_x else 0.5,
+        "span_x": span_x,
+        "has_two_speakers": len(two_speaker_pairs) >= max(2, steps // 4),
+        "speaker_a_x": speaker_a,
+        "speaker_b_x": speaker_b,
+    }
+
+
+def _crop_x_for_focus(focus_x: float, crop_w: int, src_w: int) -> int:
+    cx_px = focus_x * src_w
+    return int(max(0, min(src_w - crop_w, round(cx_px - crop_w / 2.0))))
+
+
+def _render_subscribe_bell_overlay_pngs(
+    frames_dir: str,
+    total_frames: int,
+    width: int = 860,
+    height: int = 230,
+    fps: int = 30,
+) -> str:
+    """
+    Generates crisp 2x supersampled vector RGBA frames for a dark-glass YouTube-style
+    Subscribe Pill + Animated Ringing Bell Icon (zero emojis, pure geometric Pillow vector art).
+    Returns FFmpeg frame pattern path.
+    """
+    os.makedirs(frames_dir, exist_ok=True)
+    pattern = os.path.join(frames_dir, "sub_%04d.png")
+    # Pre-render a smooth 30-frame 1.0s cycle, plus pop-in first 12 frames, and reuse/symlink
+    # For blazing speed: render 45 unique frames & loop smoothly after frame 45
+    unique_count = min(total_frames, 45)
+    S = 2  # Supersampling scale
+    W, H = width * S, height * S
+
+    # Load clean sans/Telugu bold font
+    font_en = None
+    font_sub = None
+    for fp in ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/System/Library/Fonts/Helvetica.ttc"):
+        if os.path.exists(fp):
+            try:
+                font_en = ImageFont.truetype(fp, 44 * S)
+                font_sub = ImageFont.truetype(fp, 24 * S)
+                break
+            except Exception:
+                pass
+    if font_en is None:
+        font_en = ImageFont.load_default()
+        font_sub = ImageFont.load_default()
+
+    # Track already rendered first 45 frames
+    for idx in range(total_frames):
+        frame_path = os.path.join(frames_dir, f"sub_{idx:04d}.png")
+        if idx >= unique_count:
+            src_idx = 15 + ((idx - 15) % max(1, unique_count - 15))
+            src_file = os.path.join(frames_dir, f"sub_{src_idx:04d}.png")
+            shutil.copy2(src_file, frame_path)
+            continue
+
+        # Pop-in curve over first 12 frames
+        if idx < 12:
+            t_pop = idx / 11.0
+            # Gentle overshoot spring
+            scale = 0.55 + 0.45 * (1.0 - math.pow(1.0 - t_pop, 3)) + 0.04 * math.sin(t_pop * math.pi)
+            alpha_mul = min(1.0, idx / 6.0)
+        else:
+            scale = 1.0 + 0.018 * math.sin((idx - 12) * 0.25)
+            alpha_mul = 1.0
+
+        canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(canvas)
+
+        # Pill geometry centered inside (W, H)
+        pw = int(780 * S * min(1.05, scale))
+        ph = int(156 * S * min(1.05, scale))
+        px0 = (W - pw) // 2
+        py0 = (H - ph) // 2
+        px1 = px0 + pw
+        py1 = py0 + ph
+        rad = ph // 2
+
+        # Outer crimson-amber glow halo
+        glow_a = int((70 + 35 * math.sin(idx * 0.3)) * alpha_mul)
+        draw.rounded_rectangle([px0 - 10 * S, py0 - 10 * S, px1 + 10 * S, py1 + 10 * S], radius=rad + 10 * S, fill=(235, 30, 48, glow_a))
+        # Main dark glass container + vivid crimson action pill
+        draw.rounded_rectangle([px0, py0, px1, py1], radius=rad, fill=(18, 20, 28, int(238 * alpha_mul)), outline=(255, 255, 255, int(75 * alpha_mul)), width=3 * S)
+
+        # Left red SUBSCRIBE button capsule inside container
+        btn_pad = 14 * S
+        bx0, by0 = px0 + btn_pad, py0 + btn_pad
+        bx1, by1 = px1 - int(185 * S * scale), py1 - btn_pad
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=(by1 - by0) // 2, fill=(228, 22, 42, int(255 * alpha_mul)))
+
+        # Crisp text centered in crimson capsule
+        lbl = "SUBSCRIBE"
+        sub_lbl = "PART 2 COMING SOON"
+        lb_bbox = draw.textbbox((0, 0), lbl, font=font_en)
+        sb_bbox = draw.textbbox((0, 0), sub_lbl, font=font_sub)
+        lw = lb_bbox[2] - lb_bbox[0]
+        sw = sb_bbox[2] - sb_bbox[0]
+        bcx = (bx0 + bx1) // 2
+        bcy = (by0 + by1) // 2
+        draw.text((bcx - lw // 2, bcy - 36 * S), lbl, font=font_en, fill=(255, 255, 255, int(255 * alpha_mul)))
+        draw.text((bcx - sw // 2, bcy + 16 * S), sub_lbl, font=font_sub, fill=(255, 232, 165, int(240 * alpha_mul)))
+
+        # Right side: Vector Ringing Bell Icon in circular amber-gold badge
+        bell_cx = (bx1 + px1) // 2 - 4 * S
+        bell_cy = H // 2
+        bell_r = int(54 * S * scale)
+        draw.ellipse([bell_cx - bell_r, bell_cy - bell_r, bell_cx + bell_r, bell_cy + bell_r], fill=(245, 180, 32, int(245 * alpha_mul)))
+
+        # Render bell body on temp rotated patch for ultra-clean bell oscillation
+        bell_sz = 110 * S
+        b_img = Image.new("RGBA", (bell_sz, bell_sz), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(b_img)
+        bc = bell_sz // 2
+        # Bell dome + skirt (dark charcoal for high contrast against amber badge)
+        col_dark = (22, 18, 12, int(255 * alpha_mul))
+        bd.pieslice([bc - 24 * S, bc - 28 * S, bc + 24 * S, bc + 16 * S], 180, 360, fill=col_dark)
+        bd.polygon([(bc - 24 * S, bc - 6 * S), (bc + 24 * S, bc - 6 * S), (bc + 32 * S, bc + 20 * S), (bc - 32 * S, bc + 20 * S)], fill=col_dark)
+        bd.rounded_rectangle([bc - 34 * S, bc + 16 * S, bc + 34 * S, bc + 25 * S], radius=4 * S, fill=col_dark)
+        # Top handle & bottom clapper
+        bd.ellipse([bc - 6 * S, bc - 35 * S, bc + 6 * S, bc - 23 * S], fill=col_dark)
+        bd.chord([bc - 11 * S, bc + 20 * S, bc + 11 * S, bc + 36 * S], 0, 180, fill=col_dark)
+
+        ring_deg = 16.0 * math.sin(idx * 0.72) if idx >= 10 else 0.0
+        b_rot = b_img.rotate(ring_deg, resample=Image.BICUBIC)
+        canvas.alpha_composite(b_rot, (bell_cx - bell_sz // 2, bell_cy - bell_sz // 2))
+
+        # Pulsing ring wave arcs around bell when ringing
+        if idx >= 10 and (idx % 12) < 9:
+            arc_alpha = int(210 * (1.0 - (idx % 12) / 9.0) * alpha_mul)
+            r_arc = bell_r + 12 * S + int((idx % 12) * 2.5 * S)
+            draw.arc([bell_cx - r_arc, bell_cy - r_arc, bell_cx + r_arc, bell_cy + r_arc], -35, 35, fill=(255, 224, 90, arc_alpha), width=5 * S)
+            draw.arc([bell_cx - r_arc, bell_cy - r_arc, bell_cx + r_arc, bell_cy + r_arc], 145, 215, fill=(255, 224, 90, arc_alpha), width=5 * S)
+
+        out_small = canvas.resize((width, height), Image.LANCZOS)
+        out_small.save(frame_path)
+
+    return pattern
+
+
+def _render_single_recap_clip(
+    video_path: str,
+    beat: RecapBeat,
+    clip_out_path: str,
+    movie_dur: float,
+    src_w: int,
+    src_h: int,
+    target_w: int,
+    target_h: int,
+    yunet: Any,
+    yolo: Any,
+    temp_dir: str,
+) -> None:
+    """
+    Renders one precision 9:16 cinema-framed visual beat with:
+      - Wide full-aspect title screen framing (`title_wide`)
+      - Two-person dialogue jumping cleanly between Speaker A and Speaker B (`two_speaker_cut`)
+      - Continuous moving character panning via piecewise linear FFmpeg crop (`track_pan`)
+      - Rich darkened Gaussian backdrop (zero dead black bars)
+      - Progressive Gaussian blur + Subscribe Pill + Ringing Bell popup on the final Cliffhanger CTA phase!
+    """
+    fps = 30
+    main_dur = beat.audio_dur + 0.14
+    cta_dur = (beat.cta_audio_dur + 0.45) if (beat.is_cliffhanger and beat.cta_audio_dur > 0) else 0.0
+    total_dur = main_dur + cta_dur
+
+    cap = cv2.VideoCapture(video_path)
+    if beat.is_title_card:
+        # Align title peak cleanly with the second half of the announcement beat so title stays bright and unclipped
+        span_avail = max(0.5, beat.scene_end - beat.scene_start)
+        clip_dur = max(3.5, total_dur)
+        if clip_dur <= span_avail:
+            clip_t0 = max(0.0, beat.scene_start)
+        else:
+            clip_t0 = max(0.0, beat.scene_start)
+        # Speed factor if card window is slightly shorter than spoken line -> slow motion holds title visibly without black fade
+        title_pts_mul = min(1.8, max(1.0, clip_dur / span_avail))
+    else:
+        clip_t0, _ = _find_bright_scene_window(cap, beat.scene_start, beat.scene_end, main_dur, movie_dur)
+        clip_dur = total_dur
+        title_pts_mul = 1.0
+
+    sub_info = None
+    avg_luma = 80.0
+    if not beat.is_title_card:
+        sub_info = _analyze_clip_subjects(cap, yunet, yolo, clip_t0, min(clip_dur, 12.0), src_w, src_h)
+        cap.set(cv2.CAP_PROP_POS_MSEC, (clip_t0 + 0.5) * 1000.0)
+        r_l, fr_l = cap.read()
+        if r_l and fr_l is not None:
+            avg_luma = float(cv2.cvtColor(fr_l, cv2.COLOR_BGR2GRAY).mean())
+    cap.release()
+
+    # Clamp end inside movie runtime; for cliffhanger hold the sharp realization frame into CTA blur
+    if beat.is_title_card:
+        raw_grab_dur = beat.scene_end - beat.scene_start
+    elif beat.is_cliffhanger and cta_dur > 0.5:
+        raw_grab_dur = main_dur + 0.3
+    else:
+        raw_grab_dur = clip_dur
+    if clip_t0 + raw_grab_dur > movie_dur - 0.5:
+        clip_t0 = max(0.0, movie_dur - raw_grab_dur - 1.0)
+
+    raw_seg = os.path.join(temp_dir, f"seg_raw_{beat.index:02d}.mp4")
+    # Fast accurate keyframe seek + clip decode of only the needed snippet
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-ss", f"{clip_t0:.3f}", "-i", video_path,
+            "-t", f"{raw_grab_dur:.3f}", "-an",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
+            "-pix_fmt", "yuv420p", raw_seg,
+        ],
+        capture_output=True, check=True,
+    )
+
+    fg_h = 1152 if not beat.is_title_card else int(round(target_w * (src_h / float(max(1, src_w)))))
+    # Make fg_h even
+    fg_h = (fg_h // 2) * 2
+    fg_y = max(60, (target_h - fg_h) // 2 - (70 if not beat.is_title_card else 40))
+
+    if beat.is_title_card:
+        # Full-width unclipped HOPE title card over moody dark pine/cinema aura + subtle push-in
+        fc = (
+            f"[0:v]setpts={title_pts_mul:.3f}*(PTS-STARTPTS),fps={fps},split=2[bg][fg];"
+            f"[bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+            f"crop={target_w}:{target_h},boxblur=28:5,eq=brightness=-0.28:saturation=0.8[bgf];"
+            f"[fg]scale={target_w}:{fg_h}:flags=lanczos,"
+            f"scale=iw*1.06:ih*1.06:flags=lanczos,crop={target_w}:{fg_h}[fgf];"
+            f"[bgf][fgf]overlay=0:{fg_y}:shortest=1[base];"
+            f"[base]fade=t=in:st=0:d=0.35,format=yuv420p[vout]"
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", raw_seg, "-filter_complex", fc,
+                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
+            ],
+            capture_output=True, check=True,
+        )
+        return
+
+    # Dynamic framing over 720x300 (or generic widescreen source)
+    # Tight 9:16 foreground crop width (~282px out of 720 -> crisp 1080x1152 portrait-ish focus)
+    if beat.shot_mode == "scene_wide" and not (sub_info and sub_info["has_two_speakers"]):
+        crop_w = min(src_w, int(round(src_h * 1.48)) // 2 * 2)
+    else:
+        crop_w = min(src_w, int(round(src_h * (target_w / float(fg_h)))) // 2 * 2)
+
+    sx = sub_info["smooth_x"] if sub_info else [0.5]
+    med_x = sub_info["median_x"] if sub_info else 0.5
+    has_two = bool(sub_info and sub_info["has_two_speakers"])
+    cut_t = round(main_dur * 0.48, 3)
+
+    if beat.shot_mode == "two_speaker_cut" and has_two:
+        x_a = _crop_x_for_focus(sub_info["speaker_a_x"] or 0.30, crop_w, src_w)
+        x_b = _crop_x_for_focus(sub_info["speaker_b_x"] or 0.70, crop_w, src_w)
+        crop_expr = f"if(lt(t,{cut_t}),{x_a},{x_b})"
+    elif beat.shot_mode == "track_pan" and len(sx) >= 2 and abs(sx[-1] - sx[0]) >= 0.04:
+        x0 = _crop_x_for_focus(sx[0], crop_w, src_w)
+        x_mid = _crop_x_for_focus(sx[len(sx) // 2], crop_w, src_w)
+        x1 = _crop_x_for_focus(sx[-1], crop_w, src_w)
+        t_mid = max(0.3, round(clip_dur * 0.5, 3))
+        crop_expr = (
+            f"if(lt(t,{t_mid}),"
+            f"{x0}+({x_mid}-{x0})*(t/{t_mid}),"
+            f"{x_mid}+({x1}-{x_mid})*min(1,(t-{t_mid})/{max(0.3, clip_dur - t_mid):.3f}))"
+        )
+    else:
+        # Subtle slow pan between 25% and 75% focus or steady centered focus
+        x_base = _crop_x_for_focus(med_x, crop_w, src_w)
+        drift = 16 if med_x < 0.5 else -16
+        x_end = max(0, min(src_w - crop_w, x_base + drift))
+        crop_expr = f"{x_base}+({x_end}-{x_base})*min(1,t/{max(0.5, clip_dur):.3f})"
+
+    # Gentle shadow recovery on dim night/interior shots without washing bright daylight
+    fg_grade = "eq=brightness=0.05:gamma=1.14:contrast=1.06" if avg_luma < 56.0 else "null"
+    bg_bright = "-0.16" if avg_luma < 56.0 else "-0.22"
+
+    # Note: quote crop_expr cleanly for ffmpeg crop=w:h:x:y
+    base_vf = (
+        f"[0:v]fps={fps},setpts=PTS-STARTPTS,split=2[bg][fg];"
+        f"[bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+        f"crop={target_w}:{target_h},boxblur=26:4,eq=brightness={bg_bright}:saturation=0.88[bgf];"
+        f"[fg]crop=w={crop_w}:h={src_h}:x='{crop_expr}':y=0,"
+        f"scale={target_w}:{fg_h}:flags=lanczos,{fg_grade}[fgf];"
+        f"[bgf][fgf]overlay=0:{fg_y}:shortest=1[composed]"
+    )
+
+    if beat.is_cliffhanger and cta_dur > 0.5:
+        # Hold the sharp cliffhanger frame gracefully during CTA phase so progressive blur never goes pitch black
+        blur_t = round(main_dur, 3)
+        cta_frames = max(60, int(round(cta_dur * fps)) + 30)
+        ov_dir = os.path.join(temp_dir, "subscribe_ov")
+        ov_pattern = _render_subscribe_bell_overlay_pngs(ov_dir, cta_frames, width=860, height=230, fps=fps)
+
+        # Blend crisp -> balanced gaussian forest/character blur from blur_t to blur_t+0.55 while looping/holding clear visual
+        fc_cliff = (
+            f"{base_vf};"
+            f"[composed]tpad=stop_mode=clone:stop_duration={cta_dur + 1.0:.2f},split=2[sharp][to_blur];"
+            f"[to_blur]boxblur=24:5,eq=brightness=-0.06:saturation=0.85[blurred];"
+            f"[sharp][blurred]blend=all_expr='if(lt(T,{blur_t}),A,if(lt(T,{blur_t + 0.55:.3f}),A*(1-(T-{blur_t})/{0.55})+B*((T-{blur_t})/{0.55}),B))'[blended];"
+            f"[1:v]setpts=PTS-STARTPTS+{blur_t:.3f}/TB[subov];"
+            f"[blended][subov]overlay=(W-w)/2:980:enable='gte(t,{blur_t})':eof_action=repeat,format=yuv420p[vout]"
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", raw_seg,
+                "-framerate", str(fps), "-i", ov_pattern,
+                "-filter_complex", fc_cliff,
+                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
+            ],
+            capture_output=True, check=True,
+        )
+    else:
+        fc_std = f"{base_vf};[composed]format=yuv420p[vout]"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", raw_seg, "-filter_complex", fc_std,
+                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
+            ],
+            capture_output=True, check=True,
+        )
+
+    try:
+        os.remove(raw_seg)
+    except OSError:
+        pass
+
+
+def _generate_recap_ass_subtitles(
+    beats: List[RecapBeat],
+    ass_out_path: str,
+    language: str,
+    target_w: int,
+    target_h: int,
+    caption_preset: str = "slumart",
+    caption_position: str = "bottom",
+) -> str:
+    """
+    Generates crisp Indic/Telugu subtitles with two clean ASS layers:
+      - Normal Beats (`BottomRecap`): Bottom cinema margin below active foreground (`MarginV=235`)
+      - Cliffhanger CTA (`TopAboveBlur`): Positioned cleanly ABOVE the blur & Subscribe Bell popup (`MarginV=1060`)!
+    """
+    standard_words: List[Dict[str, Any]] = []
+    cta_words: List[Dict[str, Any]] = []
+    for b in beats:
+        standard_words.extend(b.words)
+        if b.cta_words:
+            cta_words.extend(b.cta_words)
+
+    sub_gen = SubtitleGenerator({
+        "subtitles": {
+            "preset": caption_preset or "slumart",
+            "font_name": "Kohinoor Telugu" if language == "te" else "Arial Bold",
+            "position": caption_position or "bottom",
+        }
+    })
+    tmp_std = ass_out_path + ".std.ass"
+    sub_gen.generate_ass(
+        words=standard_words,
+        output_ass_path=tmp_std,
+        video_width=target_w,
+        video_height=target_h,
+        custom_placement=caption_position or "bottom",
+        language_hint=language,
+    )
+    with open(tmp_std, "r", encoding="utf-8") as f:
+        ass_text = f.read()
+
+    # Ensure comfortable bottom shelf margin (y ≈ 1670) below the 1152px video band
+    ass_text = re.sub(
+        r"(Style:\s*Default,[^,\n]+,)(\d+)(,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,\d+,\d+,\d+,)\d+(,\d+)",
+        r"\g<1>64\g<3>230\g<4>",
+        ass_text,
+    )
+
+    if cta_words:
+        # Inject CliffAboveBlur style right after Default Style & render CTA chunks cleanly at MarginV=1070 (above Subscribe bell popup at y=980!)
+        style_cta = (
+            "Style: CliffAboveBlur,"
+            f"{'Kohinoor Telugu' if language == 'te' else 'Arial Bold'},66,"
+            "&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,6.5,2.5,2,60,60,1070,1\n"
+        )
+        ass_text = re.sub(r"(\[Events\])", style_cta + r"\n\1", ass_text, count=1)
+
+        tmp_cta = ass_out_path + ".cta.ass"
+        sub_gen.generate_ass(
+            words=cta_words,
+            output_ass_path=tmp_cta,
+            video_width=target_w,
+            video_height=target_h,
+            custom_placement="middle",
+            language_hint=language,
+        )
+        with open(tmp_cta, "r", encoding="utf-8") as f:
+            cta_raw = f.read()
+        for line in cta_raw.splitlines():
+            if line.startswith("Dialogue:"):
+                styled_line = re.sub(r",Default,", ",CliffAboveBlur,", line, count=1)
+                ass_text += "\n" + styled_line
+        try:
+            os.remove(tmp_cta)
+        except OSError:
+            pass
+
+    with open(ass_out_path, "w", encoding="utf-8") as f:
+        f.write(ass_text + "\n")
+    try:
+        os.remove(tmp_std)
+    except OSError:
+        pass
+    return ass_out_path
+
+
+def render_movie_recap_video(
+    movie_video_path: str,
+    movie_name: str,
+    industry: str = "South Korea",
+    release_year: str = "2026",
+    language: str = "te",
+    part: int = 1,
+    num_parts: int = 2,
+    target_duration: float = 265.0,
+    aspect_ratio: str = "9:16",
+    caption_preset: str = "slumart",
+    caption_position: str = "bottom",
+    music_track: Optional[str] = "assets/music/hitman.mp3",
+    bgm_volume: float = 0.085,
+    rate: str = "+15%",
+    output_filename: Optional[str] = None,
+    llm_director: Any = None,
+    custom_beats: Optional[List[RecapBeat]] = None,
+    temp_dir: str = "temp/hope_recap",
+    output_dir: str = "output",
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> Dict[str, Any]:
+    """
+    Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
+      1. Probes movie resolution & extracts full subtitle script.
+      2. Runs automated EasyOCR across opening & closing credits to pinpoint exact movie title screen.
+      3. Generates / aligns full chronological recap beats + scene verification.
+      4. Synthesizes crisp, fast Telugu/Hindi/Tamil/English AI narration via Edge TTS.
+      5. Renders dynamic tracked + two-person dialogue cut 9:16 clips + cliffhanger Subscribe/Bell blur outro.
+      6. Mixes serious thriller BGM cleanly ducked under voiceover & burns legible Kohinoor Telugu captions.
+    """
+    t0_wall = time.time()
+    os.makedirs(temp_dir, exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
+
+    if aspect_ratio == "16:9":
+        target_w, target_h = 1920, 1080
+    elif aspect_ratio == "1:1":
+        target_w, target_h = 1080, 1080
+    else:
+        target_w, target_h = 1080, 1920
+
+    info = _ffprobe_info(movie_video_path)
+    vstream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+    src_w = int(vstream.get("width") or 720)
+    src_h = int(vstream.get("height") or 300)
+    movie_dur = float((info.get("format") or {}).get("duration") or _ffprobe_duration(movie_video_path) or 0.0)
+
+    if progress_cb:
+        progress_cb(3, f"Extracting subtitles & probing '{movie_name}'...")
+    srt_path = os.path.join(temp_dir, "extracted_movie.srt")
+    cues = extract_subtitles_from_movie(movie_video_path, srt_path)
+
+    if progress_cb:
+        progress_cb(6, f"Running OCR scan to locate '{movie_name}' title card...")
+    title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
+    logger.info(f"OCR Title Card Discovery for '{movie_name}': {title_hit}")
+
+    if custom_beats:
+        beats = custom_beats
+        if title_hit:
+            for b in beats:
+                if b.is_title_card:
+                    b.scene_start = max(0.0, float(title_hit["start"]))
+                    b.scene_end = float(title_hit["end"])
+    else:
+        beats = generate_recap_beat_plan_from_cues(
+            cues=cues,
+            duration_sec=movie_dur,
+            movie_name=movie_name,
+            industry=industry,
+            release_year=release_year,
+            title_hit=title_hit,
+            language=language,
+            part=part,
+            num_parts=num_parts,
+            target_duration=target_duration,
+            llm_director=llm_director,
+            video_path=movie_video_path,
+        )
+
+    total_vo_dur = synthesize_beats_voiceover(
+        beats, temp_dir=temp_dir, language=language, rate=rate, progress_cb=progress_cb,
+    )
+    logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s")
+
+    # Build concatenated voiceover track synced seamlessly with per-beat exact slots
+    concat_audio_txt = os.path.join(temp_dir, "vo_concat.txt")
+    padded_wavs: List[str] = []
+    with open(concat_audio_txt, "w") as af:
+        for i, b in enumerate(beats):
+            pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
+            slot_dur = b.audio_dur + 0.14
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", b.audio_path,
+                    "-af", f"apad=whole_dur={slot_dur:.3f}",
+                    "-t", f"{slot_dur:.3f}", "-ar", "44100", "-ac", "2", pad_wav,
+                ],
+                capture_output=True, check=True,
+            )
+            af.write(f"file '{os.path.abspath(pad_wav)}'\n")
+            padded_wavs.append(pad_wav)
+            if b.is_cliffhanger and b.cta_audio_path and b.cta_audio_dur > 0:
+                cta_pad = os.path.join(temp_dir, f"vo_cta_slot_{i:02d}.wav")
+                cta_slot_dur = b.cta_audio_dur + 0.45
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-i", b.cta_audio_path,
+                        "-af", f"apad=whole_dur={cta_slot_dur:.3f}",
+                        "-t", f"{cta_slot_dur:.3f}", "-ar", "44100", "-ac", "2", cta_pad,
+                    ],
+                    capture_output=True, check=True,
+                )
+                af.write(f"file '{os.path.abspath(cta_pad)}'\n")
+                padded_wavs.append(cta_pad)
+
+    master_vo_wav = os.path.join(temp_dir, "master_vo.wav")
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_audio_txt, "-c", "copy", master_vo_wav],
+        capture_output=True, check=True,
+    )
+
+    yunet = _get_yunet_detector()
+    yolo = _get_yolo_person_detector()
+    clip_paths: List[str] = []
+    vid_concat_txt = os.path.join(temp_dir, "vid_concat.txt")
+    with open(vid_concat_txt, "w") as vf:
+        for idx, b in enumerate(beats):
+            if progress_cb:
+                progress_cb(40 + int((idx / max(1, len(beats))) * 38), f"Framing & tracking scene {idx + 1}/{len(beats)} ({b.shot_mode})...")
+            c_path = os.path.join(temp_dir, f"clip_{idx:02d}.mp4")
+            _render_single_recap_clip(
+                video_path=movie_video_path,
+                beat=b,
+                clip_out_path=c_path,
+                movie_dur=movie_dur,
+                src_w=src_w,
+                src_h=src_h,
+                target_w=target_w,
+                target_h=target_h,
+                yunet=yunet,
+                yolo=yolo,
+                temp_dir=temp_dir,
+            )
+            clip_paths.append(c_path)
+            vf.write(f"file '{os.path.abspath(c_path)}'\n")
+
+    stitched_vid = os.path.join(temp_dir, "stitched_no_sub.mp4")
+    if progress_cb:
+        progress_cb(82, "Stitching dynamic scene timeline & mixing thriller score...")
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", vid_concat_txt, "-c", "copy", stitched_vid],
+        capture_output=True, check=True,
+    )
+    for cp in clip_paths + padded_wavs:
+        try:
+            os.remove(cp)
+        except OSError:
+            pass
+
+    # Generate two-layer ASS subtitles (bottom shelf + cliffhanger CTA above blur & Subscribe/Bell)
+    ass_path = os.path.join(temp_dir, "recap_captions.ass")
+    _generate_recap_ass_subtitles(
+        beats,
+        ass_path,
+        language=language,
+        target_w=target_w,
+        target_h=target_h,
+        caption_preset=caption_preset,
+        caption_position=caption_position,
+    )
+
+    safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", movie_name).strip("_") or "Movie"
+    out_name = output_filename or f"{safe_name}_Part{part}_{language.upper()}_Recap.mp4"
+    final_out = os.path.join(output_dir, out_name)
+
+    if progress_cb:
+        progress_cb(90, "Burning Telugu subtitles & mastering audio...")
+
+    use_bgm = bool(music_track and music_track != "none" and os.path.exists(music_track) and bgm_volume > 0.005)
+    escaped_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+
+    if use_bgm:
+        # Serious thriller BGM looped smoothly, ducked behind clear voiceover, fading out cleanly + burned ASS captions
+        fade_out_st = max(1.0, total_vo_dur - 1.5)
+        fc_mix = (
+            f"[0:v]ass='{escaped_ass}'[vout];"
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11,volume=1.35[vo];"
+            f"[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={bgm_volume:.3f},"
+            f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm];"
+            f"[vo][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+        )
+        cmd_final = [
+            "ffmpeg", "-y",
+            "-i", stitched_vid,
+            "-i", master_vo_wav,
+            "-stream_loop", "-1", "-i", music_track,
+            "-filter_complex", fc_mix,
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+            final_out,
+        ]
+    else:
+        cmd_final = [
+            "ffmpeg", "-y",
+            "-i", stitched_vid,
+            "-i", master_vo_wav,
+            "-vf", f"ass='{escaped_ass}'",
+            "-af", "dynaudnorm=f=150:g=11,volume=1.3",
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+            final_out,
+        ]
+
+    res_fin = subprocess.run(cmd_final, capture_output=True, text=True, check=False)
+    if res_fin.returncode != 0:
+        raise RuntimeError(f"Final recap mux failed: {res_fin.stderr[-500:]}")
+
+    final_dur = _ffprobe_duration(final_out)
+    elapsed = round(time.time() - t0_wall, 1)
+    if progress_cb:
+        progress_cb(100, f"Recap complete ({final_dur:.1f}s in {elapsed}s)")
+
+    return {
+        "output_path": final_out,
+        "duration": final_dur,
+        "beats_count": len(beats),
+        "title_card_hit": title_hit,
+        "elapsed_sec": elapsed,
+    }

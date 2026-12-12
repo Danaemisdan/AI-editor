@@ -11,8 +11,8 @@ android {
         applicationId = "com.slumart.fleetagent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "4.0"
+        versionCode = 12
+        versionName = "4.6"
     }
 
     signingConfigs {

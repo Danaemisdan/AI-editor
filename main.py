@@ -9,6 +9,17 @@ Integrates:
 
 import os
 import sys
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+try:
+    from video_editor.runtime_paths import configure_bundled_ai_environment
+    configure_bundled_ai_environment(ROOT_DIR)
+except Exception:
+    pass
+
 import yaml
 import json
 import argparse
@@ -122,26 +133,60 @@ def cmd_post(config: Dict[str, Any], args):
         print(f"{'✅' if ok else '❌'} {plat.capitalize()}: {'Posted' if ok else 'Failed'}")
 
 def cmd_web(config: Dict[str, Any], args):
-    """Launches the All-In-One Web Control Center."""
+    """Launches the CineCut AI Studio Web Server."""
     import uvicorn
     port = args.port or 8000
     print("=" * 65)
-    print(f"🚀 LAUNCHING SLUM ART STUDIO & FLEET MASTER WEB CONTROL CENTER")
+    print("LAUNCHING CINECUT AI STUDIO - TEMPLATE & MOVIE REVIEW ENGINE")
     print("=" * 65)
-    print(f"👉 Open in your browser: http://localhost:{port}/")
-    print(f"   • Tab 1: 🎬 Local AI Video Studio (Teach Style, Auto-Edit, 9:16 Player)")
-    print(f"   • Tab 2: 📱 1,000+ Phone Farm Fleet (IG, WhatsApp, X, LinkedIn, YouTube)")
+    print(f"Open in your browser: http://localhost:{port}/")
+    print("  - Multilingual Templates: Telugu, Hindi, Tamil & English")
+    print("  - Movie Review + Trolls: Auto Trailer Sync, BG Removal & 60s Cuts")
     print("=" * 65 + "\n")
     uvicorn.run("fleet_manager.server:app", host=args.host or "0.0.0.0", port=port, log_level="info")
 
+
+def cmd_admin(args):
+    """Launches the Isolated Owner Admin Console on its own dedicated port."""
+    import threading
+    import time
+    import webbrowser
+    import uvicorn
+    from fleet_manager.admin_licensing import get_current_admin_code_for_banner
+
+    port = args.port or 8002
+    code = get_current_admin_code_for_banner()
+    url = f"http://127.0.0.1:{port}/"
+    print("=" * 65)
+    print("CINECUT OWNER ADMIN CONSOLE (ISOLATED FROM STUDIO APP)")
+    print("=" * 65)
+    print(f"Admin URL:           {url}")
+    print(f"Single-Use 10-Digit: {code}")
+    print("(Code auto-rotates after every login; saved in logs/admin_current_code.txt)")
+    print("=" * 65 + "\n")
+
+    if not getattr(args, "no_browser", False):
+        def _open():
+            time.sleep(1.2)
+            webbrowser.open(url)
+        threading.Thread(target=_open, daemon=True).start()
+
+    uvicorn.run("fleet_manager.admin_server:app", host=args.host or "127.0.0.1", port=port, log_level="info")
+
 def main():
-    parser = argparse.ArgumentParser(description="Slum Art Viral Suite")
+    parser = argparse.ArgumentParser(description="CineCut AI Studio Suite")
     subparsers = parser.add_subparsers(dest="command", help="Command to run")
 
     # web ui
     p_web = subparsers.add_parser("web", help="Launch the All-in-One Web Control Center UI")
     p_web.add_argument("--port", "-p", type=int, default=8000, help="Port to run on (default 8000)")
     p_web.add_argument("--host", default="0.0.0.0", help="Host interface (default 0.0.0.0)")
+
+    # isolated owner admin console
+    p_adm = subparsers.add_parser("admin", help="Launch the standalone Owner Admin Console (separate from buyer app)")
+    p_adm.add_argument("--port", "-p", type=int, default=8002, help="Admin port to run on (default 8002)")
+    p_adm.add_argument("--host", default="127.0.0.1", help="Host interface (default 127.0.0.1)")
+    p_adm.add_argument("--no-browser", action="store_true", help="Do not auto-open browser")
 
     # learn style
     p_learn = subparsers.add_parser("learn", help="Teach AI a new editing style from reference video")
@@ -168,6 +213,8 @@ def main():
 
     if args.command == "web":
         cmd_web(config, args)
+    elif args.command == "admin":
+        cmd_admin(args)
     elif args.command == "learn":
         cmd_learn(config, args)
     elif args.command == "scout":
