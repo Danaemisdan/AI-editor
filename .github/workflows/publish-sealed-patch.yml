@@ -1,0 +1,53 @@
+name: Publish Sealed OTA Patch (Git Push Auto-Update)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '*.md'
+      - 'public/**'
+      - 'vercel.json'
+
+permissions:
+  contents: write
+
+jobs:
+  build-sealed-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cryptography for AES-256-GCM engine vault
+        run: pip install cryptography
+
+      - name: Build Sealed AES-256-GCM Patch (<1MB, Zero Source / Zero Templates)
+        run: |
+          python build_protected.py
+          python - <<'EOF'
+          import os, zipfile
+          with zipfile.ZipFile("CineCut-Sealed-Patch.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for rel in ("engine_core.bin", "boot_vault.pyc", "main.py", "config.yaml", "requirements.txt"):
+                  p = os.path.join("dist_protected", rel)
+                  if os.path.isfile(p):
+                      zf.write(p, arcname=os.path.join("CineCut-Studio", rel))
+              for fname in ("package.json", "main.js", "hardware_id.js", "splash.html", "launcher.py"):
+                  p = os.path.join("desktop_app", fname)
+                  if os.path.isfile(p):
+                      zf.write(p, arcname=os.path.join("CineCut-Studio", "desktop_app", fname))
+          print("Patch size:", os.path.getsize("CineCut-Sealed-Patch.zip"))
+          EOF
+
+      - name: Publish Sealed OTA Patch to sealed-patch-latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: sealed-patch-latest
+          name: CineCut Sealed OTA Patch
+          body: "commit:${{ github.sha }}"
+          files: CineCut-Sealed-Patch.zip
+          prerelease: true

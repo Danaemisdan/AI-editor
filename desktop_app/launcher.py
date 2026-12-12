@@ -130,13 +130,35 @@ def open_app_window(target_url: str) -> None:
     webbrowser.open(target_url)
 
 
+def _safe_replace_file(src_file: str, dst_file: str) -> None:
+    """Replaces target file cleanly even on Windows if an existing file handle was recently open."""
+    os.makedirs(os.path.dirname(os.path.abspath(dst_file)), exist_ok=True)
+    if os.path.exists(dst_file):
+        old_tmp = dst_file + ".old"
+        try:
+            if os.path.exists(old_tmp):
+                os.remove(old_tmp)
+        except OSError:
+            pass
+        try:
+            os.replace(dst_file, old_tmp)
+        except OSError:
+            pass
+    shutil.copy2(src_file, dst_file)
+    try:
+        if os.path.exists(dst_file + ".old"):
+            os.remove(dst_file + ".old")
+    except OSError:
+        pass
+
+
 def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, tag_val: str) -> None:
-    """Downloads zip/tar.gz update archive cleanly without touching buyer license/media folders."""
+    """Downloads sealed zip/tar.gz update cleanly, replacing engine_core.bin & runtime files without touching buyer data/models."""
     os.makedirs(os.path.join(ROOT, "temp"), exist_ok=True)
     ext = ".tar.gz" if dl_url.endswith(".tar.gz") else ".zip"
     pkg_tmp = os.path.join(ROOT, "temp", f"update_{tag_val[:18]}{ext}")
     req = urllib.request.Request(dl_url, headers={"User-Agent": "CineCut-Studio-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp, open(pkg_tmp, "wb") as out_fp:
+    with urllib.request.urlopen(req, timeout=45) as resp, open(pkg_tmp, "wb") as out_fp:
         shutil.copyfileobj(resp, out_fp)
     ext_dir = os.path.join(ROOT, "temp", f"update_stage_{tag_val[:18]}")
     shutil.rmtree(ext_dir, ignore_errors=True)
@@ -146,21 +168,42 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
     else:
         with zipfile.ZipFile(pkg_tmp, "r") as zf:
             zf.extractall(ext_dir)
+
     subdirs = [d for d in os.listdir(ext_dir) if os.path.isdir(os.path.join(ext_dir, d))]
     if os.path.isdir(os.path.join(ext_dir, "CineCut-Studio")):
         src_root = os.path.join(ext_dir, "CineCut-Studio")
-    elif len(subdirs) == 1 and os.path.exists(os.path.join(ext_dir, subdirs[0], "main.py")):
+    elif len(subdirs) == 1 and (
+        os.path.exists(os.path.join(ext_dir, subdirs[0], "engine_core.bin"))
+        or os.path.exists(os.path.join(ext_dir, subdirs[0], "main.py"))
+    ):
         src_root = os.path.join(ext_dir, subdirs[0])
     else:
         src_root = ext_dir
 
-    for rel in ("fleet_manager", "video_editor", "desktop_app", "main.py"):
+    # Replace sealed AES-256-GCM binary, bootstrap, UI/runtime dirs (preserve buyer data/, media/, assets/models/)
+    for rel in ("engine_core.bin", "boot_vault.pyc", "main.py", "desktop_app", "styles", "config.yaml", "requirements.txt", "fleet_manager", "video_editor"):
         s = os.path.join(src_root, rel)
         d = os.path.join(ROOT, rel)
         if os.path.isdir(s):
-            shutil.copytree(s, d, dirs_exist_ok=True)
+            for base, _, files in os.walk(s):
+                for fn in files:
+                    sf = os.path.join(base, fn)
+                    rel_sub = os.path.relpath(sf, s)
+                    # Preserve user's local server/repo config overrides if config.json already configured
+                    if rel == "desktop_app" and rel_sub == "config.json" and os.path.exists(d_sub := os.path.join(d, rel_sub)):
+                        continue
+                    _safe_replace_file(sf, os.path.join(d, rel_sub))
         elif os.path.isfile(s):
-            shutil.copy2(s, d)
+            _safe_replace_file(s, d)
+
+    # Prune any old .old cleanup files safely
+    for old_f in os.listdir(ROOT):
+        if old_f.endswith(".old"):
+            try:
+                os.remove(os.path.join(ROOT, old_f))
+            except OSError:
+                pass
+
     cfg[tag_key] = tag_val
     with open(cfg_path, "w", encoding="utf-8") as fp:
         json.dump(cfg, fp, indent=2)
@@ -169,11 +212,11 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
         os.remove(pkg_tmp)
     except OSError:
         pass
-    print(f"[CineCut Auto-Update] Applied update ({tag_key}={tag_val}) cleanly!")
+    print(f"[CineCut Auto-Update] Replaced runtime files cleanly ({tag_key}={tag_val})!")
 
 
 def check_and_apply_auto_update() -> None:
-    """Checks GitHub pushes/releases & /api/app/latest on every app restart."""
+    """Checks sealed GitHub patches, full OS releases, & /api/app/latest on every app restart."""
     cfg_path = os.path.join(ROOT, "desktop_app", "config.json")
     if not os.path.exists(cfg_path):
         return
@@ -187,7 +230,6 @@ def check_and_apply_auto_update() -> None:
     local_ver = str(cfg.get("version") or "1.0.0").strip()
     local_sha = str(cfg.get("commit_sha") or "").strip()
     gh_repo = str(cfg.get("github_repo") or "").strip().strip("/")
-    gh_branch = str(cfg.get("github_branch") or "main").strip() or "main"
     os_key = "macos" if sys.platform == "darwin" else ("windows" if sys.platform.startswith("win") else "linux")
 
     # 1. Query hosted manifest if online (fail-open if Admin server is down)
@@ -198,40 +240,45 @@ def check_and_apply_auto_update() -> None:
                 meta = json.loads(resp.read().decode("utf-8"))
             if meta.get("github_repo"):
                 gh_repo = str(meta["github_repo"]).strip().strip("/")
-            if meta.get("github_branch"):
-                gh_branch = str(meta["github_branch"]).strip()
         except Exception:
             pass
 
-    # 2. Automatic GitHub Sync (works on GitHub Releases OR direct `git push` even if Admin is down!)
+    # 2. Automatic GitHub Release & Sealed Patch Sync (Mac, Windows & Linux!)
     if gh_repo and "/" in gh_repo:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+        # 2A. Check versioned full releases (v1.0.1+)
         try:
             rel_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/latest", headers=headers)
             with urllib.request.urlopen(rel_req, timeout=4.5) as resp:
                 rel_data = json.loads(resp.read().decode("utf-8"))
-            tag = str(rel_data.get("tag_name") or "").lstrip("v").strip()
-            if tag and tag != local_ver.lstrip("v"):
+            raw_tag = str(rel_data.get("tag_name") or "").strip()
+            tag = raw_tag.lstrip("v")
+            if raw_tag != "sealed-patch-latest" and tag and tag != local_ver.lstrip("v"):
                 want = f"CineCut-Studio-{os_key}"
                 dl_asset = next((a.get("browser_download_url") for a in (rel_data.get("assets") or []) if want.lower() in str(a.get("name") or "").lower()), None)
-                dl_url = dl_asset or rel_data.get("zipball_url")
-                if dl_url:
-                    _apply_archive_update(dl_url, cfg, cfg_path, "version", tag)
+                if dl_asset:
+                    _apply_archive_update(dl_asset, cfg, cfg_path, "version", tag)
                     return
         except Exception:
             pass
 
+        # 2B. Check <1MB sealed AES-256-GCM patch automatically published on `git push`
         try:
-            sha_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/commits/{gh_branch}", headers=headers)
-            with urllib.request.urlopen(sha_req, timeout=4.5) as resp:
-                c_data = json.loads(resp.read().decode("utf-8"))
-            remote_sha = str(c_data.get("sha") or "").strip()
-            if remote_sha and remote_sha != local_sha:
-                zip_url = f"https://api.github.com/repos/{gh_repo}/zipball/{gh_branch}"
-                _apply_archive_update(zip_url, cfg, cfg_path, "commit_sha", remote_sha)
+            p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
+            with urllib.request.urlopen(p_req, timeout=4.5) as resp:
+                p_data = json.loads(resp.read().decode("utf-8"))
+            remote_sha = str(p_data.get("body") or p_data.get("target_commitish") or p_data.get("published_at") or "").strip()
+            if remote_sha.startswith("commit:"):
+                remote_sha = remote_sha.split("commit:", 1)[1].strip().splitlines()[0].strip()
+            patch_asset = next(
+                (a.get("browser_download_url") for a in (p_data.get("assets") or []) if "sealed-patch" in str(a.get("name") or "").lower()),
+                None,
+            )
+            if patch_asset and remote_sha and remote_sha != local_sha:
+                _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", remote_sha)
                 return
         except Exception as exc:
-            print(f"[CineCut Auto-Update] GitHub check skipped: {exc}")
+            print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
 
     # 3. Fallback to manual Release URL if configured in Admin
     remote_ver = str(meta.get("version") or "").strip()
