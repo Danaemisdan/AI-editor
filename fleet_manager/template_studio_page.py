@@ -1,10 +1,9 @@
 """
-CineCut Studio — Monochrome 21st.dev 3-Step Editor (`/studio`)
+CineCut Studio — Monochrome 21st.dev Left-Sidebar Editor (`/studio`)
 Features:
-  1. Startup Splash Screen -> Strict Hardware License & 10-Digit PIN Access Gate
-  2. Step 1: Select Template (Serious Movie Recap OR Troll Movie Review) + Explanation
-  3. Step 2: Dynamic Clips & Template Options (changes automatically per chosen template!)
-  4. Step 3: Captions, Customisation & Live Preview on Video -> Render
+  1. Startup Splash Screen -> Customer Name & Certificate Key Sign-In Gate
+  2. Left Sidebar: Create Video | Template Store | Account | Settings | Sign Out
+  3. Create Video: Step 1 (Select Template) -> Step 2 (Clips & Dynamic Options) -> Step 3 (Captions & Export)
 """
 
 
@@ -86,13 +85,38 @@ def get_template_studio_html() -> str:
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
     .nav-right { display: flex; align-items: center; gap: 8px; }
 
-    /* Studio App Grid (Hidden until verified) */
-    #studioShell { display: none; }
+    /* Studio App Layout with Left Sidebar (Hidden until verified) */
+    #studioShell { display: none; min-height: 100vh; }
+    .app-layout { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
+    .sidebar {
+      background: var(--surface); border-right: 1px solid var(--border);
+      padding: 20px 14px; display: flex; flex-direction: column; justify-content: space-between;
+      position: sticky; top: 0; height: 100vh;
+    }
+    .side-nav { display: flex; flex-direction: column; gap: 4px; margin-top: 22px; }
+    .side-btn {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-radius: 8px; border: 1px solid transparent;
+      background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 500;
+      cursor: pointer; text-align: left; font-family: inherit; transition: 0.15s background, 0.15s color, 0.15s border-color;
+    }
+    .side-btn:hover { color: var(--text); background: var(--surface-2); }
+    .side-btn.active { color: var(--text); background: var(--surface-2); border-color: var(--border); font-weight: 600; }
+    .side-foot { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .app-main { padding: 24px 28px; min-width: 0; }
+    .view-pane { display: none; max-width: 1260px; margin: 0 auto; }
+    .view-pane.active { display: block; }
     .workspace {
-      max-width: 1340px; margin: 0 auto; padding: 24px;
       display: grid; grid-template-columns: 1.25fr 0.85fr; gap: 22px; align-items: start;
     }
-    @media (max-width: 980px) { .workspace { grid-template-columns: 1fr; } }
+    .store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; margin-top: 16px; }
+    @media (max-width: 980px) {
+      .app-layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .side-nav { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
+      .side-btn { width: auto; }
+      .workspace { grid-template-columns: 1fr; }
+    }
 
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px;
@@ -195,19 +219,19 @@ def get_template_studio_html() -> str:
     <div class="gate-card" style="text-align:center;">
       <div class="mark mark-lg">CC</div>
       <h1 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:6px;">CineCut Studio</h1>
-      <p style="font-size:13px; color:var(--muted);">Verifying device hardware fingerprint &amp; license...</p>
+      <p style="font-size:13px; color:var(--muted);">Loading CineCut 3B AI workspace...</p>
       <div class="splash-bar"><div class="splash-fill"></div></div>
     </div>
   </div>
 
-  <!-- STAGE 0B: MANDATORY AUTH ACCESS GATE (CANNOT ACCESS STUDIO DIRECTLY) -->
+  <!-- STAGE 0B: CERTIFICATE / LICENSE SIGN-IN GATE -->
   <div class="gate-overlay" id="authGate" style="display:none;">
     <div class="gate-card">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
         <div class="mark">CC</div>
         <div>
-          <div style="font-size:15px; font-weight:600;">Studio Access Locked</div>
-          <div style="font-size:12px; color:var(--muted);">Hardware-Bound Verification Required</div>
+          <div style="font-size:15px; font-weight:600;">Sign in to CineCut Studio</div>
+          <div style="font-size:12px; color:var(--muted);">Enter your Name &amp; Certificate Key</div>
         </div>
       </div>
       <div class="field" style="margin-bottom:12px;">
@@ -215,33 +239,60 @@ def get_template_studio_html() -> str:
         <input id="gateName" class="input" type="text" placeholder="Enter your full name" />
       </div>
       <div class="field" style="margin-bottom:16px;">
-        <label for="gateKey">License Key (<code>CCUT-...</code>) or 10-Digit PIN</label>
+        <label for="gateKey">Certificate Key (<code>CCUT-...</code>) or 10-Digit Code</label>
         <input id="gateKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX or 10-digit code" style="font-family:monospace;" />
       </div>
-      <button class="btn btn-primary" style="width:100%;" onclick="submitGateLogin()">Verify &amp; Enter Studio</button>
+      <button class="btn btn-primary" style="width:100%;" onclick="submitGateLogin()">Continue to Studio</button>
       <div id="gateErr" style="margin-top:12px; font-size:12.5px; color:var(--red);"></div>
       <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted);">
-        <span>Need credentials?</span>
-        <a href="/" style="text-decoration:underline;">Buy License on Store</a>
+        <span>Need a certificate?</span>
+        <a href="/" style="text-decoration:underline;">Browse Template Store</a>
       </div>
     </div>
   </div>
 
-  <!-- STUDIO SHELL (REVEALED ONLY AFTER LICENSE VERIFICATION) -->
+  <!-- STUDIO SHELL (REVEALED AFTER CERTIFICATE ACTIVATION) -->
   <div id="studioShell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="mark">CC</div>
-        <span>CineCut Studio</span>
-      </div>
-      <div class="nav-right">
-        <span class="badge" id="licOwnerBadge">Licensed</span>
-        <a href="/" class="btn btn-sm">Website</a>
-        <button class="btn btn-sm" onclick="logoutStudio()">Sign Out</button>
-      </div>
-    </header>
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div>
+          <div class="brand">
+            <div class="mark">CC</div>
+            <div>
+              <div style="font-size:14.5px; font-weight:600; line-height:1.15;">CineCut Studio</div>
+              <div style="font-size:11px; color:var(--dim);">CineCut 3B AI</div>
+            </div>
+          </div>
 
-    <main class="workspace">
+          <nav class="side-nav" aria-label="Studio Navigation">
+            <button type="button" class="side-btn active" id="navCreate" onclick="goView('create')">
+              <span>Create Video</span>
+            </button>
+            <button type="button" class="side-btn" id="navStore" onclick="goView('store')">
+              <span>Template Store</span>
+            </button>
+            <button type="button" class="side-btn" id="navAccount" onclick="goView('account')">
+              <span>Account</span>
+            </button>
+            <button type="button" class="side-btn" id="navSettings" onclick="goView('settings')">
+              <span>Settings</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="side-foot">
+          <div style="padding:8px 10px; border-radius:8px; background:var(--bg); border:1px solid var(--border);">
+            <div style="font-size:10.5px; text-transform:uppercase; letter-spacing:0.06em; color:var(--dim);">Active Account</div>
+            <div id="licOwnerBadge" style="font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">Creator</div>
+          </div>
+          <button type="button" class="btn btn-sm" style="width:100%;" onclick="logoutStudio()">Sign Out</button>
+        </div>
+      </aside>
+
+      <div class="app-main">
+        <!-- VIEW 1: CREATE VIDEO WORKBENCH -->
+        <div class="view-pane active" id="viewCreate">
+          <main class="workspace">
       <!-- LEFT: CLEAN TEMPLATE-FIRST 3-STEP WORKBENCH -->
       <section class="card">
         <div class="stepper">
@@ -491,7 +542,108 @@ def get_template_studio_html() -> str:
 
         <div id="outputsBox"></div>
       </aside>
-    </main>
+          </main>
+        </div>
+
+        <!-- VIEW 2: IN-APP TEMPLATE STORE -->
+        <div class="view-pane" id="viewStore">
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:14px; flex-wrap:wrap; margin-bottom:18px;">
+            <div>
+              <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Template Store</h2>
+              <p style="font-size:13px; color:var(--muted); margin-top:2px;">Browse creator workflow packs and unlock new templates directly inside CineCut Studio.</p>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input id="storeSearch" class="input" type="text" placeholder="Search templates..." style="width:210px;" oninput="renderStoreCatalog()" />
+              <select id="storeCur" style="width:100px;" onchange="renderStoreCatalog()">
+                <option value="USD">USD ($)</option>
+                <option value="INR">INR (&#8377;)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:18px; padding:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:13.5px; font-weight:600;">Unlock Pack with a Certificate Key</div>
+                <div style="font-size:12px; color:var(--muted);">Purchased a new pack? Enter your certificate key to add it to your Studio immediately.</div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <input id="storeRedeemKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX" style="width:240px; font-family:monospace;" />
+                <button type="button" class="btn btn-primary btn-sm" onclick="redeemCertificateInStore()">Apply Certificate</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="store-grid" id="inAppStoreGrid"></div>
+        </div>
+
+        <!-- VIEW 3: ACCOUNT -->
+        <div class="view-pane" id="viewAccount">
+          <div style="margin-bottom:18px;">
+            <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Account</h2>
+            <p style="font-size:13px; color:var(--muted); margin-top:2px;">Manage your CineCut Studio profile, active certificate, and unlocked templates.</p>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <div style="font-size:14px; font-weight:600; margin-bottom:12px;">Certificate Details</div>
+              <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+                <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:8px;">
+                  <span style="color:var(--muted);">Customer Name</span>
+                  <strong id="accNameVal">-</strong>
+                </div>
+                <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:8px;">
+                  <span style="color:var(--muted);">Certificate Key</span>
+                  <code id="accKeyVal">-</code>
+                </div>
+                <div style="display:flex; justify-content:space-between;">
+                  <span style="color:var(--muted);">Status</span>
+                  <span style="color:var(--green); font-weight:600;">Active</span>
+                </div>
+              </div>
+              <div style="margin-top:16px; display:flex; gap:8px;">
+                <button type="button" class="btn btn-sm" onclick="goView('store')">Buy More Templates</button>
+                <button type="button" class="btn btn-sm" onclick="logoutStudio()">Sign Out</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div style="font-size:14px; font-weight:600; margin-bottom:12px;">Your Unlocked Templates</div>
+              <div id="accTemplatesList" style="display:flex; flex-direction:column; gap:8px; font-size:13px; color:var(--muted);">
+                Loading unlocked templates...
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 4: SETTINGS -->
+        <div class="view-pane" id="viewSettings">
+          <div style="margin-bottom:18px;">
+            <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Settings</h2>
+            <p style="font-size:13px; color:var(--muted); margin-top:2px;">Studio runtime configuration, app version, and output preferences.</p>
+          </div>
+          <div class="card" style="max-width:680px;">
+            <div style="display:flex; flex-direction:column; gap:12px; font-size:13px;">
+              <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+                <span style="color:var(--muted);">Installed Version</span>
+                <strong id="setAppVersion">1.0.0</strong>
+              </div>
+              <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+                <span style="color:var(--muted);">AI Engine</span>
+                <strong>CineCut 3B Offline Suite</strong>
+              </div>
+              <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+                <span style="color:var(--muted);">Automatic Updates</span>
+                <span>Enabled automatically on restart</span>
+              </div>
+              <div style="display:flex; justify-content:space-between;">
+                <span style="color:var(--muted);">Exports Directory</span>
+                <code>output/</code>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -501,6 +653,8 @@ def get_template_studio_html() -> str:
     let selectedClips = new Set();
     let templates = [];
     let activeTplId = null;
+    let storeCatalog = [];
+    let activeLicInfo = {};
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -574,16 +728,30 @@ def get_template_studio_html() -> str:
         return;
       }
       errEl.textContent = '';
-      await enterStudio({ account_name: name, license_key: data.order_id });
+      await enterStudio({ account_name: name, license_key: data.order_id || key });
       document.getElementById('authGate').style.display = 'none';
     }
 
+    function goView(view) {
+      const map = { create: 'viewCreate', store: 'viewStore', account: 'viewAccount', settings: 'viewSettings' };
+      const navMap = { create: 'navCreate', store: 'navStore', account: 'navAccount', settings: 'navSettings' };
+      Object.entries(map).forEach(([k, id]) => {
+        document.getElementById(id).classList.toggle('active', k === view);
+        document.getElementById(navMap[k]).classList.toggle('active', k === view);
+      });
+      if (view === 'store' && !storeCatalog.length) loadStoreCatalog();
+      if (view === 'account') renderAccountPanel();
+      if (view === 'settings') loadSettingsInfo();
+    }
+
     async function enterStudio(licInfo) {
+      activeLicInfo = licInfo || {};
       document.getElementById('studioShell').style.display = 'block';
       if (licInfo && (licInfo.account_name || licInfo.license_key)) {
-        document.getElementById('licOwnerBadge').textContent = `Licensed: ${licInfo.account_name || licInfo.license_key}`;
+        document.getElementById('licOwnerBadge').textContent = licInfo.account_name || licInfo.license_key;
       }
-      await Promise.all([loadClips(), loadTemplates()]);
+      renderAccountPanel();
+      await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog()]);
       if (!window._hbTimer) {
         window._hbTimer = setInterval(async () => {
           try {
@@ -597,11 +765,114 @@ def get_template_studio_html() -> str:
               const d = await r.json();
               document.getElementById('studioShell').style.display = 'none';
               document.getElementById('authGate').style.display = 'grid';
-              document.getElementById('gateErr').textContent = d.detail || 'License revoked or blocked.';
+              document.getElementById('gateErr').textContent = d.detail || 'Session ended. Please re-enter your certificate.';
             }
           } catch (_) {}
         }, 60000);
       }
+    }
+
+    function renderAccountPanel() {
+      document.getElementById('accNameVal').textContent = activeLicInfo.account_name || 'Creator';
+      document.getElementById('accKeyVal').textContent = activeLicInfo.license_key || '-';
+      const list = document.getElementById('accTemplatesList');
+      if (!templates.length) {
+        list.innerHTML = '<div>No unlocked templates loaded yet. Visit the Template Store to add packs.</div>';
+        return;
+      }
+      list.innerHTML = templates.map(t => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+          <span style="color:var(--text); font-weight:500;">${t.name}</span>
+          <button type="button" class="btn btn-sm" onclick="selectTpl('${t.id}'); goView('create'); goStep(1);">Open</button>
+        </div>
+      `).join('');
+    }
+
+    async function loadStoreCatalog() {
+      try {
+        const res = await fetch('/api/store/catalog');
+        const data = await res.json();
+        storeCatalog = data.products || [];
+        renderStoreCatalog();
+      } catch (_) {}
+    }
+
+    function renderStoreCatalog() {
+      const grid = document.getElementById('inAppStoreGrid');
+      if (!grid) return;
+      const q = (document.getElementById('storeSearch').value || '').trim().toLowerCase();
+      const cur = document.getElementById('storeCur').value || 'USD';
+      const unlockedIds = new Set(templates.map(t => t.id));
+      const items = storeCatalog.filter(p => !q || (p.name + ' ' + p.tagline).toLowerCase().includes(q));
+      grid.innerHTML = items.map(p => {
+        const owned = (p.template_ids || []).every(id => unlockedIds.has(id));
+        const price = cur === 'INR' ? ('&#8377;' + p.price_inr) : ('$' + p.price_usd);
+        return `
+          <div class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:14px;">
+            <div>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span class="badge">${p.badge}</span>
+                ${owned ? '<span class="badge" style="color:var(--green); border-color:var(--green);">Unlocked</span>' : ''}
+              </div>
+              <h3 style="font-size:16px; font-weight:600; margin-bottom:5px;">${p.name}</h3>
+              <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">${p.tagline}</p>
+              <div style="font-size:24px; font-weight:700;">${price}</div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              ${owned
+                ? `<button type="button" class="btn" style="width:100%;" onclick="goView('create')">Use in Studio</button>`
+                : `<button type="button" class="btn btn-primary" style="width:100%;" onclick="buyTemplateInApp('${p.id}')">Purchase &amp; Unlock</button>`
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function buyTemplateInApp(productId) {
+      const cur = document.getElementById('storeCur').value || 'USD';
+      const buyerName = activeLicInfo.account_name || 'Creator';
+      const email = prompt('Enter email to receive your certificate receipt:', 'creator@cinecut.app');
+      if (!email) return;
+      showToast('Completing purchase...');
+      const res = await fetch('/api/store/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ product_ids: [productId], buyer_name: buyerName, buyer_email: email, currency: cur })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.order) { showToast(data.detail || 'Purchase failed'); return; }
+      const newKey = data.order.license_key;
+      document.getElementById('storeRedeemKey').value = newKey;
+      await redeemCertificateInStore(newKey);
+      showToast('Unlocked! Certificate: ' + newKey);
+    }
+
+    async function redeemCertificateInStore(forcedKey) {
+      const key = (forcedKey || document.getElementById('storeRedeemKey').value || '').trim();
+      const name = activeLicInfo.account_name || document.getElementById('gateName').value.trim() || 'Creator';
+      if (!key) { showToast('Enter a certificate key first.'); return; }
+      const fp = await getClientFingerprint();
+      const res = await fetch('/api/license/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
+        body: JSON.stringify({ name, license_key: key, fingerprint: fp, hostname: navigator.platform || 'Desktop Browser', os_platform: navigator.platform || 'Browser' })
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(data.detail || 'Could not apply certificate'); return; }
+      activeLicInfo = { account_name: name, license_key: data.order_id || key };
+      await loadTemplates();
+      renderStoreCatalog();
+      renderAccountPanel();
+      showToast('Templates updated from certificate!');
+    }
+
+    async function loadSettingsInfo() {
+      try {
+        const res = await fetch('/api/app/latest');
+        const data = await res.json();
+        if (data.version) document.getElementById('setAppVersion').textContent = data.version;
+      } catch (_) {}
     }
 
     async function logoutStudio() {
@@ -667,6 +938,8 @@ def get_template_studio_html() -> str:
         activeTplId = templates[0].id;
       }
       renderTemplates();
+      renderAccountPanel();
+      renderStoreCatalog();
     }
 
     function renderTemplates() {
