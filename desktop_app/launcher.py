@@ -506,26 +506,20 @@ def check_and_apply_auto_update() -> bool:
         except Exception:
             pass
 
-    # 2. Automatic GitHub Release & Sealed Patch Sync (Mac, Windows & Linux!)
+    # Clean up any stale interrupted update archives from temp/
+    try:
+        tdir = os.path.join(ROOT, "temp")
+        if os.path.isdir(tdir):
+            for fn in os.listdir(tdir):
+                if fn.startswith(("update_", "update_stage_")):
+                    tp = os.path.join(tdir, fn)
+                    shutil.rmtree(tp, ignore_errors=True) if os.path.isdir(tp) else os.remove(tp)
+    except OSError:
+        pass
+
+    # Automatic <1MB Sealed Patch Sync (Mac, Windows & Linux — instant startup, never blocks on 2GB installers!)
     if gh_repo and "/" in gh_repo:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
-        # 2A. Check versioned full releases (v1.0.1+)
-        try:
-            rel_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/latest", headers=headers)
-            with urllib.request.urlopen(rel_req, timeout=4.5) as resp:
-                rel_data = json.loads(resp.read().decode("utf-8"))
-            raw_tag = str(rel_data.get("tag_name") or "").strip()
-            tag = raw_tag.lstrip("v")
-            if raw_tag != "sealed-patch-latest" and tag and tag != local_ver.lstrip("v"):
-                want = f"CineCut-Studio-{os_key}"
-                dl_asset = next((a.get("browser_download_url") for a in (rel_data.get("assets") or []) if want.lower() in str(a.get("name") or "").lower()), None)
-                if dl_asset:
-                    _apply_archive_update(dl_asset, cfg, cfg_path, "version", tag)
-                    return True
-        except Exception:
-            pass
-
-        # 2B. Check <1MB sealed AES-256-GCM patch automatically published on `git push`
         try:
             p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
             with urllib.request.urlopen(p_req, timeout=4.5) as resp:
@@ -543,15 +537,15 @@ def check_and_apply_auto_update() -> bool:
         except Exception as exc:
             print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
 
-    # 3. Fallback to manual Release URL if configured in Admin
+    # Keep version string synced cleanly from hosted manifest metadata without re-downloading 2GB installers
     remote_ver = str(meta.get("version") or "").strip()
-    dl_url = str((meta.get("download_urls") or {}).get(os_key) or "").strip()
-    if remote_ver and remote_ver != local_ver and dl_url.startswith(("http://", "https://")):
+    if remote_ver and remote_ver != local_ver:
         try:
-            _apply_archive_update(dl_url, cfg, cfg_path, "version", remote_ver)
-            return True
-        except Exception as exc:
-            print(f"[CineCut Auto-Update] Fallback update skipped: {exc}")
+            cfg["version"] = remote_ver
+            with open(cfg_path, "w", encoding="utf-8") as fp:
+                json.dump(cfg, fp, indent=2)
+        except Exception:
+            pass
     return False
 
 

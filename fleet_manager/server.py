@@ -2754,7 +2754,7 @@ async def api_app_update_status(force: int = 0):
         remote_sha, remote_ver = await asyncio.to_thread(_fetch_gh)
 
     sha_diff = bool(remote_sha and remote_sha != local_sha)
-    ver_diff = bool(remote_ver and local_ver and remote_ver != local_ver)
+    ver_diff = bool(not remote_sha and remote_ver and local_ver and remote_ver != local_ver)
     real_desktop = bool(os.environ.get("CINECUT_BUYER_APP") == "1" or os.path.exists(os.path.abspath("engine_core.bin")))
     avail = bool((real_desktop or force) and (sha_diff or ver_diff))
     out = {
