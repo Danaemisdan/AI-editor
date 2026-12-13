@@ -17,15 +17,26 @@ def stamp_commit(config_path: str, sha: str) -> None:
 
 def install_win_embed_deps(py_exe: str, req_file: str) -> None:
     subprocess.check_call([py_exe, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
-    torch_idx = ["--extra-index-url", "https://download.pytorch.org/whl/cpu"]
+    # Install strict CPU-only PyTorch/torchvision first so PyPI CUDA wheels (~2.5 GB) are never pulled
+    subprocess.check_call([
+        py_exe, "-m", "pip", "install", "--no-cache-dir", "--no-warn-script-location",
+        "--index-url", "https://download.pytorch.org/whl/cpu", "torch", "torchvision",
+    ])
     llama_idx = ["--extra-index-url", "https://abetlen.github.io/llama-cpp-python/whl/cpu"]
     lines = [
         ln.split("#", 1)[0].strip()
         for ln in open(req_file, "r", encoding="utf-8").read().splitlines()
     ]
-    core = [ln.split(";")[0].strip() for ln in lines if ln and "llama-cpp-python" not in ln and "mlx-lm" not in ln]
+    core = [
+        ln.split(";")[0].strip()
+        for ln in lines
+        if ln and "llama-cpp-python" not in ln and "mlx-lm" not in ln and not ln.lower().startswith("torch")
+    ]
     if core:
-        subprocess.check_call([py_exe, "-m", "pip", "install", "--no-cache-dir", "--no-warn-script-location", *torch_idx, *core])
+        subprocess.check_call([
+            py_exe, "-m", "pip", "install", "--no-cache-dir", "--no-warn-script-location",
+            "--upgrade-strategy", "only-if-needed", *core,
+        ])
     # Install prebuilt binary wheel of llama-cpp-python cleanly (skip source build if unavailable)
     res = subprocess.run([py_exe, "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", *llama_idx, "llama-cpp-python"])
     if res.returncode != 0:
