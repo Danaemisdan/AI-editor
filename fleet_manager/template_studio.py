@@ -115,8 +115,49 @@ UNLOCKABLE_TEMPLATES: Dict[str, Dict[str, Any]] = {
     t["id"]: dict(t) for t in DEFAULT_TEMPLATES
 }
 
-# Active in-memory batch jobs store
+# Active in-memory batch jobs & live pause/cancel control states
 STUDIO_JOBS: Dict[str, Dict[str, Any]] = {}
+STUDIO_JOB_CONTROLS: Dict[str, str] = {}
+
+
+def set_studio_job_control(job_id: str, action: str) -> str:
+    act = str(action or "resume").strip().lower()
+    if act in ("pause", "paused"):
+        STUDIO_JOB_CONTROLS[job_id] = "paused"
+    elif act in ("stop", "cancel", "cancelled"):
+        STUDIO_JOB_CONTROLS[job_id] = "cancelled"
+    else:
+        STUDIO_JOB_CONTROLS[job_id] = "running"
+    job = STUDIO_JOBS.get(job_id)
+    if job and job.get("status") not in ("completed", "failed", "cancelled"):
+        if STUDIO_JOB_CONTROLS[job_id] == "paused":
+            job["status"] = "paused"
+            if not str(job.get("current_step", "")).startswith("Paused"):
+                job["current_step"] = f"Paused — {job.get('current_step') or 'waiting to resume'}"
+        elif STUDIO_JOB_CONTROLS[job_id] == "cancelled":
+            job["status"] = "cancelled"
+            job["current_step"] = "Render stopped by user."
+            for v in job.get("variations") or []:
+                if v.get("status") not in ("completed",):
+                    v["status"] = "cancelled"
+                    v["error"] = "Cancelled by user."
+        else:
+            job["status"] = "running"
+            cs = str(job.get("current_step") or "")
+            if cs.startswith("Paused — "):
+                job["current_step"] = cs[9:]
+    return STUDIO_JOB_CONTROLS[job_id]
+
+
+def check_job_control_sync(job_id: str) -> str:
+    while True:
+        st = STUDIO_JOB_CONTROLS.get(job_id, "running")
+        if st == "cancelled":
+            return "cancelled"
+        if st == "paused":
+            time.sleep(0.45)
+            continue
+        return "running"
 
 
 def resolve_aspect_dimensions(aspect_ratio: Optional[str]) -> Tuple[int, int]:
@@ -264,7 +305,7 @@ def _sanitize_template_payload(payload: Dict[str, Any], existing: Optional[Dict[
         "caption_position": str(payload.get("caption_position", base.get("caption_position", "smart"))).strip().lower(),
         "caption_mode": str(payload.get("caption_mode", base.get("caption_mode", "speech_only"))).strip().lower(),
         "pacing_mode": str(payload.get("pacing_mode", base.get("pacing_mode", "balanced"))).strip().lower(),
-        "target_duration": max(6, min(600, int(payload.get("target_duration", base.get("target_duration", 24)) or 24))),
+        "target_duration": max(6, min(14400, int(payload.get("target_duration", base.get("target_duration", 24)) or 24))),
         "video_mood": str(payload.get("video_mood", base.get("video_mood", "Cinematic Story"))).strip()[:60],
         "music_preference": str(payload.get("music_preference", base.get("music_preference", "auto_match"))).strip(),
         "music_track": str(payload.get("music_track", base.get("music_track", "auto_smart"))).strip(),
@@ -575,21 +616,31 @@ async def run_batch_variation_job(
     from video_editor.editor_pipeline import VideoEditorPipeline
     from video_editor.multi_clip_composer import MultiClipComposer
     from video_editor.title_credits_renderer import render_title_card_mp4, render_end_credits_mp4
+    from video_editor.low_spec_optimizer import HardwareOptimizer
     from main import load_config
 
+    HardwareOptimizer.apply_runtime_memory_caps()
     job = STUDIO_JOBS[job_id]
+    STUDIO_JOB_CONTROLS.setdefault(job_id, "running")
     job["status"] = "running"
     total = max(1, len(variation_configs))
     config = load_config()
 
     for idx, vcfg in enumerate(variation_configs):
+        if check_job_control_sync(job_id) == "cancelled":
+            job["status"] = "cancelled"
+            job["current_step"] = "Render cancelled by user."
+            return
         var_rec = job["variations"][idx]
         var_rec["status"] = "rendering"
         job["current_step"] = f"Rendering {vcfg['label']} ({idx + 1}/{total})..."
-        job["progress_pct"] = int((idx / total) * 100)
+        job["progress_pct"] = max(int(job.get("progress_pct") or 0), int((idx / total) * 100))
 
         temp_to_clean: List[str] = []
         try:
+            def _ctrl_poll() -> str:
+                return STUDIO_JOB_CONTROLS.get(job_id, "running")
+
             if vcfg.get("template_type") == "movie_review":
                 from video_editor.llm_director import LLMDirector
                 from video_editor.movie_review_director import render_movie_review_short
@@ -656,6 +707,8 @@ async def run_batch_variation_job(
                     progress_cb=_mr_progress,
                     target_duration=float(vcfg.get("target_duration") or 60.0),
                 )
+                if _ctrl_poll() == "cancelled":
+                    raise RuntimeError("Render cancelled by user.")
                 rendered_file = os.path.basename(mr_res["video_path"])
                 var_rec.update({
                     "status": "completed",
@@ -736,6 +789,7 @@ async def run_batch_variation_job(
                     progress_cb=_rc_progress,
                     narrator_mode=narr_mode,
                     announcer_media_path=announcer_path,
+                    control_cb=_ctrl_poll,
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
                 var_rec.update({
@@ -971,10 +1025,18 @@ async def run_batch_variation_job(
             })
             job["completed_variations"] += 1
         except Exception as exc:
-            logger.error("Template batch variation %s failed: %s", idx + 1, exc, exc_info=True)
-            var_rec["status"] = "failed"
-            var_rec["error"] = str(exc)
+            msg_low = str(exc).lower()
+            is_cancel = ("cancelled" in msg_low) or (STUDIO_JOB_CONTROLS.get(job_id) == "cancelled")
+            if is_cancel:
+                logger.info("Template batch variation %s cancelled by user.", idx + 1)
+                var_rec["status"] = "cancelled"
+                var_rec["error"] = "Cancelled by user."
+            else:
+                logger.error("Template batch variation %s failed: %s", idx + 1, exc, exc_info=True)
+                var_rec["status"] = "failed"
+                var_rec["error"] = str(exc)
         finally:
+            HardwareOptimizer.release_memory()
             for tp in temp_to_clean:
                 if tp and os.path.exists(tp):
                     try:
@@ -983,11 +1045,20 @@ async def run_batch_variation_job(
                         pass
 
     completed = job["completed_variations"]
-    if completed == total:
+    if STUDIO_JOB_CONTROLS.get(job_id) == "cancelled":
+        job["status"] = "cancelled"
+        job["current_step"] = "Render cancelled."
+    elif completed == total:
         job["status"] = "completed"
+        job["progress_pct"] = 100
+        job["current_step"] = f"Finished {completed}/{total} variations."
     elif completed > 0:
         job["status"] = "partial"
+        job["progress_pct"] = 100
+        job["current_step"] = f"Finished {completed}/{total} variations."
     else:
         job["status"] = "failed"
-    job["progress_pct"] = 100
-    job["current_step"] = f"Finished {completed}/{total} variations."
+        job["progress_pct"] = 100
+        err_msg = next((v.get("error") for v in job.get("variations", []) if v.get("error")), "Render failed")
+        job["error"] = err_msg
+        job["current_step"] = f"Failed: {err_msg[:120]}"

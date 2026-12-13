@@ -208,14 +208,15 @@ def download_media_from_url(
     prefix: str = "imp",
     start_sec: Optional[float] = None,
     duration_sec: Optional[float] = None,
-    max_height: int = 1080,
+    max_height: int = 720,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    fetch_subtitles: bool = False,
 ) -> Dict[str, Any]:
     """
-    Downloads a full video or optional trimmed clip from:
-    - Google Drive link (via gdown fuzzy=True)
-    - YouTube URL or search query (via yt_dlp)
-    - Direct MP4/video URL (via yt_dlp / requests)
-    Normalizes cleanly into H.264/AAC MP4 inside `dest_dir`.
+    Downloads a full video or optional trimmed clip from Google Drive, YouTube, or Direct URLs.
+    Streams live download progress (`progress_cb`), honors abort (`cancel_check`), avoids HTTP 429
+    subtitle bursts, and cleans partial `.part` files cleanly on failure/cancellation.
     """
     os.makedirs(dest_dir, exist_ok=True)
     target = (url_or_query or "").strip()
@@ -226,180 +227,279 @@ def download_media_from_url(
     raw_tmp = os.path.join(dest_dir, f"temp_dl_{prefix}_{ts}")
     out_mp4 = os.path.join(dest_dir, f"{prefix}_{ts}.mp4")
 
+    def _emit(pct: int, msg: str) -> None:
+        if cancel_check and cancel_check():
+            raise RuntimeError("Render cancelled by user.")
+        if progress_cb:
+            try:
+                progress_cb(int(pct), msg)
+            except Exception:
+                pass
+
+    def _cleanup_partial() -> None:
+        try:
+            for fn in os.listdir(dest_dir):
+                if fn.startswith(f"temp_dl_{prefix}_{ts}"):
+                    try:
+                        os.remove(os.path.join(dest_dir, fn))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     downloaded_path: Optional[str] = None
     title_label = target[:64]
 
-    if is_google_drive_url(target):
-        import requests
+    try:
+        if cancel_check and cancel_check():
+            raise RuntimeError("Render cancelled by user.")
 
-        probe = inspect_media_url(target)
-        direct_url = probe["direct_browser_url"]
-        dl_target = f"{raw_tmp}.mp4"
-        headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
+        if is_google_drive_url(target):
+            import requests
 
-        # First attempt fast direct public stream via drive.usercontent.google.com
-        stream_ok = False
-        try:
-            with requests.get(direct_url, headers=headers, stream=True, allow_redirects=True, timeout=60) as r:
-                ctype = (r.headers.get("content-type") or "").lower()
-                if r.status_code in (401, 403):
-                    raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
-                if r.status_code == 200 and "text/html" not in ctype:
-                    with open(dl_target, "wb") as out_fp:
-                        for chunk in r.iter_content(chunk_size=1024 * 256):
-                            if chunk:
-                                out_fp.write(chunk)
-                    stream_ok = os.path.exists(dl_target) and os.path.getsize(dl_target) > 32_768
-                elif "text/html" in ctype:
-                    html_head = r.text[:16000] if hasattr(r, "text") else ""
-                    if _is_private_drive_html(html_head, str(r.url)):
-                        raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
-        except PermissionError:
-            if os.path.exists(dl_target):
-                os.remove(dl_target)
-            raise
-        except Exception:
+            _emit(6, "Probing public Google Drive link...")
+            probe = inspect_media_url(target)
+            direct_url = probe["direct_browser_url"]
+            dl_target = f"{raw_tmp}.mp4"
+            headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
+
             stream_ok = False
-
-        if not stream_ok:
-            import gdown
-            res_path = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
-            if not res_path or not os.path.exists(res_path):
-                raise PermissionError(
-                    "Google Drive download failed or link is private. Set sharing to 'Anyone with the link' or click 'Download in Browser'."
-                )
-            downloaded_path = res_path
-        else:
-            downloaded_path = dl_target
-
-        # Guard against an HTML error page saved with an .mp4 extension
-        with open(downloaded_path, "rb") as chk_fp:
-            head_bytes = chk_fp.read(512).lstrip()
-        if head_bytes.startswith((b"<!doctype html", b"<html", b"<HTML")):
-            txt = open(downloaded_path, "r", encoding="utf-8", errors="ignore").read(8000)
-            os.remove(downloaded_path)
-            if _is_private_drive_html(txt):
-                raise PermissionError("Rejected: This Google Drive file is private. Set sharing to 'Anyone with the link'.")
-            raise RuntimeError("Public Google Drive download returned a confirmation page; click 'Download in Browser' to save the file locally and drag it into Studio.")
-        title_label = os.path.basename(downloaded_path)
-    else:
-        import yt_dlp
-        is_url = target.startswith(("http://", "https://"))
-        query = target if is_url else f"ytsearch1:{target}"
-        node_p = shutil.which("node") or ""
-        base_opts: Dict[str, Any] = {
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/b[height<={max_height}][ext=mp4]/bv*[height<={max_height}]+ba/b",
-            "merge_output_format": "mp4",
-            "outtmpl": f"{raw_tmp}.%(ext)s",
-            "writesubtitles": True,
-            "writeautomaticsub": True,
-            "subtitleslangs": ["te-orig", "te", "hi-orig", "hi", "en"],
-            "subtitlesformat": "vtt",
-            "remote_components": ["ejs:github"],
-            "ignoreerrors": False,
-        }
-        if node_p:
-            base_opts["js_runtimes"] = {"node": {"path": node_p}}
-        if start_sec is not None and duration_sec is not None and duration_sec > 0:
-            s_t = max(0.0, float(start_sec))
-            e_t = s_t + max(1.0, float(duration_sec))
-            base_opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(s_t, e_t)])
-
-        info = None
-        last_err = None
-        for attempt_cookies in (None, ("chrome",)):
-            opts = dict(base_opts)
-            if attempt_cookies is not None:
-                opts["cookiesfrombrowser"] = attempt_cookies
             try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(query, download=True)
-                    if isinstance(info, dict):
-                        if info.get("entries"):
-                            info = info["entries"][0]
-                        title_label = str(info.get("title") or title_label)[:80]
-                for fn in os.listdir(dest_dir):
-                    if fn.startswith(f"temp_dl_{prefix}_{ts}.") and not fn.endswith(".vtt"):
-                        downloaded_path = os.path.join(dest_dir, fn)
-                        break
-                if downloaded_path and os.path.exists(downloaded_path):
-                    break
-            except Exception as dl_exc:
-                last_err = dl_exc
-                msg_low = str(dl_exc).lower()
-                if any(k in msg_low for k in ("private video", "this video is private", "members-only", "login required")):
-                    raise PermissionError("Rejected: This video is private or requires channel access.")
-                if attempt_cookies is None:
-                    logger.info("Anonymous link fetch hit gate/error (%s); retrying with Chrome session...", str(dl_exc)[:120])
-                    continue
-
-        # Fallback for direct .mp4 / .mov / .mkv CDN links if yt-dlp could not extract
-        if (not downloaded_path or not os.path.exists(downloaded_path)) and is_url and target.lower().split("?")[0].endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
-            try:
-                import requests
-                dl_direct = f"{raw_tmp}.mp4"
-                with requests.get(target, stream=True, allow_redirects=True, timeout=45) as dr:
-                    if dr.status_code in (401, 403):
-                        raise PermissionError("Rejected: Direct video link returned access denied (401/403).")
-                    dr.raise_for_status()
-                    with open(dl_direct, "wb") as fp:
-                        for chunk in dr.iter_content(chunk_size=1024 * 256):
-                            if chunk:
-                                fp.write(chunk)
-                if os.path.exists(dl_direct) and os.path.getsize(dl_direct) > 32_768:
-                    downloaded_path = dl_direct
+                with requests.get(direct_url, headers=headers, stream=True, allow_redirects=True, timeout=60) as r:
+                    ctype = (r.headers.get("content-type") or "").lower()
+                    if r.status_code in (401, 403):
+                        raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
+                    if r.status_code == 200 and "text/html" not in ctype:
+                        total_bytes = int(r.headers.get("content-length") or 0)
+                        dl_bytes = 0
+                        last_report_ts = 0.0
+                        with open(dl_target, "wb") as out_fp:
+                            for chunk in r.iter_content(chunk_size=1024 * 256):
+                                if cancel_check and cancel_check():
+                                    raise RuntimeError("Render cancelled by user.")
+                                if chunk:
+                                    out_fp.write(chunk)
+                                    dl_bytes += len(chunk)
+                                    now = time.time()
+                                    if now - last_report_ts >= 0.4:
+                                        last_report_ts = now
+                                        mb = dl_bytes / (1024 * 1024)
+                                        if total_bytes > 0:
+                                            pct = min(22, 6 + int((dl_bytes / total_bytes) * 16))
+                                            tot_mb = total_bytes / (1024 * 1024)
+                                            _emit(pct, f"Downloading Drive file {mb:.1f}/{tot_mb:.1f} MB...")
+                                        else:
+                                            _emit(12, f"Downloading Drive file ({mb:.1f} MB)...")
+                        stream_ok = os.path.exists(dl_target) and os.path.getsize(dl_target) > 32_768
+                    elif "text/html" in ctype:
+                        html_head = r.text[:16000] if hasattr(r, "text") else ""
+                        if _is_private_drive_html(html_head, str(r.url)):
+                            raise PermissionError("Rejected: Private Google Drive links are blocked. Set sharing to 'Anyone with the link'.")
             except PermissionError:
+                _cleanup_partial()
+                raise
+            except RuntimeError:
+                _cleanup_partial()
                 raise
             except Exception:
+                stream_ok = False
+
+            if not stream_ok:
+                import gdown
+                _emit(10, "Downloading Google Drive media via fallback stream...")
+                res_path = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
+                if not res_path or not os.path.exists(res_path):
+                    raise PermissionError(
+                        "Google Drive download failed or link is private. Set sharing to 'Anyone with the link' or click 'Download in Browser'."
+                    )
+                downloaded_path = res_path
+            else:
+                downloaded_path = dl_target
+
+            with open(downloaded_path, "rb") as chk_fp:
+                head_bytes = chk_fp.read(512).lstrip()
+            if head_bytes.startswith((b"<!doctype html", b"<html", b"<HTML")):
+                txt = open(downloaded_path, "r", encoding="utf-8", errors="ignore").read(8000)
+                _cleanup_partial()
+                if _is_private_drive_html(txt):
+                    raise PermissionError("Rejected: This Google Drive file is private. Set sharing to 'Anyone with the link'.")
+                raise RuntimeError("Public Google Drive download returned a confirmation page; click 'Download in Browser' to save the file locally and drag it into Studio.")
+            title_label = os.path.basename(downloaded_path)
+        else:
+            import yt_dlp
+            is_url = target.startswith(("http://", "https://"))
+            query = target if is_url else f"ytsearch1:{target}"
+            node_p = shutil.which("node") or ""
+
+            last_hook_ts = [0.0]
+
+            def _yt_hook(d: Dict[str, Any]) -> None:
+                if cancel_check and cancel_check():
+                    raise yt_dlp.utils.DownloadCancelled("Render cancelled by user.")
+                st = d.get("status")
+                if st == "downloading":
+                    now = time.time()
+                    if now - last_hook_ts[0] < 0.45:
+                        return
+                    last_hook_ts[0] = now
+                    dl_b = float(d.get("downloaded_bytes") or 0.0)
+                    tot_b = float(d.get("total_bytes") or d.get("total_bytes_estimate") or 0.0)
+                    spd = float(d.get("speed") or 0.0) / (1024 * 1024)
+                    mb = dl_b / (1024 * 1024)
+                    if tot_b > 0:
+                        frac = min(1.0, dl_b / tot_b)
+                        pct = min(22, 6 + int(frac * 16))
+                        tot_mb = tot_b / (1024 * 1024)
+                        spd_str = f" · {spd:.1f} MB/s" if spd > 0.05 else ""
+                        _emit(pct, f"Downloading video {int(frac * 100)}% ({mb:.1f}/{tot_mb:.1f} MB{spd_str})...")
+                    else:
+                        _emit(12, f"Downloading video ({mb:.1f} MB)...")
+                elif st == "finished":
+                    _emit(23, "Download complete, finalizing stream...")
+
+            _emit(5, f"Resolving media stream (max {max_height}p)...")
+            base_opts: Dict[str, Any] = {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/b[height<={max_height}][ext=mp4]/bv*[height<={max_height}]+ba/b",
+                "merge_output_format": "mp4",
+                "outtmpl": f"{raw_tmp}.%(ext)s",
+                "writesubtitles": bool(fetch_subtitles),
+                "writeautomaticsub": False,
+                "subtitleslangs": ["en", "te"] if fetch_subtitles else [],
+                "subtitlesformat": "vtt",
+                "remote_components": ["ejs:github"],
+                "ignoreerrors": False,
+                "retries": 2,
+                "fragment_retries": 2,
+                "progress_hooks": [_yt_hook],
+            }
+            if node_p:
+                base_opts["js_runtimes"] = {"node": {"path": node_p}}
+            if start_sec is not None and duration_sec is not None and duration_sec > 0:
+                s_t = max(0.0, float(start_sec))
+                e_t = s_t + max(1.0, float(duration_sec))
+                base_opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(s_t, e_t)])
+
+            info = None
+            last_err = None
+            for attempt_cookies in (None, ("chrome",)):
+                if cancel_check and cancel_check():
+                    raise RuntimeError("Render cancelled by user.")
+                opts = dict(base_opts)
+                if attempt_cookies is not None:
+                    opts["cookiesfrombrowser"] = attempt_cookies
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(query, download=True)
+                        if isinstance(info, dict):
+                            if info.get("entries"):
+                                info = info["entries"][0]
+                            title_label = str(info.get("title") or title_label)[:80]
+                    for fn in os.listdir(dest_dir):
+                        if fn.startswith(f"temp_dl_{prefix}_{ts}.") and not fn.endswith((".vtt", ".part", ".ytdl")):
+                            downloaded_path = os.path.join(dest_dir, fn)
+                            break
+                    if downloaded_path and os.path.exists(downloaded_path):
+                        break
+                except Exception as dl_exc:
+                    last_err = dl_exc
+                    msg_low = str(dl_exc).lower()
+                    if "cancelled" in msg_low:
+                        raise RuntimeError("Render cancelled by user.")
+                    if any(k in msg_low for k in ("private video", "this video is private", "members-only", "login required")):
+                        raise PermissionError("Rejected: This video is private or requires channel access.")
+                    if attempt_cookies is None:
+                        logger.info("Anonymous link fetch hit gate/error (%s); retrying with Chrome session...", str(dl_exc)[:120])
+                        continue
+
+            if (not downloaded_path or not os.path.exists(downloaded_path)) and is_url and target.lower().split("?")[0].endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
+                try:
+                    import requests
+                    dl_direct = f"{raw_tmp}.mp4"
+                    with requests.get(target, stream=True, allow_redirects=True, timeout=45) as dr:
+                        if dr.status_code in (401, 403):
+                            raise PermissionError("Rejected: Direct video link returned access denied (401/403).")
+                        dr.raise_for_status()
+                        total_bytes = int(dr.headers.get("content-length") or 0)
+                        dl_bytes = 0
+                        last_report_ts = 0.0
+                        with open(dl_direct, "wb") as fp:
+                            for chunk in dr.iter_content(chunk_size=1024 * 256):
+                                if cancel_check and cancel_check():
+                                    raise RuntimeError("Render cancelled by user.")
+                                if chunk:
+                                    fp.write(chunk)
+                                    dl_bytes += len(chunk)
+                                    now = time.time()
+                                    if now - last_report_ts >= 0.4:
+                                        last_report_ts = now
+                                        mb = dl_bytes / (1024 * 1024)
+                                        pct = min(22, 6 + int((dl_bytes / total_bytes) * 16)) if total_bytes > 0 else 12
+                                        _emit(pct, f"Downloading direct video ({mb:.1f} MB)...")
+                    if os.path.exists(dl_direct) and os.path.getsize(dl_direct) > 32_768:
+                        downloaded_path = dl_direct
+                except PermissionError:
+                    raise
+                except RuntimeError:
+                    raise
+                except Exception:
+                    pass
+            if (not downloaded_path or not os.path.exists(downloaded_path)) and last_err is not None:
+                raise RuntimeError(f"Could not import video link: {last_err}")
+
+        if not downloaded_path or not os.path.exists(downloaded_path):
+            raise RuntimeError(f"Could not download video from: {target}")
+
+        if cancel_check and cancel_check():
+            raise RuntimeError("Render cancelled by user.")
+
+        slug = re.sub(r"[^a-zA-Z0-9]+", "_", title_label).strip("_").lower()[:32] or prefix
+        out_name = f"{prefix}_{slug}_{ts}.mp4" if (prefix and prefix != "imported") else f"{slug}_{ts}.mp4"
+        out_mp4 = os.path.join(dest_dir, out_name)
+
+        _emit(24, "Preparing video stream for studio...")
+        src_dur = _ffprobe_duration(downloaded_path, 0.0)
+        needs_trim = (is_google_drive_url(target) and start_sec is not None and float(start_sec) > 0) or (duration_sec is not None and float(duration_sec) > 0)
+        copy_ok = False
+        if downloaded_path.lower().endswith(".mp4") and not needs_trim:
+            try:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", downloaded_path, "-c", "copy", "-movflags", "+faststart", out_mp4],
+                    check=True,
+                )
+                copy_ok = os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 50_000
+            except Exception:
+                copy_ok = False
+
+        if not copy_ok:
+            cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+            if is_google_drive_url(target) and start_sec is not None and float(start_sec) > 0:
+                cmd.extend(["-ss", f"{float(start_sec):.2f}"])
+            cmd.extend(["-i", downloaded_path])
+            if duration_sec is not None and float(duration_sec) > 0:
+                cmd.extend(["-t", f"{float(duration_sec):.2f}"])
+            cmd.extend([
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-threads", "0", "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
+                out_mp4,
+            ])
+            subprocess.run(cmd, check=True)
+        if os.path.exists(downloaded_path) and downloaded_path != out_mp4:
+            try:
+                os.remove(downloaded_path)
+            except Exception:
                 pass
-        if (not downloaded_path or not os.path.exists(downloaded_path)) and last_err is not None:
-            raise RuntimeError(f"Could not import video link: {last_err}")
-
-        vtt_files = sorted(
-            os.path.join(dest_dir, fn)
-            for fn in os.listdir(dest_dir)
-            if fn.startswith(f"temp_dl_{prefix}_{ts}.") and fn.endswith(".vtt")
-        )
-
-    if not downloaded_path or not os.path.exists(downloaded_path):
-        raise RuntimeError(f"Could not download video from: {target}")
-
-    slug = re.sub(r"[^a-zA-Z0-9]+", "_", title_label).strip("_").lower()[:32] or prefix
-    out_name = f"{prefix}_{slug}_{ts}.mp4" if (prefix and prefix != "imported") else f"{slug}_{ts}.mp4"
-    out_mp4 = os.path.join(dest_dir, out_name)
-
-    src_dur = _ffprobe_duration(downloaded_path, 0.0)
-    needs_trim = (is_google_drive_url(target) and start_sec is not None and float(start_sec) > 0) or (duration_sec is not None and float(duration_sec) > 0)
-    copy_ok = False
-    if downloaded_path.lower().endswith(".mp4") and not needs_trim and src_dur > 120.0:
+    except Exception:
+        _cleanup_partial()
+        raise
+    finally:
+        # Remove any stray .part / .ytdl leftovers even on success
         try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", downloaded_path, "-c", "copy", "-movflags", "+faststart", out_mp4],
-                check=True,
-            )
-            copy_ok = os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 50_000
-        except Exception:
-            copy_ok = False
-
-    if not copy_ok:
-        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-        if is_google_drive_url(target) and start_sec is not None and float(start_sec) > 0:
-            cmd.extend(["-ss", f"{float(start_sec):.2f}"])
-        cmd.extend(["-i", downloaded_path])
-        if duration_sec is not None and float(duration_sec) > 0:
-            cmd.extend(["-t", f"{float(duration_sec):.2f}"])
-        cmd.extend([
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
-            out_mp4,
-        ])
-        subprocess.run(cmd, check=True)
-    if os.path.exists(downloaded_path) and downloaded_path != out_mp4:
-        try:
-            os.remove(downloaded_path)
+            for fn in os.listdir(dest_dir):
+                if fn.startswith(f"temp_dl_{prefix}_{ts}") and fn.endswith((".part", ".ytdl")):
+                    os.remove(os.path.join(dest_dir, fn))
         except Exception:
             pass
 

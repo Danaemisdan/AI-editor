@@ -295,7 +295,12 @@ def get_storefront_html() -> str:
     function renderDownloads(releases){
       document.getElementById('downloadsGrid').innerHTML = releases.map(r => `
         <div class="dl-card">
-          <div><h4>${r.label}</h4><p class="dl-meta" style="margin-top:4px;">${r.requirements}</p><p class="dl-meta" style="margin-top:6px;">${r.available?`Ready (${r.size_mb} MB)`:'Build pending'}</p></div>
+          <div>
+            <h4>${r.label}</h4>
+            <p class="dl-meta" style="margin-top:4px;">${r.requirements}</p>
+            <p class="dl-meta" style="margin-top:6px;">${r.available?`Ready (${r.size_mb} MB)`:'Build pending'}</p>
+            ${r.platform === 'windows' ? `<p class="dl-meta" style="margin-top:8px; color:#d4d4d8; padding:7px 9px; background:var(--surface-2); border:1px solid var(--border); border-radius:6px;">Edge warning? Click <strong>... &rarr; Keep &rarr; Keep anyway</strong>. SmartScreen? Click <strong>More info &rarr; Run anyway</strong>.</p>` : ''}
+          </div>
           <a class="btn ${r.available?'btn-primary':''}" href="${r.download_url}" download="${r.filename}">Download ${r.platform.toUpperCase()}</a>
         </div>`).join('');
     }

@@ -207,12 +207,32 @@ def get_template_studio_html() -> str:
     /* Right Column Stage */
     .stage-box {
       border: 1px solid var(--border); border-radius: 10px; background: #050507;
-      min-height: 410px; display: grid; place-items: center; overflow: hidden; margin-top: 14px;
+      min-height: 410px; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; margin-top: 14px; padding: 14px; position: relative;
     }
-    .stage-box img { max-width: 100%; max-height: 440px; object-fit: contain; display: block; }
+    .preview-canvas {
+      position: relative; width: 100%; max-height: 410px; background: #101014;
+      border: 1px solid #27272a; border-radius: 8px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .preview-canvas.ratio-9-16 { aspect-ratio: 9 / 16; max-width: 232px; }
+    .preview-canvas.ratio-1-1 { aspect-ratio: 1 / 1; max-width: 320px; }
+    .preview-canvas.ratio-16-9 { aspect-ratio: 16 / 9; max-width: 100%; }
+    .preview-canvas img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none;
+    }
+    .live-cap-layer {
+      position: absolute; inset: 0; display: flex; justify-content: center; padding: 10% 10px;
+      pointer-events: none; z-index: 2; text-align: center;
+    }
+    .live-cap-pill {
+      display: inline-block; max-width: 92%; line-height: 1.32; word-break: break-word;
+      transition: all 0.08s ease;
+    }
     .progress-wrap { display: none; margin-top: 14px; padding: 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
-    .bar-bg { width: 100%; height: 4px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
+    .bar-bg { width: 100%; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
     .bar-fg { width: 0%; height: 100%; background: var(--text); transition: width 0.25s; }
+    .vid-ctrl-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .out-card {
       margin-top: 14px; padding: 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border);
     }
@@ -587,8 +607,15 @@ def get_template_studio_html() -> str:
               </select>
             </div>
             <div class="field">
-              <label for="cfgDuration">Target Length (seconds)</label>
-              <input id="cfgDuration" class="input" type="number" min="15" max="600" value="60" />
+              <label for="cfgDurationVal">Target Length (Sec / Min / Hr)</label>
+              <div style="display:flex; gap:8px;">
+                <input id="cfgDurationVal" class="input" type="number" min="1" step="any" value="60" style="flex:1;" />
+                <select id="cfgDurationUnit" style="width:116px;">
+                  <option value="seconds">Seconds</option>
+                  <option value="minutes">Minutes</option>
+                  <option value="hours">Hours</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -609,23 +636,30 @@ def get_template_studio_html() -> str:
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <div>
             <strong style="font-size:15px;">Video &amp; Caption Preview</strong>
-            <div id="previewStatusSub" style="font-size:12px; color:var(--muted);">Auto-updating live preview</div>
+            <div id="previewStatusSub" style="font-size:12px; color:var(--muted);">Instant live caption preview</div>
           </div>
-          <button class="btn btn-sm" onclick="previewCaptionsOnVideo(false)">Refresh</button>
+          <button class="btn btn-sm" onclick="refreshPreviewFrame(false)">Refresh Frame</button>
         </div>
 
         <div class="stage-box" id="stageBox">
-          <div style="color:var(--muted); font-size:13px; text-align:center; padding:24px;">
-            Loading automatic caption &amp; video preview...
+          <div class="preview-canvas ratio-9-16" id="previewCanvas">
+            <img id="previewBgImg" alt="Video Frame" />
+            <div class="live-cap-layer" id="liveCapLayer">
+              <span class="live-cap-pill" id="liveCapText">Loading...</span>
+            </div>
           </div>
         </div>
 
         <div class="progress-wrap" id="progressWrap">
-          <div style="display:flex; justify-content:space-between; font-size:12.5px;">
-            <span id="jobMsg">Preparing render...</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12.5px;">
+            <span id="jobMsg" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Preparing render...</span>
             <strong id="jobPct">0%</strong>
           </div>
           <div class="bar-bg"><div class="bar-fg" id="jobBar"></div></div>
+          <div id="jobControlsRow" style="display:flex; gap:8px; margin-top:10px;">
+            <button type="button" class="btn btn-sm" id="btnPauseJob" onclick="togglePauseCurrentJob()" style="flex:1;">Pause</button>
+            <button type="button" class="btn btn-sm" id="btnStopJob" onclick="stopCurrentJob()" style="flex:1; color:var(--red); border-color:rgba(239,68,68,0.45);">Stop</button>
+          </div>
         </div>
 
         <div id="outputsBox"></div>
@@ -766,29 +800,115 @@ def get_template_studio_html() -> str:
 
     let previewDebounce = null;
     let previewReqSeq = 0;
+    let activeJobId = null;
+    let activeJobPaused = false;
+    let activePollTimer = null;
+
+    const SAMPLE_CAPTIONS = {
+      'te|native': 'ఈ కథ చివరి మలుపు మిమ్మల్ని ఆశ్చర్యపరుస్తుంది!',
+      'te|romanized': 'Ee katha chivari twist miss avvakandi!',
+      'hi|native': 'इस कहानी का आखिरी मोड़ आपके होश उड़ा देगा!',
+      'hi|romanized': 'Is kahani ka climax miss mat karna!',
+      'ta|native': 'இந்த கதையின் கடைசி திருப்பம் உங்களை அசத்தும்!',
+      'ta|romanized': 'Indha kadhaiyin climax miss pannadheenga!',
+      'en|native': 'Wait for the turning point in this story.',
+      'en|romanized': 'Wait for the turning point in this story.',
+      'auto|native': 'Wait for what happens in the next scene!',
+      'auto|romanized': 'Wait for what happens in the next scene!',
+    };
+
+    function renderInstantCaptionOverlay() {
+      const lang = (document.getElementById('cfgLanguage') || {}).value || 'te';
+      const script = (document.getElementById('cfgScript') || {}).value || 'native';
+      const preset = (document.getElementById('cfgPreset') || {}).value || 'slumart';
+      const scale = parseFloat((document.getElementById('cfgCapSize') || {}).value || '1.0') || 1.0;
+      const pos = (document.getElementById('cfgPos') || {}).value || 'bottom';
+      const aspect = (document.getElementById('cfgAspect') || {}).value || '9:16';
+      const customTxt = ((document.getElementById('cfgSampleCap') || {}).value || '').trim();
+
+      const canvas = document.getElementById('previewCanvas');
+      const layer = document.getElementById('liveCapLayer');
+      const pill = document.getElementById('liveCapText');
+      if (!canvas || !layer || !pill) return;
+
+      canvas.classList.remove('ratio-9-16', 'ratio-1-1', 'ratio-16-9');
+      canvas.classList.add(aspect === '16:9' ? 'ratio-16-9' : (aspect === '1:1' ? 'ratio-1-1' : 'ratio-9-16'));
+
+      layer.style.alignItems = pos === 'top' ? 'flex-start' : (pos === 'middle' ? 'center' : 'flex-end');
+      layer.style.paddingTop = pos === 'top' ? '12%' : '8%';
+      layer.style.paddingBottom = (pos === 'bottom' || pos === 'smart') ? '13%' : '8%';
+
+      const txt = customTxt || SAMPLE_CAPTIONS[lang + '|' + script] || SAMPLE_CAPTIONS['en|native'];
+      pill.textContent = txt;
+
+      const basePx = aspect === '16:9' ? 17 : 14;
+      pill.style.fontSize = Math.round(basePx * scale) + 'px';
+
+      // Match backend caption preset styles instantaneously (0ms)
+      pill.style.fontFamily = preset === 'cinematic' ? 'Georgia, serif' : 'Inter, Arial, sans-serif';
+      pill.style.fontWeight = preset === 'cinematic' ? '600' : (preset === 'tiktok' ? '700' : '800');
+      pill.style.textTransform = (preset === 'hormozi' || preset === 'mrbeast') && (lang === 'en' || script === 'romanized') ? 'uppercase' : 'none';
+      if (preset === 'slumart' || preset === 'hormozi') {
+        pill.style.color = '#FACC15';
+        pill.style.background = 'rgba(0,0,0,0.42)';
+        pill.style.padding = '4px 10px';
+        pill.style.borderRadius = '6px';
+        pill.style.textShadow = '0 2px 4px #000, 0 0 2px #000';
+      } else if (preset === 'mrbeast') {
+        pill.style.color = '#38BDF8';
+        pill.style.background = 'rgba(0,0,0,0.58)';
+        pill.style.padding = '5px 11px';
+        pill.style.borderRadius = '7px';
+        pill.style.textShadow = '0 2px 6px #000';
+      } else if (preset === 'tiktok') {
+        pill.style.color = '#FAFAFA';
+        pill.style.background = 'rgba(9,9,11,0.72)';
+        pill.style.padding = '4px 10px';
+        pill.style.borderRadius = '6px';
+        pill.style.textShadow = 'none';
+      } else {
+        pill.style.color = '#FEF3C7';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '0 2px 6px rgba(0,0,0,0.95)';
+      }
+
+      const subEl = document.getElementById('previewStatusSub');
+      if (subEl && subEl.textContent !== 'Extracting frame...') {
+        subEl.textContent = 'Live preview ready (' + aspect + ' · ' + Math.round(scale * 100) + '%)';
+      }
+    }
 
     function goStep(n) {
       [1, 2, 3].forEach(i => {
         document.getElementById('tab' + i).classList.toggle('active', i === n);
         document.getElementById('pane' + i).classList.toggle('active', i === n);
       });
-      if (n === 3) scheduleAutoPreview(true);
+      renderInstantCaptionOverlay();
+      if (n === 3) refreshPreviewFrame(true);
     }
 
-    function scheduleAutoPreview(immediate) {
+    function scheduleAutoPreview(frameNeedsReload) {
+      renderInstantCaptionOverlay();
+      if (!frameNeedsReload) return;
       clearTimeout(previewDebounce);
-      previewDebounce = setTimeout(() => previewCaptionsOnVideo(true), immediate ? 50 : 220);
+      previewDebounce = setTimeout(() => refreshPreviewFrame(true), 140);
     }
 
     function bindAutoPreviewControls() {
       if (window._autoPrevBound) return;
       window._autoPrevBound = true;
-      ['cfgLanguage', 'cfgScript', 'cfgPreset', 'cfgCapSize', 'cfgPos', 'cfgAspect', 'cfgBgMode'].forEach(id => {
+      ['cfgLanguage', 'cfgScript', 'cfgPreset', 'cfgCapSize', 'cfgPos'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => renderInstantCaptionOverlay());
+      });
+      ['cfgAspect', 'cfgBgMode'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('change', () => scheduleAutoPreview(true));
       });
       const sampleEl = document.getElementById('cfgSampleCap');
-      if (sampleEl) sampleEl.addEventListener('input', () => scheduleAutoPreview(false));
+      if (sampleEl) sampleEl.addEventListener('input', () => renderInstantCaptionOverlay());
     }
 
     async function getClientFingerprint() {
@@ -1359,7 +1479,30 @@ def get_template_studio_html() -> str:
       document.getElementById('cfgPos').value = t.caption_position || (isRecap ? 'bottom' : 'smart');
       document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
       document.getElementById('cfgAudio').value = (t.music_track === 'none') ? 'none' : 'auto_smart';
-      document.getElementById('cfgDuration').value = t.target_duration || (isRecap ? 265 : 60);
+
+      const secs = parseInt(t.target_duration || (isRecap ? 265 : 60), 10);
+      const valEl = document.getElementById('cfgDurationVal');
+      const unitEl = document.getElementById('cfgDurationUnit');
+      if (valEl && unitEl) {
+        if (secs >= 3600 && secs % 3600 === 0) {
+          unitEl.value = 'hours';
+          valEl.value = secs / 3600;
+        } else if (secs >= 120) {
+          unitEl.value = 'minutes';
+          valEl.value = Math.round((secs / 60) * 10) / 10;
+        } else {
+          unitEl.value = 'seconds';
+          valEl.value = secs;
+        }
+      }
+      renderInstantCaptionOverlay();
+    }
+
+    function _getTargetDurationSeconds() {
+      const rawVal = parseFloat((document.getElementById('cfgDurationVal') || {}).value || '60') || 60;
+      const unit = (document.getElementById('cfgDurationUnit') || {}).value || 'seconds';
+      const mult = unit === 'hours' ? 3600 : (unit === 'minutes' ? 60 : 1);
+      return Math.max(15, Math.min(14400, Math.round(rawVal * mult)));
     }
 
     function toggleRecapAnnouncerBox() {
@@ -1370,16 +1513,21 @@ def get_template_studio_html() -> str:
       }
     }
 
-    async function previewCaptionsOnVideo(quiet) {
+    async function refreshPreviewFrame(quiet) {
+      renderInstantCaptionOverlay();
       const reqSeq = ++previewReqSeq;
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
       const fgClip = Array.from(selectedClips)[0] || '';
       const links = _parseInputLinks();
       const revUrl = links[0] || '';
+      const imgEl = document.getElementById('previewBgImg');
       const subEl = document.getElementById('previewStatusSub');
-      if (subEl) subEl.textContent = 'Updating live preview...';
-      if (!quiet) showToast('Refreshing live caption preview...');
+      if (!fgClip && !revUrl) {
+        if (imgEl) imgEl.style.display = 'none';
+        return;
+      }
+      if (subEl && !quiet) subEl.textContent = 'Extracting frame...';
       try {
         const res = await fetch('/api/studio/preview-template', {
           method: 'POST',
@@ -1394,29 +1542,29 @@ def get_template_studio_html() -> str:
             caption_position: document.getElementById('cfgPos').value,
             aspect_ratio: document.getElementById('cfgAspect').value,
             bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
-            sample_text: document.getElementById('cfgSampleCap').value.trim(),
+            sample_text: '',
           })
         });
         const data = await res.json();
         if (reqSeq !== previewReqSeq) return;
-        if (!res.ok) {
-          if (subEl) subEl.textContent = data.detail || 'Preview error';
-          if (!quiet) showToast(data.detail || 'Preview failed');
-          return;
+        if (res.ok && data.image_url && imgEl) {
+          imgEl.src = data.image_url + '?t=' + Date.now();
+          imgEl.style.display = 'block';
         }
-        document.getElementById('stageBox').innerHTML = `<img src="${data.image_url}?t=${Date.now()}" alt="Live Caption Preview" />`;
-        if (subEl) subEl.textContent = 'Auto-updating live preview';
-      } catch (err) {
-        if (reqSeq === previewReqSeq && subEl) subEl.textContent = 'Preview unavailable';
+        renderInstantCaptionOverlay();
+      } catch (_) {
+        renderInstantCaptionOverlay();
       }
     }
+    const previewCaptionsOnVideo = refreshPreviewFrame;
 
     async function renderVideo() {
       const clips = Array.from(selectedClips);
       const links = _parseInputLinks();
       const revUrl = links[0] || '';
-      if (!clips.length && !links.length) {
-        goStep(2); showToast('Drag clips or import links in Step 2.'); return;
+      const movieNm = document.getElementById('movieTitleInput').value.trim();
+      if (!clips.length && !links.length && !movieNm) {
+        goStep(2); showToast('Upload clips, paste a link, or enter Movie Title in Step 2.'); return;
       }
       if (links.length > 1) {
         await importLinksToClips();
@@ -1424,75 +1572,196 @@ def get_template_studio_html() -> str:
       }
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
+      const targetDurSec = _getTargetDurationSeconds();
+
+      if (activePollTimer) clearInterval(activePollTimer);
+      activeJobId = null;
+      activeJobPaused = false;
+
       const pw = document.getElementById('progressWrap');
       pw.style.display = 'block';
-      document.getElementById('jobMsg').textContent = 'Starting AI pipeline...';
-      document.getElementById('jobPct').textContent = '5%';
-      document.getElementById('jobBar').style.width = '5%';
+      document.getElementById('outputsBox').innerHTML = '';
+      document.getElementById('jobMsg').style.color = 'var(--text)';
+      document.getElementById('jobMsg').textContent = 'Queuing AI pipeline...';
+      document.getElementById('jobPct').textContent = '2%';
+      document.getElementById('jobBar').style.width = '2%';
+      document.getElementById('jobControlsRow').style.display = 'flex';
+      document.getElementById('btnPauseJob').textContent = 'Pause';
+      document.getElementById('btnStopJob').disabled = false;
 
-      const res = await fetch('/api/studio/batch-generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          template_id: activeTplId,
-          template_overrides: {
-            caption_preset: document.getElementById('cfgPreset').value,
-            caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
-            caption_position: document.getElementById('cfgPos').value,
-            aspect_ratio: document.getElementById('cfgAspect').value,
-            music_track: document.getElementById('cfgAudio').value,
-            target_duration: parseInt(document.getElementById('cfgDuration').value || '60', 10),
-            narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
-            enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
-            part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
-            reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
+      try {
+        const res = await fetch('/api/studio/batch-generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            template_id: activeTplId,
+            template_overrides: {
+              caption_preset: document.getElementById('cfgPreset').value,
+              caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
+              caption_position: document.getElementById('cfgPos').value,
+              aspect_ratio: document.getElementById('cfgAspect').value,
+              music_track: document.getElementById('cfgAudio').value,
+              target_duration: targetDurSec,
+              narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
+              enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
+              part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
+              reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
+              announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
+            },
+            clips,
+            variation_count: 1,
+            language: document.getElementById('cfgLanguage').value,
+            script_style: document.getElementById('cfgScript').value,
+            review_url: revUrl,
             announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
-          },
-          clips,
-          variation_count: 1,
-          language: document.getElementById('cfgLanguage').value,
-          script_style: document.getElementById('cfgScript').value,
-          review_url: revUrl,
-          announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
-          announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
-          movie_name: document.getElementById('movieTitleInput').value.trim(),
-          release_year: document.getElementById('movieYearInput').value.trim(),
-          industry: document.getElementById('movieIndustryInput').value.trim(),
-          trailer_url: isRecap ? '' : document.getElementById('trailerLinkInput').value.trim(),
-          bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
-          troll_frequency: isRecap ? 'none' : document.getElementById('cfgTrollFreq').value,
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.detail || 'Render failed to start'); return; }
-      pollJob(data.job_id);
+            announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
+            movie_name: movieNm,
+            release_year: document.getElementById('movieYearInput').value.trim(),
+            industry: document.getElementById('movieIndustryInput').value.trim(),
+            trailer_url: isRecap ? '' : document.getElementById('trailerLinkInput').value.trim(),
+            bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
+            troll_frequency: isRecap ? 'none' : document.getElementById('cfgTrollFreq').value,
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const msg = data.detail || 'Render failed to start';
+          document.getElementById('jobMsg').style.color = 'var(--red)';
+          document.getElementById('jobMsg').textContent = msg;
+          document.getElementById('jobPct').textContent = 'Error';
+          document.getElementById('jobControlsRow').style.display = 'none';
+          showToast(msg);
+          return;
+        }
+        const jobObj = data.job || data;
+        const jid = data.job_id || jobObj.job_id;
+        if (!jid) {
+          showToast('Invalid job response');
+          return;
+        }
+        activeJobId = jid;
+        pollJob(jid);
+      } catch (err) {
+        document.getElementById('jobMsg').style.color = 'var(--red)';
+        document.getElementById('jobMsg').textContent = 'Connection error: ' + (err && err.message ? err.message : err);
+        document.getElementById('jobControlsRow').style.display = 'none';
+      }
+    }
+
+    async function togglePauseCurrentJob() {
+      if (!activeJobId) return;
+      const action = activeJobPaused ? 'resume' : 'pause';
+      try {
+        const res = await fetch('/api/studio/jobs/' + activeJobId + '/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action })
+        });
+        if (res.ok) {
+          activeJobPaused = !activeJobPaused;
+          document.getElementById('btnPauseJob').textContent = activeJobPaused ? 'Resume' : 'Pause';
+          showToast(activeJobPaused ? 'Render paused' : 'Render resumed');
+        }
+      } catch (_) {}
+    }
+
+    async function stopCurrentJob() {
+      if (!activeJobId) return;
+      document.getElementById('btnStopJob').disabled = true;
+      document.getElementById('jobMsg').textContent = 'Stopping render...';
+      try {
+        await fetch('/api/studio/jobs/' + activeJobId + '/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cancel' })
+        });
+        showToast('Stopping render...');
+      } catch (_) {}
     }
 
     function pollJob(jobId) {
-      const timer = setInterval(async () => {
-        const res = await fetch(`/api/studio/jobs/${jobId}`);
-        if (!res.ok) return;
-        const job = await res.json();
-        document.getElementById('jobMsg').textContent = job.current_step || job.status;
-        document.getElementById('jobPct').textContent = `${job.progress_pct || 0}%`;
-        document.getElementById('jobBar').style.width = `${job.progress_pct || 0}%`;
-        if (job.status === 'completed' || job.status === 'failed') {
-          clearInterval(timer);
-          renderOutputs(job);
-        }
-      }, 1500);
+      if (activePollTimer) clearInterval(activePollTimer);
+      activePollTimer = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/studio/jobs/${jobId}`);
+          if (!res.ok) {
+            if (res.status === 404) {
+              clearInterval(activePollTimer);
+              document.getElementById('jobMsg').style.color = 'var(--red)';
+              document.getElementById('jobMsg').textContent = 'Render job lost or server restarted.';
+              document.getElementById('jobControlsRow').style.display = 'none';
+            }
+            return;
+          }
+          const payload = await res.json();
+          const job = payload.job || payload;
+          const msgEl = document.getElementById('jobMsg');
+          msgEl.style.color = job.status === 'failed' ? 'var(--red)' : 'var(--text)';
+          msgEl.textContent = job.current_step || job.status;
+          document.getElementById('jobPct').textContent = `${job.progress_pct || 0}%`;
+          document.getElementById('jobBar').style.width = `${job.progress_pct || 0}%`;
+          activeJobPaused = (job.status === 'paused');
+          const pauseBtn = document.getElementById('btnPauseJob');
+          if (pauseBtn) pauseBtn.textContent = activeJobPaused ? 'Resume' : 'Pause';
+
+          if (['completed', 'partial', 'failed', 'cancelled'].includes(job.status)) {
+            clearInterval(activePollTimer);
+            activePollTimer = null;
+            document.getElementById('jobControlsRow').style.display = 'none';
+            renderOutputs(job);
+          }
+        } catch (_) {}
+      }, 800);
+    }
+
+    function seekOutputVideo(vidId, deltaSec) {
+      const v = document.getElementById(vidId);
+      if (!v) return;
+      const d = isFinite(v.duration) ? v.duration : 99999;
+      v.currentTime = Math.max(0, Math.min(d, (v.currentTime || 0) + deltaSec));
+    }
+
+    function toggleOutputVideo(vidId) {
+      const v = document.getElementById(vidId);
+      if (!v) return;
+      if (v.paused) v.play();
+      else v.pause();
+    }
+
+    function cycleOutputSpeed(vidId, btn) {
+      const v = document.getElementById(vidId);
+      if (!v) return;
+      const speeds = [1, 1.5, 2, 0.5];
+      const next = speeds[(speeds.indexOf(v.playbackRate) + 1) % speeds.length];
+      v.playbackRate = next;
+      if (btn) btn.textContent = next + 'x';
     }
 
     function renderOutputs(job) {
       const box = document.getElementById('outputsBox');
       const vars = job.variations || [];
-      box.innerHTML = vars.map(v => v.status === 'completed' ? `
-        <div class="out-card">
-          <div style="font-size:12.5px; font-weight:600; color:var(--green);">Rendered (${Math.round(v.duration || 0)}s)</div>
-          <video controls src="${v.video_url}"></video>
-          <a class="btn btn-primary btn-sm" href="${v.download_url}" download>Download MP4</a>
-        </div>
-      ` : `<div class="out-card" style="color:var(--red);">Render Failed: ${v.error || 'Unknown error'}</div>`).join('');
+      box.innerHTML = vars.map((v, i) => {
+        const vidId = `outVid_${job.job_id || 'x'}_${i}`;
+        if (v.status === 'completed') {
+          return `
+            <div class="out-card">
+              <div style="font-size:12.5px; font-weight:600; color:var(--green);">Rendered (${Math.round(v.duration || 0)}s)</div>
+              <video id="${vidId}" controls preload="metadata" src="${v.video_url}"></video>
+              <div class="vid-ctrl-row">
+                <button type="button" class="btn btn-sm" onclick="seekOutputVideo('${vidId}', -10)">&laquo; -10s</button>
+                <button type="button" class="btn btn-sm" onclick="toggleOutputVideo('${vidId}')">Play / Pause</button>
+                <button type="button" class="btn btn-sm" onclick="seekOutputVideo('${vidId}', 10)">+10s &raquo;</button>
+                <button type="button" class="btn btn-sm" onclick="cycleOutputSpeed('${vidId}', this)">1x</button>
+              </div>
+              <a class="btn btn-primary btn-sm" href="${v.download_url}" download>Download MP4</a>
+            </div>
+          `;
+        }
+        if (job.status === 'cancelled' || v.status === 'cancelled') {
+          return `<div class="out-card" style="color:var(--muted);">Render Stopped by User.</div>`;
+        }
+        return `<div class="out-card" style="color:var(--red);">Render Failed: ${v.error || job.error || 'Unknown error'}</div>`;
+      }).join('');
     }
 
     bootWithSplash();

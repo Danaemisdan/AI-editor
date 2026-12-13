@@ -2285,7 +2285,13 @@ def _resolve_studio_clip_path(fname: str) -> str:
     return ""
 
 
-def _resolve_review_url_cached(
+import threading
+
+_REVIEW_DL_GUARD = threading.Lock()
+_REVIEW_DL_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _find_existing_cached_review_url(
     review_url: Optional[str],
     start_sec: Optional[float] = None,
     duration_sec: Optional[float] = None,
@@ -2295,7 +2301,6 @@ def _resolve_review_url_cached(
         return None
     import hashlib
     import glob as _glob
-    from video_editor.media_importer import download_media_from_url
 
     sig_src = f"{clean}|{start_sec or ''}|{duration_sec or ''}"
     digest = hashlib.md5(sig_src.encode("utf-8")).hexdigest()[:10]
@@ -2303,18 +2308,56 @@ def _resolve_review_url_cached(
     existing = sorted(
         [p for p in _glob.glob(os.path.join(TEMP_DIR, f"{prefix}*.mp4")) if os.path.getsize(p) > 50_000]
     )
-    if existing:
-        return existing[0]
+    return existing[0] if existing else None
 
-    dl = download_media_from_url(
-        clean,
-        TEMP_DIR,
-        prefix=prefix,
-        start_sec=start_sec,
-        duration_sec=duration_sec,
-        max_height=1080,
-    )
-    return dl.get("path")
+
+def _resolve_review_url_cached(
+    review_url: Optional[str],
+    start_sec: Optional[float] = None,
+    duration_sec: Optional[float] = None,
+    progress_cb: Optional[Any] = None,
+    cancel_check: Optional[Any] = None,
+    max_height: Optional[int] = None,
+) -> Optional[str]:
+    clean = (review_url or "").strip()
+    if not clean:
+        return None
+    import hashlib
+    import glob as _glob
+    from video_editor.media_importer import download_media_from_url
+    from video_editor.low_spec_optimizer import HardwareOptimizer
+
+    sig_src = f"{clean}|{start_sec or ''}|{duration_sec or ''}"
+    digest = hashlib.md5(sig_src.encode("utf-8")).hexdigest()[:10]
+    prefix = f"url_rev_{digest}"
+
+    with _REVIEW_DL_GUARD:
+        lock = _REVIEW_DL_LOCKS.setdefault(prefix, threading.Lock())
+
+    with lock:
+        existing = sorted(
+            [p for p in _glob.glob(os.path.join(TEMP_DIR, f"{prefix}*.mp4")) if os.path.getsize(p) > 50_000]
+        )
+        if existing:
+            if progress_cb:
+                progress_cb(24, "Loaded cached link video...")
+            return existing[0]
+
+        if max_height is None:
+            hw = HardwareOptimizer.get_hardware_profile()
+            max_height = int(hw.get("max_download_height") or 720)
+
+        dl = download_media_from_url(
+            clean,
+            TEMP_DIR,
+            prefix=prefix,
+            start_sec=start_sec,
+            duration_sec=duration_sec,
+            max_height=max_height,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        return dl.get("path")
 
 
 @app.get("/api/health")
@@ -3027,54 +3070,12 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
         pass
     from .template_studio import (
         STUDIO_JOBS,
+        STUDIO_JOB_CONTROLS,
         build_variation_configs,
         get_template,
         list_templates,
         run_batch_variation_job,
     )
-
-    clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
-    if req.review_url and req.review_url.strip():
-        try:
-            url_path = await asyncio.to_thread(
-                _resolve_review_url_cached,
-                req.review_url,
-                req.review_start_sec,
-                req.review_duration_sec,
-            )
-            if url_path:
-                fname = os.path.basename(url_path)
-                if fname not in clips:
-                    clips.insert(0, fname)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not fetch Review Video Link: {exc}")
-
-    if not clips and (req.movie_name and req.movie_name.strip()):
-        # Auto-find an explainer / roast review video on YouTube when only movie name/link is supplied
-        def _auto_find_explainer() -> Optional[str]:
-            import yt_dlp
-            q = f"ytsearch6:{req.movie_name.strip()} roast pitch meeting explanation review {req.language or ''}".strip()
-            with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "no_warnings": True}) as ydl:
-                res = ydl.extract_info(q, download=False)
-            entries = [e for e in ((res or {}).get("entries") or []) if isinstance(e, dict) and e.get("webpage_url")]
-            entries.sort(key=lambda e: (0 if (150.0 <= float(e.get("duration") or 0) <= 950.0) else 1, -float(e.get("view_count") or 0)))
-            if not entries:
-                return None
-            return _resolve_review_url_cached(entries[0]["webpage_url"])
-
-        try:
-            auto_p = await asyncio.to_thread(_auto_find_explainer)
-            if auto_p:
-                clips.append(os.path.basename(auto_p))
-        except Exception:
-            pass
-
-    if not clips:
-        raise HTTPException(status_code=400, detail="Select a clip or paste a Review Video Link in Slot A.")
-
-    for c in clips:
-        if not _resolve_studio_clip_path(c):
-            raise HTTPException(status_code=404, detail=f"Clip not found: {c}")
 
     base_tpl = get_template(req.template_id) if req.template_id else None
     if not base_tpl:
@@ -3086,93 +3087,29 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
     if req.template_overrides:
         base_tpl.update(req.template_overrides)
 
-    resolved_intro_clip = req.custom_intro_clip if req.custom_intro_clip is not None else base_tpl.get("custom_intro_clip", "")
-    resolved_outro_clip = req.custom_outro_clip if req.custom_outro_clip is not None else base_tpl.get("custom_outro_clip", "")
-    if req.custom_intro_url and req.custom_intro_url.strip():
-        try:
-            ip = await asyncio.to_thread(_resolve_review_url_cached, req.custom_intro_url, 0.0, 4.0)
-            if ip:
-                resolved_intro_clip = os.path.basename(ip)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not fetch Intro Video Link: {exc}")
-    if req.custom_outro_url and req.custom_outro_url.strip():
-        try:
-            op = await asyncio.to_thread(_resolve_review_url_cached, req.custom_outro_url, 0.0, 4.0)
-            if op:
-                resolved_outro_clip = os.path.basename(op)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not fetch Outro Video Link: {exc}")
-
-    resolved_announcer_clip = (req.announcer_clip or "").strip()
-    if req.announcer_url and req.announcer_url.strip():
-        try:
-            ap = await asyncio.to_thread(_resolve_review_url_cached, req.announcer_url.strip())
-            if ap:
-                resolved_announcer_clip = os.path.basename(ap)
-                if resolved_announcer_clip not in clips:
-                    clips.append(resolved_announcer_clip)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not fetch Announcer Video/Audio Link: {exc}")
-
-    movie_opts = {
-        "movie_name": req.movie_name or "",
-        "industry": req.industry or "",
-        "release_year": req.release_year or "",
-        "trailer_url": req.trailer_url or "",
-        "local_trailer_file": req.local_trailer_file or "",
-        "bg_removal_mode": req.bg_removal_mode or base_tpl.get("bg_removal_mode", "none"),
-        "chroma_color": req.chroma_color or base_tpl.get("chroma_color", "auto"),
-        "chroma_similarity": req.chroma_similarity if req.chroma_similarity is not None else base_tpl.get("chroma_similarity", 0.28),
-        "intro_style": req.intro_style or base_tpl.get("intro_style", "none"),
-        "pinned_shot_indices": req.pinned_shot_indices or [],
-        "troll_frequency": req.troll_frequency or base_tpl.get("troll_frequency", "medium"),
-        "sequence_blocks": req.sequence_blocks or base_tpl.get("sequence_blocks"),
-        "custom_intro_clip": resolved_intro_clip,
-        "custom_outro_clip": resolved_outro_clip,
-        "announcer_clip": resolved_announcer_clip,
-    }
-
-    variation_configs = await asyncio.to_thread(
-        build_variation_configs,
-        base_tpl,
-        clips,
-        req.topic_prompt or base_tpl.get("prompt_template", ""),
-        req.variation_count or 3,
-        req.variation_axes or base_tpl.get("variation_axes") or ["hooks", "caption_preset", "music"],
-        req.language or base_tpl.get("language") or "en",
-        req.script_style or base_tpl.get("script_style") or "native",
-        MUSIC_DIR,
-        llm_director,
-        movie_opts,
-    )
+    initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
+    has_any_link = bool((req.review_url or "").strip() or (req.announcer_url or "").strip() or (req.movie_name or "").strip())
+    if not initial_clips and not has_any_link:
+        raise HTTPException(status_code=400, detail="Select a clip, paste a Video Link, or enter a Movie Name in Step 2.")
 
     job_id = uuid.uuid4().hex[:10]
+    STUDIO_JOB_CONTROLS[job_id] = "running"
     STUDIO_JOBS[job_id] = {
         "job_id": job_id,
         "status": "queued",
-        "progress_pct": 0,
-        "current_step": f"Queued {len(variation_configs)} variation(s)...",
+        "progress_pct": 3,
+        "current_step": "Starting AI pipeline & preparing media...",
         "template_name": base_tpl.get("name", "Custom Template"),
-        "language": variation_configs[0]["language"] if variation_configs else "en",
-        "script_style": variation_configs[0]["script_style"] if variation_configs else "native",
-        "total_variations": len(variation_configs),
+        "language": req.language or base_tpl.get("language") or "te",
+        "script_style": req.script_style or base_tpl.get("script_style") or "native",
+        "total_variations": max(1, int(req.variation_count or 1)),
         "completed_variations": 0,
         "created_at": int(time.time()),
+        "error": None,
         "variations": [
             {
-                "index": v["index"],
-                "label": v["label"],
-                "angle": v["angle"],
-                "language": v["language"],
-                "script_style": v["script_style"],
-                "aspect_ratio": v["aspect_ratio"],
-                "caption_preset": v["caption_preset"],
-                "caption_position": v["caption_position"],
-                "pacing_mode": v["pacing_mode"],
-                "music_track": v["music_track"],
-                "hook_text": v["headline"],
-                "caption": v["social_caption"],
-                "hashtags": v["hashtags"],
+                "index": 1,
+                "label": base_tpl.get("name", "Render"),
                 "status": "queued",
                 "output_video": None,
                 "video_url": None,
@@ -3180,22 +3117,198 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "duration": None,
                 "error": None,
             }
-            for v in variation_configs
         ],
     }
 
-    asyncio.create_task(
-        run_batch_variation_job(
-            job_id=job_id,
-            variation_configs=variation_configs,
-            resolve_clip_fn=_resolve_studio_clip_path,
-            media_info_fn=get_media_info,
-            temp_dir=TEMP_DIR,
-            music_dir=MUSIC_DIR,
-            watermark_dir=WATERMARK_DIR,
-        )
-    )
-    return {"status": "success", "job": STUDIO_JOBS[job_id]}
+    async def _prepare_and_run_studio_job() -> None:
+        job = STUDIO_JOBS[job_id]
+
+        def _is_cancelled() -> bool:
+            return STUDIO_JOB_CONTROLS.get(job_id) == "cancelled"
+
+        def _dl_prog(pct: int, msg: str) -> None:
+            while STUDIO_JOB_CONTROLS.get(job_id) == "paused":
+                job["status"] = "paused"
+                job["current_step"] = f"Paused — {msg}"
+                time.sleep(0.45)
+            if _is_cancelled():
+                raise RuntimeError("Render cancelled by user.")
+            job["status"] = "running"
+            job["progress_pct"] = max(int(job.get("progress_pct") or 0), min(28, int(pct)))
+            job["current_step"] = msg
+
+        try:
+            job["status"] = "running"
+            clips = list(initial_clips)
+
+            if req.review_url and req.review_url.strip():
+                job["current_step"] = "Fetching video link..."
+                url_path = await asyncio.to_thread(
+                    _resolve_review_url_cached,
+                    req.review_url,
+                    req.review_start_sec,
+                    req.review_duration_sec,
+                    _dl_prog,
+                    _is_cancelled,
+                )
+                if url_path:
+                    fname = os.path.basename(url_path)
+                    if fname not in clips:
+                        clips.insert(0, fname)
+
+            if not clips and (req.movie_name and req.movie_name.strip()):
+                job["current_step"] = f"Searching review/trailer for '{req.movie_name}'..."
+                job["progress_pct"] = 6
+
+                def _auto_find_explainer() -> Optional[str]:
+                    import yt_dlp
+                    q = f"ytsearch6:{req.movie_name.strip()} roast pitch meeting explanation review {req.language or ''}".strip()
+                    with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True, "no_warnings": True}) as ydl:
+                        res = ydl.extract_info(q, download=False)
+                    entries = [e for e in ((res or {}).get("entries") or []) if isinstance(e, dict) and e.get("webpage_url")]
+                    entries.sort(key=lambda e: (0 if (150.0 <= float(e.get("duration") or 0) <= 950.0) else 1, -float(e.get("view_count") or 0)))
+                    if not entries:
+                        return None
+                    return _resolve_review_url_cached(
+                        entries[0]["webpage_url"],
+                        progress_cb=_dl_prog,
+                        cancel_check=_is_cancelled,
+                    )
+
+                auto_p = await asyncio.to_thread(_auto_find_explainer)
+                if auto_p:
+                    clips.append(os.path.basename(auto_p))
+
+            if _is_cancelled():
+                raise RuntimeError("Render cancelled by user.")
+
+            if not clips:
+                raise RuntimeError("No usable video clip resolved. Check your uploaded clips or link.")
+
+            for c in clips:
+                if not _resolve_studio_clip_path(c):
+                    raise RuntimeError(f"Clip not found: {c}")
+
+            resolved_intro_clip = req.custom_intro_clip if req.custom_intro_clip is not None else base_tpl.get("custom_intro_clip", "")
+            resolved_outro_clip = req.custom_outro_clip if req.custom_outro_clip is not None else base_tpl.get("custom_outro_clip", "")
+            if req.custom_intro_url and req.custom_intro_url.strip():
+                ip = await asyncio.to_thread(_resolve_review_url_cached, req.custom_intro_url, 0.0, 4.0, _dl_prog, _is_cancelled)
+                if ip:
+                    resolved_intro_clip = os.path.basename(ip)
+            if req.custom_outro_url and req.custom_outro_url.strip():
+                op = await asyncio.to_thread(_resolve_review_url_cached, req.custom_outro_url, 0.0, 4.0, _dl_prog, _is_cancelled)
+                if op:
+                    resolved_outro_clip = os.path.basename(op)
+
+            resolved_announcer_clip = (req.announcer_clip or "").strip()
+            if req.announcer_url and req.announcer_url.strip():
+                job["current_step"] = "Downloading Announcer Track..."
+                ap = await asyncio.to_thread(_resolve_review_url_cached, req.announcer_url.strip(), None, None, _dl_prog, _is_cancelled)
+                if ap:
+                    resolved_announcer_clip = os.path.basename(ap)
+                    if resolved_announcer_clip not in clips:
+                        clips.append(resolved_announcer_clip)
+
+            if _is_cancelled():
+                raise RuntimeError("Render cancelled by user.")
+
+            movie_opts = {
+                "movie_name": req.movie_name or "",
+                "industry": req.industry or "",
+                "release_year": req.release_year or "",
+                "trailer_url": req.trailer_url or "",
+                "local_trailer_file": req.local_trailer_file or "",
+                "bg_removal_mode": req.bg_removal_mode or base_tpl.get("bg_removal_mode", "none"),
+                "chroma_color": req.chroma_color or base_tpl.get("chroma_color", "auto"),
+                "chroma_similarity": req.chroma_similarity if req.chroma_similarity is not None else base_tpl.get("chroma_similarity", 0.28),
+                "intro_style": req.intro_style or base_tpl.get("intro_style", "none"),
+                "pinned_shot_indices": req.pinned_shot_indices or [],
+                "troll_frequency": req.troll_frequency or base_tpl.get("troll_frequency", "medium"),
+                "sequence_blocks": req.sequence_blocks or base_tpl.get("sequence_blocks"),
+                "custom_intro_clip": resolved_intro_clip,
+                "custom_outro_clip": resolved_outro_clip,
+                "announcer_clip": resolved_announcer_clip,
+            }
+
+            job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
+            job["current_step"] = "Building AI variation plan..."
+            variation_configs = await asyncio.to_thread(
+                build_variation_configs,
+                base_tpl,
+                clips,
+                req.topic_prompt or base_tpl.get("prompt_template", ""),
+                req.variation_count or 1,
+                req.variation_axes or base_tpl.get("variation_axes") or ["hooks", "caption_preset", "music"],
+                req.language or base_tpl.get("language") or "en",
+                req.script_style or base_tpl.get("script_style") or "native",
+                MUSIC_DIR,
+                llm_director,
+                movie_opts,
+            )
+
+            job["total_variations"] = len(variation_configs)
+            job["language"] = variation_configs[0]["language"] if variation_configs else job["language"]
+            job["script_style"] = variation_configs[0]["script_style"] if variation_configs else job["script_style"]
+            job["variations"] = [
+                {
+                    "index": v["index"],
+                    "label": v["label"],
+                    "angle": v["angle"],
+                    "language": v["language"],
+                    "script_style": v["script_style"],
+                    "aspect_ratio": v["aspect_ratio"],
+                    "caption_preset": v["caption_preset"],
+                    "caption_position": v["caption_position"],
+                    "pacing_mode": v["pacing_mode"],
+                    "music_track": v["music_track"],
+                    "hook_text": v["headline"],
+                    "caption": v["social_caption"],
+                    "hashtags": v["hashtags"],
+                    "status": "queued",
+                    "output_video": None,
+                    "video_url": None,
+                    "download_url": None,
+                    "duration": None,
+                    "error": None,
+                }
+                for v in variation_configs
+            ]
+
+            await run_batch_variation_job(
+                job_id=job_id,
+                variation_configs=variation_configs,
+                resolve_clip_fn=_resolve_studio_clip_path,
+                media_info_fn=get_media_info,
+                temp_dir=TEMP_DIR,
+                music_dir=MUSIC_DIR,
+                watermark_dir=WATERMARK_DIR,
+            )
+        except Exception as exc:
+            is_cancel = ("cancelled" in str(exc).lower()) or (STUDIO_JOB_CONTROLS.get(job_id) == "cancelled")
+            job["status"] = "cancelled" if is_cancel else "failed"
+            job["progress_pct"] = 100
+            job["error"] = str(exc)
+            job["current_step"] = "Render cancelled by user." if is_cancel else f"Failed: {str(exc)[:140]}"
+            for v in job.get("variations") or []:
+                if v.get("status") not in ("completed",):
+                    v["status"] = job["status"]
+                    v["error"] = str(exc)
+
+    asyncio.create_task(_prepare_and_run_studio_job())
+    return {"status": "success", "job_id": job_id, "job": STUDIO_JOBS[job_id]}
+
+
+@app.post("/api/studio/jobs/{job_id}/control")
+async def api_control_studio_job(job_id: str, request: Request):
+    from .template_studio import STUDIO_JOBS, set_studio_job_control
+    if job_id not in STUDIO_JOBS:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    body = await request.json()
+    action = str((body or {}).get("action") or "").strip().lower()
+    if action not in ("pause", "resume", "cancel", "stop"):
+        raise HTTPException(status_code=400, detail="Unsupported action")
+    new_state = set_studio_job_control(job_id, action)
+    return {"status": "success", "control_state": new_state, "job": STUDIO_JOBS[job_id]}
 
 
 @app.get("/api/studio/jobs/{job_id}")
@@ -3499,44 +3612,46 @@ async def api_preview_trailer_shots(req: PreviewTrailerShotsRequest):
 async def api_preview_template(req: PreviewTemplateRequest, request: Request):
     _require_studio_access(request)
     from .template_studio import resolve_aspect_dimensions
-    from video_editor.subtitle_generator import SubtitleGenerator
     from video_editor.background_remover import render_cutout_preview_png
+    import glob as _glob
+
+    # Prune stale temp_preview_tpl_* images so disk never grows unbounded
+    try:
+        old_prevs = sorted(_glob.glob(os.path.join(TEMP_DIR, "temp_preview_tpl_*.png")), key=os.path.getmtime)
+        for op in old_prevs[:-4]:
+            os.remove(op)
+    except Exception:
+        pass
 
     tw, th = resolve_aspect_dimensions(req.aspect_ratio)
-    ts = int(time.time())
-    base_png = os.path.join(TEMP_DIR, f"temp_tpl_base_{ts}.png")
-    ass_path = os.path.join(TEMP_DIR, f"temp_tpl_prev_{ts}.ass")
+    ts = int(time.time() * 1000)
     out_png = f"temp_preview_tpl_{ts}.png"
     out_png_path = os.path.join(TEMP_DIR, out_png)
 
     fg_p = _resolve_studio_clip_path(req.foreground_clip) if req.foreground_clip else None
     if not fg_p and req.review_url and req.review_url.strip():
-        try:
-            fg_p = await asyncio.to_thread(
-                _resolve_review_url_cached,
-                req.review_url,
-                req.review_start_sec,
-                req.review_duration_sec,
-            )
-        except Exception:
-            fg_p = None
+        # Only use an already-cached local download; NEVER trigger full video downloads on preview!
+        fg_p = _find_existing_cached_review_url(req.review_url, req.review_start_sec, req.review_duration_sec)
     bg_p = _resolve_studio_clip_path(req.background_clip) if req.background_clip else None
 
-    if fg_p:
+    if fg_p and os.path.exists(fg_p):
         if (req.bg_removal_mode or "none") == "none":
-            # Extract clean representative frame from user's selected video when cutout is disabled (e.g. Movie Recap)
-            subprocess.run([
-                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                "-ss", "2.0", "-i", fg_p,
-                "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}",
-                "-frames:v", "1", base_png,
-            ], check=False)
-        if not os.path.exists(base_png):
+            await asyncio.to_thread(
+                subprocess.run,
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", "2.0", "-i", fg_p,
+                    "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}",
+                    "-frames:v", "1", out_png_path,
+                ],
+                check=False,
+            )
+        if not os.path.exists(out_png_path):
             await asyncio.to_thread(
                 render_cutout_preview_png,
                 fg_p,
                 bg_p,
-                base_png,
+                out_png_path,
                 req.bg_removal_mode or "face_cutout",
                 req.chroma_color or "auto",
                 float(req.chroma_similarity or 0.28),
@@ -3544,50 +3659,13 @@ async def api_preview_template(req: PreviewTemplateRequest, request: Request):
                 th,
                 "bottom_center",
             )
-    else:
-        subprocess.run([
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "lavfi", "-i", f"color=c=#141418:s={tw}x{th}:d=0.1",
-            "-frames:v", "1", base_png,
-        ], check=True)
-
-    defaults = llm_director._default_copy_for_lang(req.language or "te", req.script_style or "native")
-    sample = (req.sample_text or defaults["hook_text"]).strip()
-    words_list = [
-        {"word": w, "start": round(i * 0.28, 2), "end": round((i + 1) * 0.28, 2)}
-        for i, w in enumerate(sample.split())
-    ]
-    sg = SubtitleGenerator({
-        "subtitles": {
-            "preset": req.caption_preset or "slumart",
-            "position": req.caption_position or "smart",
-            "caption_scale": float(req.caption_scale or 1.0),
+        return {
+            "status": "success",
+            "image_url": f"/media/{out_png}" if os.path.exists(out_png_path) else "",
+            "has_frame": os.path.exists(out_png_path),
         }
-    })
-    sg.generate_ass(
-        words_list,
-        ass_path,
-        video_width=tw,
-        video_height=th,
-        custom_placement=req.caption_position or "smart",
-        prefer_custom=False,
-        language_hint=req.language or "te",
-    )
-    esc_ass = ass_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-    subprocess.run([
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-i", base_png,
-        "-vf", f"ass='{esc_ass}'",
-        "-frames:v", "1", out_png_path,
-    ], check=True)
 
-    for p in (base_png, ass_path):
-        if os.path.exists(p):
-            try:
-                os.remove(p)
-            except Exception:
-                pass
-    return {"status": "success", "image_url": f"/media/{out_png}", "sample_text": sample}
+    return {"status": "success", "image_url": "", "has_frame": False}
 
 @app.post("/api/dispatch")
 async def dispatch_task(req: MultiPlatformDispatchRequest):

@@ -450,7 +450,7 @@ def generate_recap_beat_plan_from_cues(
             best_c = max(cand_cues, key=lambda c: sum(2 for k in twist_kws if k in c[2].lower()) + len(c[2]) * 0.02)
             end_t = min(duration_sec - 60.0, best_c[1] + 25.0)
 
-    num_beats = max(14, min(32, int(target_duration / 8.5)))
+    num_beats = max(12, min(180, int(target_duration / 9.5)))
     step = (end_t - start_t) / float(max(1, num_beats - 2))
     beats: List[RecapBeat] = []
 
@@ -1337,6 +1337,7 @@ def render_movie_recap_video(
     progress_cb: Optional[Callable[[int, str], None]] = None,
     narrator_mode: str = "ai_voiceover",
     announcer_media_path: Optional[str] = None,
+    control_cb: Optional[Callable[[], str]] = None,
 ) -> Dict[str, Any]:
     """
     Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
@@ -1347,9 +1348,26 @@ def render_movie_recap_video(
       5. Renders dynamic tracked + two-person dialogue cut 9:16 clips + cliffhanger Subscribe/Bell blur outro.
       6. Mixes serious thriller BGM cleanly ducked under voiceover & burns legible Kohinoor Telugu captions.
     """
+    from video_editor.low_spec_optimizer import HardwareOptimizer
+
     t0_wall = time.time()
     os.makedirs(temp_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
+    hw_prof = HardwareOptimizer.apply_runtime_memory_caps()
+    eff_preset = hw_prof.get("ffmpeg_preset", "veryfast")
+    eff_crf = hw_prof.get("ffmpeg_crf", "20")
+
+    def _wait_if_paused_or_stop() -> None:
+        if not control_cb:
+            return
+        while True:
+            st = str(control_cb() or "running").lower()
+            if st in ("cancelled", "canceled", "stop", "stopped"):
+                raise RuntimeError("Render cancelled by user.")
+            if st == "paused":
+                time.sleep(0.45)
+                continue
+            return
 
     if aspect_ratio == "16:9":
         target_w, target_h = 1920, 1080
@@ -1371,8 +1389,10 @@ def render_movie_recap_video(
 
     if progress_cb:
         progress_cb(6, f"Running OCR scan to locate '{movie_name}' title card...")
+    _wait_if_paused_or_stop()
     title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
     logger.info(f"OCR Title Card Discovery for '{movie_name}': {title_hit}")
+    _wait_if_paused_or_stop()
 
     use_uploaded_announcer = bool(announcer_media_path and os.path.exists(announcer_media_path))
     padded_wavs: List[str] = []
@@ -1475,6 +1495,7 @@ def render_movie_recap_video(
     vid_concat_txt = os.path.join(temp_dir, "vid_concat.txt")
     with open(vid_concat_txt, "w") as vf:
         for idx, b in enumerate(beats):
+            _wait_if_paused_or_stop()
             if progress_cb:
                 progress_cb(40 + int((idx / max(1, len(beats))) * 38), f"Framing & tracking scene {idx + 1}/{len(beats)} ({b.shot_mode})...")
             c_path = os.path.join(temp_dir, f"clip_{idx:02d}.mp4")
@@ -1493,6 +1514,11 @@ def render_movie_recap_video(
             )
             clip_paths.append(c_path)
             vf.write(f"file '{os.path.abspath(c_path)}'\n")
+            if (idx + 1) % 4 == 0:
+                HardwareOptimizer.release_memory()
+
+    _wait_if_paused_or_stop()
+    HardwareOptimizer.release_memory()
 
     stitched_vid = os.path.join(temp_dir, "stitched_no_sub.mp4")
     if progress_cb:
@@ -1547,8 +1573,8 @@ def render_movie_recap_video(
             "-stream_loop", "-1", "-i", music_track,
             "-filter_complex", fc_mix,
             "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+            "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p",
+            "-threads", "0", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
             final_out,
         ]
     else:
@@ -1559,8 +1585,8 @@ def render_movie_recap_video(
             "-vf", f"ass='{escaped_ass}'",
             "-af", "dynaudnorm=f=150:g=11,volume=1.3",
             "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+            "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p",
+            "-threads", "0", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
             final_out,
         ]
 

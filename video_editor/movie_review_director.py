@@ -994,7 +994,8 @@ def render_movie_review_short(
     from .background_remover import _detect_video_speaker_box
     from main import load_config
 
-    target_cap = max(15.0, min(600.0, float(target_duration or 60.0)))
+    HardwareOptimizer.apply_runtime_memory_caps()
+    target_cap = max(15.0, min(14400.0, float(target_duration or 60.0)))
     os.makedirs(temp_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
 

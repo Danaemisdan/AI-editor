@@ -115,6 +115,78 @@ Filename: "{{app}}\\CineCut Studio.exe"; Description: "Launch CineCut Studio"; F
         fp.write(txt)
 
 
+def write_msix_manifest_and_assets(msix_root: str, app_dir: str, icon_src: str, version: str = "1.0.2") -> None:
+    """Stages Windows Store / Microsoft Partner Center MSIX layout cleanly from staged app dir."""
+    import shutil
+    from PIL import Image
+
+    os.makedirs(msix_root, exist_ok=True)
+    # Copy app payload directly into MSIX package root
+    for item in os.listdir(app_dir):
+        s = os.path.join(app_dir, item)
+        d = os.path.join(msix_root, item)
+        if os.path.isdir(s):
+            shutil.copytree(s, d, dirs_exist_ok=True)
+        elif os.path.isfile(s):
+            shutil.copy2(s, d)
+
+    assets_dir = os.path.join(msix_root, "Assets")
+    os.makedirs(assets_dir, exist_ok=True)
+    im = Image.open(icon_src).convert("RGBA")
+    for fname, (w, h) in (
+        ("StoreLogo.png", (50, 50)),
+        ("Square44x44Logo.png", (44, 44)),
+        ("Square150x150Logo.png", (150, 150)),
+    ):
+        im.resize((w, h), Image.Resampling.LANCZOS).save(os.path.join(assets_dir, fname))
+
+    wide = Image.new("RGBA", (310, 150), (9, 9, 11, 255))
+    emblem = im.resize((104, 104), Image.Resampling.LANCZOS)
+    wide.paste(emblem, ((310 - 104) // 2, (150 - 104) // 2), emblem)
+    wide.save(os.path.join(assets_dir, "Wide310x150Logo.png"))
+
+    parts = [p for p in str(version).lstrip("v").split(".") if p.isdigit()]
+    while len(parts) < 4:
+        parts.append("0")
+    win_ver = ".".join(parts[:4])
+
+    manifest = f"""<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap rescap">
+  <Identity Name="CineCutStudio.Desktop" Publisher="CN=CineCutStudio" Version="{win_ver}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>CineCut Studio</DisplayName>
+    <PublisherDisplayName>CineCut Studio</PublisherDisplayName>
+    <Logo>Assets\\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="CineCutStudio" Executable="CineCut Studio.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="CineCut Studio"
+                          Description="AI Movie Review &amp; Recap Studio"
+                          BackgroundColor="#09090b"
+                          Square150x150Logo="Assets\\Square150x150Logo.png"
+                          Square44x44Logo="Assets\\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\\Wide310x150Logo.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
+"""
+    with open(os.path.join(msix_root, "AppxManifest.xml"), "w", encoding="utf-8") as fp:
+        fp.write(manifest)
+
+
 def write_linux_launcher(out_sh: str) -> None:
     txt = (
         "#!/usr/bin/env bash\n"
@@ -139,5 +211,7 @@ if __name__ == "__main__":
         make_win_zip(sys.argv[2], sys.argv[3])
     elif cmd == "inno-iss":
         write_inno_iss(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "1.0.1")
+    elif cmd == "msix-stage":
+        write_msix_manifest_and_assets(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else "1.0.2")
     elif cmd == "lin-sh":
         write_linux_launcher(sys.argv[2])

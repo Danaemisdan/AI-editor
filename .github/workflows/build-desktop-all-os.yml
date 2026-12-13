@@ -38,7 +38,7 @@ jobs:
           $ggufUrl = "https://huggingface.co/unsloth/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q2_K.gguf"
           Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\llama_3b_gguf\Llama-3.2-3B-Instruct-Q2_K.gguf
 
-      - name: Compile Windows Launcher (with AppIcon.ico) & Create Setup.exe
+      - name: Compile Windows Launcher (with AppIcon.ico), Setup.exe & Microsoft Store MSIX
         shell: pwsh
         run: |
           mkdir stage_win\CineCut-Studio\_internal -Force
@@ -49,8 +49,15 @@ jobs:
           gcc -O2 -municode -mwindows scripts/win_launcher.c temp_win_icon.o -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           New-Item -ItemType Directory -Force -Path dist\releases | Out-Null
           choco install innosetup -y
-          python scripts/ci_package_helpers.py inno-iss cinecut_win.iss 1.0.1
+          python scripts/ci_package_helpers.py inno-iss cinecut_win.iss 1.0.2
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" cinecut_win.iss
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1
+          if ($makeappx) {
+            python scripts/ci_package_helpers.py msix-stage stage_msix stage_win\CineCut-Studio public\apple-touch-icon.png 1.0.2
+            & $makeappx.FullName pack /o /d stage_msix /p "dist\releases\CineCut-Studio-Windows.msix"
+          } else {
+            Write-Host "[CI] MakeAppx.exe not present on runner image; skipped .msix"
+          }
           Get-ChildItem dist\releases | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v4
