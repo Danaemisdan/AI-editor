@@ -192,7 +192,13 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
             zf.extractall(ext_dir)
 
     subdirs = [d for d in os.listdir(ext_dir) if os.path.isdir(os.path.join(ext_dir, d))]
-    if os.path.isdir(os.path.join(ext_dir, "CineCut-Studio")):
+    if os.path.isdir(os.path.join(ext_dir, "CineCut Studio.app", "Contents", "Resources")):
+        src_root = os.path.join(ext_dir, "CineCut Studio.app", "Contents", "Resources")
+    elif os.path.isdir(os.path.join(ext_dir, "CineCut-Studio", "_internal")):
+        src_root = os.path.join(ext_dir, "CineCut-Studio", "_internal")
+    elif os.path.isdir(os.path.join(ext_dir, "CineCut-Studio", ".runtime")):
+        src_root = os.path.join(ext_dir, "CineCut-Studio", ".runtime")
+    elif os.path.isdir(os.path.join(ext_dir, "CineCut-Studio")):
         src_root = os.path.join(ext_dir, "CineCut-Studio")
     elif len(subdirs) == 1 and (
         os.path.exists(os.path.join(ext_dir, subdirs[0], "engine_core.bin"))
@@ -352,7 +358,10 @@ def main():
     port = free_port()
     py_exe = ensure_deps()
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
-    srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], cwd=ROOT, env=env)
+    kw = {"cwd": ROOT, "env": env}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000
+    srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], **kw)
     try:
         if wait_health(f"http://127.0.0.1:{port}/api/health"):
             open_app_window(f"http://127.0.0.1:{port}/studio")

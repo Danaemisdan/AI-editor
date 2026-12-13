@@ -11,6 +11,7 @@ import glob
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -115,26 +116,103 @@ def _prepare_stage(stage_dir: str) -> None:
         )
 
 
-def _zip_dir(src_dir: str, zip_path: str, extra_files: list = None) -> None:
+def _zip_dir(src_dir: str, zip_path: str, extra_files: list = None, root_name: str = "CineCut-Studio", inner_sub: str = "") -> None:
     """Streams staged dir + direct LLM snapshot files cleanly without duplicate copies or RAM spikes."""
-    root_name = "CineCut-Studio"
+    def _join_arc(*parts):
+        clean = [p.strip("/") for p in parts if p and p.strip("/")]
+        return "/".join(clean)
+
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as zf:
         for base, _, files in os.walk(src_dir):
             for fn in files:
                 full = os.path.join(base, fn)
                 rel = os.path.relpath(full, src_dir)
+                arc = _join_arc(root_name, inner_sub, rel)
                 ctype = zipfile.ZIP_STORED if fn.endswith((".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".bin")) else zipfile.ZIP_DEFLATED
-                zf.write(full, arcname=os.path.join(root_name, rel), compress_type=ctype)
+                zinfo = zipfile.ZipInfo.from_file(full, arcname=arc)
+                zinfo.compress_type = ctype
+                with open(full, "rb") as rf, zf.open(zinfo, "w") as wf:
+                    shutil.copyfileobj(rf, wf, length=1024 * 1024)
         for src_p, arc_rel in (extra_files or []):
+            arc = _join_arc(root_name, inner_sub, arc_rel)
             ctype = zipfile.ZIP_STORED if src_p.endswith((".gguf", ".safetensors")) else zipfile.ZIP_DEFLATED
-            zf.write(src_p, arcname=os.path.join(root_name, arc_rel), compress_type=ctype)
+            zinfo = zipfile.ZipInfo.from_file(src_p, arcname=arc)
+            zinfo.compress_type = ctype
+            with open(src_p, "rb") as rf, zf.open(zinfo, "w") as wf:
+                shutil.copyfileobj(rf, wf, length=1024 * 1024)
 
 
-def _targz_dir(src_dir: str, tgz_path: str, extra_files: list = None) -> None:
+def _targz_dir(src_dir: str, tgz_path: str, extra_files: list = None, inner_sub: str = ".runtime", top_files: list = None) -> None:
     with tarfile.open(tgz_path, "w:gz", compresslevel=1) as tf:
-        tf.add(src_dir, arcname="CineCut-Studio")
+        runtime_arc = f"CineCut-Studio/{inner_sub}".rstrip("/")
+        tf.add(src_dir, arcname=runtime_arc)
         for src_p, arc_rel in (extra_files or []):
-            tf.add(src_p, arcname=os.path.join("CineCut-Studio", arc_rel))
+            tf.add(src_p, arcname=f"{runtime_arc}/{arc_rel}")
+        for src_p, top_rel in (top_files or []):
+            tf.add(src_p, arcname=f"CineCut-Studio/{top_rel}")
+
+
+def _build_windows_exe(out_exe: str) -> None:
+    res_o = os.path.abspath(os.path.join("temp", "win_icon.o"))
+    subprocess.run(["x86_64-w64-mingw32-windres", "scripts/win_icon.rc", "-O", "coff", "-o", res_o], check=True)
+    subprocess.run(
+        ["x86_64-w64-mingw32-gcc", "-O2", "-municode", "-mwindows", "scripts/win_launcher.c", res_o, "-o", out_exe],
+        check=True,
+    )
+    if os.path.exists(res_o):
+        os.remove(res_o)
+
+
+def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list) -> None:
+    if os.path.exists(app_dir):
+        shutil.rmtree(app_dir)
+    contents = os.path.join(app_dir, "Contents")
+    macos_dir = os.path.join(contents, "MacOS")
+    res_dir = os.path.join(contents, "Resources")
+    os.makedirs(macos_dir, exist_ok=True)
+    shutil.copytree(stage_resources, res_dir, dirs_exist_ok=True)
+
+    # Embed MLX 3B weights directly into Contents/Resources/assets/models/llama_3b_mlx/
+    for src_p, arc_rel in mlx_extra:
+        dst_p = os.path.join(res_dir, arc_rel)
+        os.makedirs(os.path.dirname(dst_p), exist_ok=True)
+        shutil.copy2(src_p, dst_p)
+
+    # Copy crisp monochrome AppIcon.icns
+    icns_src = os.path.abspath("assets/icons/AppIcon.icns")
+    if os.path.exists(icns_src):
+        shutil.copy2(icns_src, os.path.join(res_dir, "AppIcon.icns"))
+
+    # Compile Universal macOS Mach-O launcher binary (Apple Silicon arm64 + Intel x86_64)
+    bin_out = os.path.join(macos_dir, "CineCut Studio")
+    subprocess.run(
+        ["clang", "-O2", "-arch", "arm64", "-arch", "x86_64", "scripts/mac_launcher.c", "-o", bin_out],
+        check=True,
+    )
+    os.chmod(bin_out, 0o755)
+
+    # Write Apple Info.plist
+    plist_txt = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>CineCut Studio</string>
+  <key>CFBundleDisplayName</key><string>CineCut Studio</string>
+  <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
+  <key>CFBundleVersion</key><string>1.0.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>CineCut Studio</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><false/>
+</dict>
+</plist>
+"""
+    with open(os.path.join(contents, "Info.plist"), "w", encoding="utf-8") as fp:
+        fp.write(plist_txt)
+
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_dir], check=True)
 
 
 def build_all_releases() -> None:
@@ -152,45 +230,46 @@ def build_all_releases() -> None:
         if os.path.exists(old_p):
             os.remove(old_p)
 
-    # Stream cross-platform Llama-3.2-3B GGUF directly into Windows & Linux bundles (0 duplicate stage copy!)
+    # 1. Windows ZIP: ONLY `CineCut Studio.exe` (with embedded icon) + `_internal/` runtime folder!
     gguf_src = _resolve_gguf_file()
     gguf_extra = [(gguf_src, f"assets/models/llama_3b_gguf/{os.path.basename(gguf_src)}")] if gguf_src else []
-
-    # 2. Windows ZIP (Full AI: GGUF 3B LLM + YuNet + YOLOv8n + EasyOCR + Whisper)
-    bat_path = os.path.join(stage, "CineCut Studio.bat")
-    with open(bat_path, "w", encoding="utf-8") as fp:
-        fp.write("@echo off\r\ncd /d \"%~dp0\"\r\npython desktop_app\\launcher.py\r\nif errorlevel 1 pause\r\n")
+    win_exe = os.path.abspath(os.path.join("temp", "CineCut Studio.exe"))
+    _build_windows_exe(win_exe)
     win_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-Windows.zip")
-    _zip_dir(stage, win_zip, extra_files=gguf_extra)
-    os.remove(bat_path)
+    _zip_dir(stage, win_zip, extra_files=gguf_extra, root_name="CineCut-Studio", inner_sub="_internal")
+    with zipfile.ZipFile(win_zip, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as zf:
+        zf.write(win_exe, arcname="CineCut-Studio/CineCut Studio.exe")
+    os.remove(win_exe)
     print(f"[PACKAGED] {win_zip} ({os.path.getsize(win_zip)/(1024*1024):.1f} MB)")
 
-    # 3. Linux TAR.GZ (Full AI: GGUF 3B LLM + YuNet + YOLOv8n + EasyOCR + Whisper)
-    sh_path = os.path.join(stage, "CineCut-Studio.sh")
-    with open(sh_path, "w", encoding="utf-8") as fp:
-        fp.write("#!/usr/bin/env bash\nset -e\ncd \"$(dirname \"$(readlink -f \"$0\")\")\"\npython3 desktop_app/launcher.py\n")
-    os.chmod(sh_path, os.stat(sh_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    desk_path = os.path.join(stage, "CineCutStudio.desktop")
+    # 2. Linux TAR.GZ: clean top-level `CineCut Studio` + `.desktop` launcher + hidden `.runtime/`
+    lin_launcher = os.path.abspath(os.path.join("temp", "CineCut Studio"))
+    with open(lin_launcher, "w", encoding="utf-8") as fp:
+        fp.write("#!/usr/bin/env bash\nset -e\ncd \"$(dirname \"$(readlink -f \"$0\")\")/.runtime\"\npython3 desktop_app/launcher.py\n")
+    os.chmod(lin_launcher, os.stat(lin_launcher).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    desk_path = os.path.abspath(os.path.join("temp", "CineCutStudio.desktop"))
     with open(desk_path, "w", encoding="utf-8") as fp:
         fp.write(
             "[Desktop Entry]\nType=Application\nName=CineCut Studio\n"
-            "Exec=bash -c 'cd \"$(dirname %k)\" && ./CineCut-Studio.sh'\n"
-            "Categories=AudioVideo;Video;\nTerminal=false\n"
+            "Exec=bash -c 'cd \"$(dirname %k)\" && ./\"CineCut Studio\"'\n"
+            "Icon=cinecut\nCategories=AudioVideo;Video;\nTerminal=false\n"
         )
     lin_tgz = os.path.join(RELEASES_DIR, "CineCut-Studio-Linux.tar.gz")
-    _targz_dir(stage, lin_tgz, extra_files=gguf_extra)
-    os.remove(sh_path)
+    top_lin = [(lin_launcher, "CineCut Studio"), (desk_path, "CineCutStudio.desktop")]
+    if os.path.exists("public/apple-touch-icon.png"):
+        top_lin.append((os.path.abspath("public/apple-touch-icon.png"), ".icon.png"))
+    _targz_dir(stage, lin_tgz, extra_files=gguf_extra, inner_sub=".runtime", top_files=top_lin)
+    os.remove(lin_launcher)
     os.remove(desk_path)
     print(f"[PACKAGED] {lin_tgz} ({os.path.getsize(lin_tgz)/(1024*1024):.1f} MB)")
 
-    # 4. macOS ZIP (Full AI: Apple Silicon MLX 3B LLM streamed directly + YuNet + YOLOv8n + EasyOCR + Whisper)
+    # 3. macOS ZIP: ONLY ONE pure native `CineCut Studio.app` bundle (with AppIcon.icns + codesign + all runtime tucked inside Contents/Resources)!
     mlx_extra = [(p, f"assets/models/llama_3b_mlx/{fn}") for p, fn in _resolve_mlx_files()]
-    cmd_path = os.path.join(stage, "CineCut Studio.command")
-    with open(cmd_path, "w", encoding="utf-8") as fp:
-        fp.write("#!/bin/bash\ncd \"$(dirname \"$0\")\"\npython3 desktop_app/launcher.py\n")
-    os.chmod(cmd_path, os.stat(cmd_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    mac_app = os.path.abspath(os.path.join("temp", "CineCut Studio.app"))
+    _build_macos_app_bundle(stage, mac_app, mlx_extra)
     mac_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.zip")
-    _zip_dir(stage, mac_zip, extra_files=mlx_extra)
+    subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", mac_app, mac_zip], check=True)
+    shutil.rmtree(mac_app, ignore_errors=True)
     print(f"[PACKAGED] {mac_zip} ({os.path.getsize(mac_zip)/(1024*1024):.1f} MB)")
 
     shutil.rmtree(stage, ignore_errors=True)
