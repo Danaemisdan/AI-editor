@@ -14,7 +14,13 @@ import yt_dlp
 logger = logging.getLogger(__name__)
 
 MUSIC_DIR = os.path.abspath("assets/music")
-os.makedirs(MUSIC_DIR, exist_ok=True)
+try:
+    if os.path.islink(os.path.abspath("assets")) and not os.path.exists(os.path.abspath("assets")):
+        os.unlink(os.path.abspath("assets"))
+    os.makedirs(MUSIC_DIR, exist_ok=True)
+except OSError:
+    MUSIC_DIR = os.path.abspath("temp/music")
+    os.makedirs(MUSIC_DIR, exist_ok=True)
 
 class MusicScout:
     def __init__(self, output_dir: str = MUSIC_DIR):

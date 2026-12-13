@@ -45,6 +45,68 @@ def _dir_is_writable(path: str) -> bool:
         return False
 
 
+def _find_bundle_resources(ud: str) -> str:
+    """Resolves the live read-only app bundle directory even across macOS AppTranslocation restarts."""
+    if os.path.basename(BUNDLE_ROOT) in ("Resources", "_internal", ".runtime") or ("CineCut Studio.app" in BUNDLE_ROOT) or ("/AppTranslocation/" in BUNDLE_ROOT):
+        if os.path.exists(os.path.join(BUNDLE_ROOT, "assets")):
+            try:
+                with open(os.path.join(ud, "data", ".bundle_root"), "w", encoding="utf-8") as fp:
+                    fp.write(BUNDLE_ROOT)
+            except OSError:
+                pass
+            return BUNDLE_ROOT
+
+    env_br = os.environ.get("CINECUT_BUNDLE_ROOT", "").strip()
+    if env_br and os.path.exists(os.path.join(env_br, "assets")):
+        return env_br
+
+    marker = os.path.join(ud, "data", ".bundle_root")
+    if os.path.exists(marker):
+        try:
+            saved = open(marker, "r", encoding="utf-8").read().strip()
+            if saved and os.path.exists(os.path.join(saved, "assets")):
+                return saved
+        except OSError:
+            pass
+
+    for cand in (
+        "/Applications/CineCut Studio.app/Contents/Resources",
+        os.path.expanduser("~/Applications/CineCut Studio.app/Contents/Resources"),
+        os.path.expanduser("~/Downloads/CineCut Studio.app/Contents/Resources"),
+    ):
+        if os.path.exists(os.path.join(cand, "assets")):
+            return cand
+    return ""
+
+
+def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
+    if not src or not os.path.exists(src):
+        if os.path.islink(dst) and not os.path.exists(dst):
+            try:
+                os.unlink(dst)
+            except OSError:
+                pass
+        return
+    if os.path.islink(dst):
+        try:
+            if not os.path.exists(dst) or os.readlink(dst) != src:
+                os.unlink(dst)
+        except OSError:
+            pass
+    if not os.path.exists(dst):
+        try:
+            if sys.platform.startswith("win"):
+                res = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if res.returncode != 0 or not os.path.exists(dst):
+                    if copy_fallback:
+                        shutil.copytree(src, dst, dirs_exist_ok=True)
+            else:
+                os.symlink(src, dst)
+        except OSError:
+            if copy_fallback:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
 def _prepare_writable_workspace() -> str:
     """
     Runs all writable runtime state (data/, logs/, temp/, output/, .venv/, OTA patches)
@@ -53,50 +115,68 @@ def _prepare_writable_workspace() -> str:
     """
     if os.path.exists(os.path.join(BUNDLE_ROOT, ".git")):
         return BUNDLE_ROOT
-    # Always isolate packaged app writes cleanly in user App Data when running from a .app/_internal/.runtime bundle
     if ("CineCut Studio.app" in BUNDLE_ROOT) or ("/AppTranslocation/" in BUNDLE_ROOT) or (not _dir_is_writable(BUNDLE_ROOT)):
         ud = _user_data_dir()
     else:
         ud = _user_data_dir() if os.path.basename(BUNDLE_ROOT) in ("Resources", "_internal", ".runtime") else BUNDLE_ROOT
 
-    if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
-        return BUNDLE_ROOT
-
     os.makedirs(ud, exist_ok=True)
     for sub in ("data", "logs", "temp", "output", "desktop_app"):
         os.makedirs(os.path.join(ud, sub), exist_ok=True)
 
-    # Link heavy read-only model/asset dirs without copying GBs (refresh link target every launch for AppTranslocation UUIDs)
-    for link_name in ("assets", "public", "styles"):
-        src = os.path.join(BUNDLE_ROOT, link_name)
-        dst = os.path.join(ud, link_name)
-        if not os.path.exists(src):
-            continue
-        if os.path.islink(dst):
+    bundle_res = _find_bundle_resources(ud)
+
+    # Keep assets/ a REAL writable directory so os.makedirs('assets/music') NEVER fails on dangling/RO symlinks,
+    # while symlinking heavy subdirs (models/, trolls/, sounds/, fonts/, icons/) cleanly from the live bundle.
+    ud_assets = os.path.join(ud, "assets")
+    if os.path.islink(ud_assets):
+        try:
+            os.unlink(ud_assets)
+        except OSError:
+            pass
+    os.makedirs(ud_assets, exist_ok=True)
+    for wr_sub in ("music", "trolls", "sounds", "watermarks", "fonts", "icons"):
+        wr_dst = os.path.join(ud_assets, wr_sub)
+        if os.path.islink(wr_dst) and not os.path.exists(wr_dst):
             try:
-                if os.readlink(dst) != src:
-                    os.unlink(dst)
-                    os.symlink(src, dst)
+                os.unlink(wr_dst)
             except OSError:
                 pass
-        elif os.path.exists(dst):
-            # Existing real dir left over: replace with symlink only if empty, else keep
-            try:
-                if not os.listdir(dst):
-                    os.rmdir(dst)
-                    os.symlink(src, dst)
-            except OSError:
-                pass
+        src_sub = os.path.join(bundle_res, "assets", wr_sub) if bundle_res else ""
+        if src_sub and os.path.isdir(src_sub):
+            os.makedirs(wr_dst, exist_ok=True)
+            # Populate lightweight bundled files into writable subdir if not already present
+            for root_d, _, fns in os.walk(src_sub):
+                rel_d = os.path.relpath(root_d, src_sub)
+                tgt_d = wr_dst if rel_d == "." else os.path.join(wr_dst, rel_d)
+                os.makedirs(tgt_d, exist_ok=True)
+                for fn in fns:
+                    sf = os.path.join(root_d, fn)
+                    df = os.path.join(tgt_d, fn)
+                    if not os.path.exists(df):
+                        try:
+                            shutil.copy2(sf, df)
+                        except OSError:
+                            pass
         else:
-            try:
-                if sys.platform.startswith("win"):
-                    res = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    if res.returncode != 0 or not os.path.exists(dst):
-                        shutil.copytree(src, dst, dirs_exist_ok=True)
-                else:
-                    os.symlink(src, dst)
-            except OSError:
-                shutil.copytree(src, dst, dirs_exist_ok=True)
+            os.makedirs(wr_dst, exist_ok=True)
+
+    if bundle_res:
+        _link_or_copy_dir(os.path.join(bundle_res, "assets", "models"), os.path.join(ud_assets, "models"), copy_fallback=False)
+        for link_name in ("public", "styles"):
+            _link_or_copy_dir(os.path.join(bundle_res, link_name), os.path.join(ud, link_name), copy_fallback=True)
+    else:
+        for link_name in ("public", "styles"):
+            p = os.path.join(ud, link_name)
+            if os.path.islink(p) and not os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+            os.makedirs(p, exist_ok=True)
+
+    if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
+        return ud
 
     # Seed lightweight runtime files into writable dir on first run (or if missing)
     for frel in ("engine_core.bin", "boot_vault.py", "main.py", "config.yaml", "requirements.txt"):
@@ -109,7 +189,6 @@ def _prepare_writable_workspace() -> str:
         d = os.path.join(ud, "desktop_app", df)
         if os.path.isfile(s) and not os.path.exists(d):
             shutil.copy2(s, d)
-    # Remove stale compiled boot_vault.pyc if boot_vault.py is present
     stale_pyc = os.path.join(ud, "boot_vault.pyc")
     if os.path.exists(os.path.join(ud, "boot_vault.py")) and os.path.exists(stale_pyc):
         try:
