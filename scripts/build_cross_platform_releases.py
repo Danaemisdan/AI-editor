@@ -265,7 +265,7 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
         os.remove(ent_p)
 
 
-def build_all_releases() -> None:
+def build_all_releases(mac_only: bool = False) -> None:
     os.makedirs(RELEASES_DIR, exist_ok=True)
     build_protected_release(use_pyarmor=False, sealed_buyer=True)
 
@@ -274,44 +274,46 @@ def build_all_releases() -> None:
     if os.path.exists(DIST_PROTECTED):
         shutil.rmtree(DIST_PROTECTED, ignore_errors=True)
 
-    # Clear old zip/tar before packaging sequentially so disk stays clean
-    for old_name in ("CineCut-Studio-Windows.zip", "CineCut-Studio-Linux.tar.gz", "CineCut-Studio-macOS.zip"):
+    clear_list = ("CineCut-Studio-macOS.zip", "CineCut-Studio-macOS.dmg") if mac_only else ("CineCut-Studio-Windows.zip", "CineCut-Studio-Linux.tar.gz", "CineCut-Studio-macOS.zip", "CineCut-Studio-macOS.dmg")
+    for old_name in clear_list:
         old_p = os.path.join(RELEASES_DIR, old_name)
         if os.path.exists(old_p):
             os.remove(old_p)
 
-    # 1. Windows ZIP: ONLY `CineCut Studio.exe` (with embedded icon) + `_internal/` runtime folder!
-    gguf_src = _resolve_gguf_file()
-    gguf_extra = [(gguf_src, f"assets/models/llama_3b_gguf/{os.path.basename(gguf_src)}")] if gguf_src else []
-    win_exe = os.path.abspath(os.path.join("temp", "CineCut Studio.exe"))
-    _build_windows_exe(win_exe)
-    win_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-Windows.zip")
-    _zip_dir(stage, win_zip, extra_files=gguf_extra, root_name="CineCut-Studio", inner_sub="_internal")
-    with zipfile.ZipFile(win_zip, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as zf:
-        zf.write(win_exe, arcname="CineCut-Studio/CineCut Studio.exe")
-    os.remove(win_exe)
-    print(f"[PACKAGED] {win_zip} ({os.path.getsize(win_zip)/(1024*1024):.1f} MB)")
+    gguf_extra = []
+    if not mac_only:
+        # 1. Windows ZIP: ONLY `CineCut Studio.exe` (with embedded icon) + `_internal/` runtime folder!
+        gguf_src = _resolve_gguf_file()
+        gguf_extra = [(gguf_src, f"assets/models/llama_3b_gguf/{os.path.basename(gguf_src)}")] if gguf_src else []
+        win_exe = os.path.abspath(os.path.join("temp", "CineCut Studio.exe"))
+        _build_windows_exe(win_exe)
+        win_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-Windows.zip")
+        _zip_dir(stage, win_zip, extra_files=gguf_extra, root_name="CineCut-Studio", inner_sub="_internal")
+        with zipfile.ZipFile(win_zip, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as zf:
+            zf.write(win_exe, arcname="CineCut-Studio/CineCut Studio.exe")
+        os.remove(win_exe)
+        print(f"[PACKAGED] {win_zip} ({os.path.getsize(win_zip)/(1024*1024):.1f} MB)")
 
-    # 2. Linux TAR.GZ: clean top-level `CineCut Studio` + `.desktop` launcher + hidden `.runtime/`
-    lin_launcher = os.path.abspath(os.path.join("temp", "CineCut Studio"))
-    with open(lin_launcher, "w", encoding="utf-8") as fp:
-        fp.write("#!/usr/bin/env bash\nset -e\ncd \"$(dirname \"$(readlink -f \"$0\")\")/.runtime\"\npython3 desktop_app/launcher.py\n")
-    os.chmod(lin_launcher, os.stat(lin_launcher).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    desk_path = os.path.abspath(os.path.join("temp", "CineCutStudio.desktop"))
-    with open(desk_path, "w", encoding="utf-8") as fp:
-        fp.write(
-            "[Desktop Entry]\nType=Application\nName=CineCut Studio\n"
-            "Exec=bash -c 'cd \"$(dirname %k)\" && ./\"CineCut Studio\"'\n"
-            "Icon=cinecut\nCategories=AudioVideo;Video;\nTerminal=false\n"
-        )
-    lin_tgz = os.path.join(RELEASES_DIR, "CineCut-Studio-Linux.tar.gz")
-    top_lin = [(lin_launcher, "CineCut Studio"), (desk_path, "CineCutStudio.desktop")]
-    if os.path.exists("public/apple-touch-icon.png"):
-        top_lin.append((os.path.abspath("public/apple-touch-icon.png"), ".icon.png"))
-    _targz_dir(stage, lin_tgz, extra_files=gguf_extra, inner_sub=".runtime", top_files=top_lin)
-    os.remove(lin_launcher)
-    os.remove(desk_path)
-    print(f"[PACKAGED] {lin_tgz} ({os.path.getsize(lin_tgz)/(1024*1024):.1f} MB)")
+        # 2. Linux TAR.GZ: clean top-level `CineCut Studio` + `.desktop` launcher + hidden `.runtime/`
+        lin_launcher = os.path.abspath(os.path.join("temp", "CineCut Studio"))
+        with open(lin_launcher, "w", encoding="utf-8") as fp:
+            fp.write("#!/usr/bin/env bash\nset -e\ncd \"$(dirname \"$(readlink -f \"$0\")\")/.runtime\"\npython3 desktop_app/launcher.py\n")
+        os.chmod(lin_launcher, os.stat(lin_launcher).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        desk_path = os.path.abspath(os.path.join("temp", "CineCutStudio.desktop"))
+        with open(desk_path, "w", encoding="utf-8") as fp:
+            fp.write(
+                "[Desktop Entry]\nType=Application\nName=CineCut Studio\n"
+                "Exec=bash -c 'cd \"$(dirname %k)\" && ./\"CineCut Studio\"'\n"
+                "Icon=cinecut\nCategories=AudioVideo;Video;\nTerminal=false\n"
+            )
+        lin_tgz = os.path.join(RELEASES_DIR, "CineCut-Studio-Linux.tar.gz")
+        top_lin = [(lin_launcher, "CineCut Studio"), (desk_path, "CineCutStudio.desktop")]
+        if os.path.exists("public/apple-touch-icon.png"):
+            top_lin.append((os.path.abspath("public/apple-touch-icon.png"), ".icon.png"))
+        _targz_dir(stage, lin_tgz, extra_files=gguf_extra, inner_sub=".runtime", top_files=top_lin)
+        os.remove(lin_launcher)
+        os.remove(desk_path)
+        print(f"[PACKAGED] {lin_tgz} ({os.path.getsize(lin_tgz)/(1024*1024):.1f} MB)")
 
     # 3. macOS ZIP + DMG: Pure native `CineCut Studio.app` (signed with Developer ID + auto-notarized if keychain profile ready)
     mlx_extra = [(p, f"assets/models/llama_3b_mlx/{fn}") for p, fn in _resolve_mlx_files()]
@@ -365,4 +367,4 @@ def build_all_releases() -> None:
 
 
 if __name__ == "__main__":
-    build_all_releases()
+    build_all_releases(mac_only=("--mac-only" in sys.argv))

@@ -30,12 +30,22 @@ int main(int argc, char *argv[]) {
     if (chdir(res_dir) != 0) return 1;
 
     // Strip quarantine attribute cleanly if macOS set it on downloaded archive
-    setenv("PATH", "/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin", 1);
+    setenv("PATH", "/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/3.14/bin:/Library/Frameworks/Python.framework/Versions/3.13/bin:/Library/Frameworks/Python.framework/Versions/3.12/bin:/usr/bin:/bin", 1);
+
+    char user_venv[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (home) {
+        snprintf(user_venv, sizeof(user_venv), "%s/Library/Application Support/CineCut Studio/.venv/bin/python", home);
+    } else {
+        user_venv[0] = '\0';
+    }
 
     const char *candidates[] = {
+        user_venv[0] ? user_venv : ".venv/bin/python",
         ".venv/bin/python",
         "/opt/homebrew/bin/python3",
         "/usr/local/bin/python3",
+        "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3",
         "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
         "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
         "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3",
