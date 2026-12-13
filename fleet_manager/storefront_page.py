@@ -311,7 +311,7 @@ def get_storefront_html() -> str:
       windows: {
         title: 'Downloading CineCut Studio for Windows',
         steps: [
-          'If Microsoft Edge warns the file isn\'t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.',
+          'If Microsoft Edge warns the file isn&apos;t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.',
           'Run <code>CineCut-Studio-Windows-Setup.exe</code>. If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.',
           'Open CineCut Studio and enter your Name &amp; License Key.'
         ]
