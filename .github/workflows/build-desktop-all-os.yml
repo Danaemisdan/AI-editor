@@ -23,8 +23,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip cryptography pillow
           python build_protected.py
-          mkdir dist_protected\desktop_app
+          mkdir dist_protected\desktop_app -Force
           Copy-Item desktop_app\* dist_protected\desktop_app\ -Force
+          python scripts/ci_package_helpers.py stamp dist_protected/desktop_app/config.json "${{ github.sha }}"
           $embUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
           Invoke-WebRequest -Uri $embUrl -OutFile python_embed.zip
           Expand-Archive python_embed.zip -DestinationPath dist_protected\python_embed -Force
@@ -36,10 +37,7 @@ jobs:
           Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile get-pip.py
           .\dist_protected\python_embed\python.exe get-pip.py --no-warn-script-location
           Remove-Item get-pip.py
-          .\dist_protected\python_embed\python.exe -m pip install --no-cache-dir --no-warn-script-location `
-            --extra-index-url https://download.pytorch.org/whl/cpu `
-            --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu `
-            -r requirements.txt
+          python scripts/ci_package_helpers.py install-win .\dist_protected\python_embed\python.exe requirements.txt
 
       - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)
         shell: pwsh
@@ -60,31 +58,10 @@ jobs:
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -municode -mwindows scripts/win_launcher.c temp_win_icon.o -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           New-Item -ItemType Directory -Force -Path dist\releases | Out-Null
-          Compress-Archive -Path stage_win\CineCut-Studio -DestinationPath dist\releases\CineCut-Studio-Windows.zip -Force
+          python scripts/ci_package_helpers.py win-zip stage_win dist/releases/CineCut-Studio-Windows.zip
 
           choco install innosetup -y
-          $iss = @"
-          [Setup]
-          AppName=CineCut Studio
-          AppVersion=1.0.0
-          DefaultDirName={localappdata}\Programs\CineCut Studio
-          DefaultGroupName=CineCut Studio
-          OutputDir=dist\releases
-          OutputBaseFilename=CineCut-Studio-Windows-Setup
-          SetupIconFile=assets\icons\AppIcon.ico
-          UninstallDisplayIcon={app}\CineCut Studio.exe
-          PrivilegesRequired=lowest
-          Compression=lzma2/fast
-          SolidCompression=no
-          [Files]
-          Source: "stage_win\CineCut-Studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-          [Icons]
-          Name: "{group}\CineCut Studio"; Filename: "{app}\CineCut Studio.exe"; IconFilename: "{app}\_internal\assets\icons\AppIcon.ico"
-          Name: "{autodesktop}\CineCut Studio"; Filename: "{app}\CineCut Studio.exe"; IconFilename: "{app}\_internal\assets\icons\AppIcon.ico"
-          [Run]
-          Filename: "{app}\CineCut Studio.exe"; Description: "Launch CineCut Studio"; Flags: nowait postinstall skipifsilent
-          "@
-          Set-Content -Path cinecut_win.iss -Value $iss
+          python scripts/ci_package_helpers.py inno-iss cinecut_win.iss 1.0.1
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" cinecut_win.iss
 
       - uses: actions/upload-artifact@v4
@@ -106,13 +83,8 @@ jobs:
           mkdir -p stage_linux/CineCut-Studio/.runtime
           cp -r dist_protected/* stage_linux/CineCut-Studio/.runtime/
           cp -r desktop_app stage_linux/CineCut-Studio/.runtime/
-          cat <<'EOF' > stage_linux/CineCut-Studio/"CineCut Studio"
-          #!/usr/bin/env bash
-          set -e
-          cd "$(dirname "$(readlink -f "$0")")/.runtime"
-          python3 desktop_app/launcher.py
-          EOF
-          chmod +x stage_linux/CineCut-Studio/"CineCut Studio"
+          python scripts/ci_package_helpers.py stamp stage_linux/CineCut-Studio/.runtime/desktop_app/config.json "${{ github.sha }}"
+          python scripts/ci_package_helpers.py lin-sh "stage_linux/CineCut-Studio/CineCut Studio"
           mkdir -p dist/releases
           tar -czf dist/releases/CineCut-Studio-Linux.tar.gz -C stage_linux CineCut-Studio
       - uses: actions/upload-artifact@v4
