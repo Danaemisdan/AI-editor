@@ -166,8 +166,15 @@ def _targz_dir(src_dir: str, tgz_path: str, extra_files: list = None, inner_sub:
 
 
 def _build_windows_exe(out_exe: str) -> None:
+    if not os.path.exists("assets/icons/AppIcon.ico") and os.path.exists("public/apple-touch-icon.png"):
+        from PIL import Image
+        os.makedirs("assets/icons", exist_ok=True)
+        Image.open("public/apple-touch-icon.png").convert("RGBA").save(
+            "assets/icons/AppIcon.ico", format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+        )
     res_o = os.path.abspath(os.path.join("temp", "win_icon.o"))
-    subprocess.run(["x86_64-w64-mingw32-windres", "scripts/win_icon.rc", "-O", "coff", "-o", res_o], check=True)
+    rc_dir = os.path.abspath("scripts")
+    subprocess.run(["x86_64-w64-mingw32-windres", f"--include-dir={rc_dir}", "scripts/win_icon.rc", "-O", "coff", "-o", res_o], check=True)
     subprocess.run(
         ["x86_64-w64-mingw32-gcc", "-O2", "-municode", "-mwindows", "scripts/win_launcher.c", res_o, "-o", out_exe],
         check=True,
@@ -225,7 +232,37 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
     with open(os.path.join(contents, "Info.plist"), "w", encoding="utf-8") as fp:
         fp.write(plist_txt)
 
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_dir], check=True)
+    ent_p = os.path.abspath(os.path.join("temp", "entitlements.plist"))
+    with open(ent_p, "w", encoding="utf-8") as efp:
+        efp.write(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0"><dict>\n'
+            '  <key>com.apple.security.cs.allow-jit</key><true/>\n'
+            '  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>\n'
+            '  <key>com.apple.security.cs.disable-library-validation</key><true/>\n'
+            '  <key>com.apple.security.network.client</key><true/>\n'
+            '  <key>com.apple.security.network.server</key><true/>\n'
+            '  <key>com.apple.security.files.user-selected.read-write</key><true/>\n'
+            '</dict></plist>\n'
+        )
+    sign_id = os.environ.get("APPLE_SIGN_IDENTITY", "").strip()
+    if not sign_id:
+        try:
+            ids_out = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+            for ln in ids_out.splitlines():
+                if "Developer ID Application:" in ln and '"' in ln:
+                    sign_id = ln.split('"')[1]
+                    break
+        except Exception:
+            pass
+    if sign_id:
+        print(f"[macOS Sign] Signing app with '{sign_id}' (hardened runtime)...")
+        subprocess.run(["codesign", "--force", "--deep", "--options", "runtime", "--entitlements", ent_p, "--timestamp", "--sign", sign_id, app_dir], check=True)
+    else:
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_dir], check=True)
+    if os.path.exists(ent_p):
+        os.remove(ent_p)
 
 
 def build_all_releases() -> None:

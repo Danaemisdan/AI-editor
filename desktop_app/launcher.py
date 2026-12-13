@@ -89,7 +89,9 @@ def _prepare_writable_workspace() -> str:
         else:
             try:
                 if sys.platform.startswith("win"):
-                    subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    res = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if res.returncode != 0 or not os.path.exists(dst):
+                        shutil.copytree(src, dst, dirs_exist_ok=True)
                 else:
                     os.symlink(src, dst)
             except OSError:
@@ -164,6 +166,33 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _install_requirements_robust(active_py: str, req_file: str) -> None:
+    """Installs dependencies using CPU/prebuilt wheels first so Windows never fails requiring MSVC Build Tools."""
+    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+    extra_idx = []
+    if not (sys.platform == "darwin" and platform.machine() == "arm64"):
+        extra_idx = [
+            "--extra-index-url", "https://download.pytorch.org/whl/cpu",
+            "--extra-index-url", "https://abetlen.github.io/llama-cpp-python/whl/cpu",
+        ]
+    try:
+        subprocess.check_call([active_py, "-m", "pip", "install", *extra_idx, "-r", req_file])
+        return
+    except subprocess.CalledProcessError:
+        # Fallback: install core packages individually without failing startup if optional GGUF wheel lacks a match
+        lines = [
+            ln.split("#", 1)[0].strip()
+            for ln in open(req_file, "r", encoding="utf-8").read().splitlines()
+        ]
+        core = [ln.split(";")[0].strip() for ln in lines if ln and "llama-cpp-python" not in ln and "mlx-lm" not in ln]
+        if core:
+            subprocess.check_call([active_py, "-m", "pip", "install", *extra_idx, *core])
+        try:
+            subprocess.check_call([active_py, "-m", "pip", "install", "--only-binary=:all:", *extra_idx, "llama-cpp-python"])
+        except Exception:
+            pass
+
+
 def ensure_deps() -> str:
     venv_dir = os.path.join(ROOT, ".venv")
     req_file = os.path.join(ROOT, "requirements.txt")
@@ -174,8 +203,10 @@ def ensure_deps() -> str:
     if os.path.exists(req_file):
         cur_req_hash = hashlib.sha256(open(req_file, "rb").read()).hexdigest()
 
-    vpy = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
-    active_py = vpy if os.path.exists(vpy) else py_exe
+    vpy = os.path.join(venv_dir, "Scripts", "pythonw.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
+    vpy_console = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else vpy
+    active_py = vpy if os.path.exists(vpy) else (vpy_console if os.path.exists(vpy_console) else py_exe)
+    pip_py = vpy_console if os.path.exists(vpy_console) else py_exe
 
     if not os.path.exists(venv_dir) and os.path.exists(req_file):
         try:
@@ -188,11 +219,12 @@ def ensure_deps() -> str:
             import webview  # noqa: F401
             return py_exe
         except ImportError:
-            print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack...")
+            print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack (this takes a few minutes once)...")
             subprocess.check_call([sys.executable, "-m", "venv", venv_dir])
-            active_py = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
-            subprocess.check_call([active_py, "-m", "pip", "install", "--upgrade", "pip"])
-            subprocess.check_call([active_py, "-m", "pip", "install", "-r", req_file])
+            pip_py = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
+            active_py = vpy if os.path.exists(vpy) else pip_py
+            subprocess.check_call([pip_py, "-m", "pip", "install", "--upgrade", "pip"])
+            _install_requirements_robust(pip_py, req_file)
             os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
             with open(req_hash_file, "w", encoding="utf-8") as fp:
                 fp.write(cur_req_hash)
@@ -202,7 +234,7 @@ def ensure_deps() -> str:
         prev_hash = open(req_hash_file, "r", encoding="utf-8").read().strip() if os.path.exists(req_hash_file) else ""
         if prev_hash != cur_req_hash:
             print("[CineCut Auto-Update] Syncing updated dependencies cleanly...")
-            subprocess.check_call([active_py, "-m", "pip", "install", "-r", req_file])
+            _install_requirements_robust(pip_py, req_file)
             os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
             with open(req_hash_file, "w", encoding="utf-8") as fp:
                 fp.write(cur_req_hash)
@@ -332,7 +364,16 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str,
                     pass
                 _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
 
-        webview.start(_boot, win, private_mode=False)
+        if sys.platform.startswith("win"):
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CineCut.Studio.App")
+            except Exception:
+                pass
+        icon_ico = os.path.join(ROOT, "assets", "icons", "AppIcon.ico")
+        icon_png = os.path.join(ROOT, "public", "apple-touch-icon.png")
+        app_icon = icon_ico if (sys.platform.startswith("win") and os.path.exists(icon_ico)) else (icon_png if os.path.exists(icon_png) else None)
+        webview.start(_boot, win, private_mode=False, icon=app_icon)
         return True
     except Exception:
         return False
@@ -573,6 +614,16 @@ def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
         print(f"[CineCut Self-Heal] Could not restore boot_vault.py: {exc}")
 
 
+def _relaunch_self(py_exe: str, extra_args: list) -> None:
+    """Safely relaunches launcher across macOS, Linux, and Windows (avoiding Windows execv space-splitting bugs)."""
+    script_p = os.path.join(ROOT, "desktop_app", "launcher.py")
+    cmd = [py_exe, script_p, *extra_args]
+    if os.name == "nt":
+        subprocess.Popen(cmd, cwd=ROOT)
+        os._exit(0)
+    os.execv(py_exe, cmd)
+
+
 def main():
     os.chdir(ROOT)
     ensure_os_permissions()
@@ -581,7 +632,7 @@ def main():
         if "--update-only" in sys.argv:
             return
         if updated:
-            os.execv(sys.executable, [sys.executable, "desktop_app/launcher.py", "--skip-update"])
+            _relaunch_self(sys.executable, ["--skip-update"])
     elif "--update-only" in sys.argv:
         return
     hw = get_machine_fingerprint()
@@ -600,9 +651,16 @@ def main():
 
     port = free_port()
     py_exe = ensure_deps()
-    if os.path.abspath(py_exe) != os.path.abspath(sys.executable) and "--reexec" not in sys.argv:
-        os.execv(py_exe, [py_exe, os.path.join(ROOT, "desktop_app", "launcher.py"), "--skip-update", "--reexec"])
+    if os.path.abspath(py_exe).lower() != os.path.abspath(sys.executable).lower() and "--reexec" not in sys.argv:
+        _relaunch_self(py_exe, ["--skip-update", "--reexec"])
     _heal_boot_vault_if_corrupt(py_exe)
+    try:
+        import imageio_ffmpeg
+        ff_dir = os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
+        if ff_dir and os.path.isdir(ff_dir):
+            env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
+    except Exception:
+        pass
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     log_path = os.path.join(ROOT, "logs", "app_launch.log")
@@ -657,14 +715,21 @@ def main():
             pass
 
     if relaunch_flag[0]:
-        args = [py_exe, os.path.join(ROOT, "desktop_app", "launcher.py"), "--skip-update", "--reexec"]
+        extra = ["--skip-update", "--reexec"]
         if "--no-gui" in sys.argv:
-            args.append("--no-gui")
-        if os.name == "nt":
-            subprocess.Popen(args, cwd=ROOT)
-            os._exit(0)
-        os.execv(py_exe, args)
+            extra.append("--no-gui")
+        _relaunch_self(py_exe, extra)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        try:
+            os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+            with open(os.path.join(ROOT, "logs", "crash.log"), "w", encoding="utf-8") as cf:
+                cf.write(traceback.format_exc())
+        except Exception:
+            pass
+        _notify_crash_dialog(f"CineCut Studio startup error:\n{exc}\n\nDetails saved in logs/crash.log")
