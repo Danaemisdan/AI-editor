@@ -313,11 +313,47 @@ def build_all_releases() -> None:
     os.remove(desk_path)
     print(f"[PACKAGED] {lin_tgz} ({os.path.getsize(lin_tgz)/(1024*1024):.1f} MB)")
 
-    # 3. macOS ZIP: ONLY ONE pure native `CineCut Studio.app` bundle (with AppIcon.icns + codesign + all runtime tucked inside Contents/Resources)!
+    # 3. macOS ZIP + DMG: Pure native `CineCut Studio.app` (signed with Developer ID + auto-notarized if keychain profile ready)
     mlx_extra = [(p, f"assets/models/llama_3b_mlx/{fn}") for p, fn in _resolve_mlx_files()]
     mac_app = os.path.abspath(os.path.join("temp", "CineCut Studio.app"))
     _build_macos_app_bundle(stage, mac_app, mlx_extra)
     mac_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.zip")
+    mac_dmg = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.dmg")
+    if os.path.exists(mac_dmg):
+        os.remove(mac_dmg)
+
+    notary_profile = os.environ.get("APPLE_NOTARY_PROFILE", "cinecut-notary").strip()
+    has_notary = False
+    if notary_profile:
+        chk = subprocess.run(["xcrun", "notarytool", "history", "--keychain-profile", notary_profile], capture_output=True, text=True)
+        has_notary = (chk.returncode == 0)
+
+    if has_notary:
+        print(f"[macOS Notarize] Creating DMG & submitting to Apple Notary ({notary_profile})...")
+        dmg_stage = os.path.abspath(os.path.join("temp", "_dmg_stage"))
+        shutil.rmtree(dmg_stage, ignore_errors=True)
+        os.makedirs(dmg_stage, exist_ok=True)
+        shutil.copytree(mac_app, os.path.join(dmg_stage, "CineCut Studio.app"), symlinks=True)
+        os.symlink("/Applications", os.path.join(dmg_stage, "Applications"))
+        subprocess.run([
+            "hdiutil", "create", "-volname", "CineCut Studio", "-srcfolder", dmg_stage,
+            "-ov", "-format", "UDZO", mac_dmg,
+        ], check=True)
+        shutil.rmtree(dmg_stage, ignore_errors=True)
+        subprocess.run(["xcrun", "notarytool", "submit", mac_dmg, "--keychain-profile", notary_profile, "--wait"], check=True)
+        subprocess.run(["xcrun", "stapler", "staple", mac_dmg], check=True)
+        # Extract stapled .app from notarized DMG so .zip also ships with a verified ticket
+        mnt = os.path.abspath(os.path.join("temp", "_dmg_mnt"))
+        shutil.rmtree(mnt, ignore_errors=True)
+        subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mnt, mac_dmg], check=True)
+        try:
+            shutil.rmtree(mac_app, ignore_errors=True)
+            shutil.copytree(os.path.join(mnt, "CineCut Studio.app"), mac_app, symlinks=True)
+        finally:
+            subprocess.run(["hdiutil", "detach", mnt, "-quiet"], check=False)
+        subprocess.run(["xcrun", "stapler", "staple", mac_app], check=False)
+        print(f"[PACKAGED & NOTARIZED] {mac_dmg} ({os.path.getsize(mac_dmg)/(1024*1024):.1f} MB)")
+
     subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", mac_app, mac_zip], check=True)
     shutil.rmtree(mac_app, ignore_errors=True)
     print(f"[PACKAGED] {mac_zip} ({os.path.getsize(mac_zip)/(1024*1024):.1f} MB)")
