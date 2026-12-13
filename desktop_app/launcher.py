@@ -434,7 +434,8 @@ def check_and_apply_auto_update() -> bool:
     meta = {}
     if srv_url.startswith(("http://", "https://")):
         try:
-            with urllib.request.urlopen(f"{srv_url}/api/app/latest", timeout=3.5) as resp:
+            app_req = urllib.request.Request(f"{srv_url}/api/app/latest", headers={"User-Agent": "CineCut-Desktop/1.0"})
+            with urllib.request.urlopen(app_req, timeout=3.5) as resp:
                 meta = json.loads(resp.read().decode("utf-8"))
             if meta.get("github_repo"):
                 gh_repo = str(meta["github_repo"]).strip().strip("/")

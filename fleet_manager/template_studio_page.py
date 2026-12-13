@@ -1,7 +1,7 @@
 """
 CineCut Studio — Monochrome 21st.dev Left-Sidebar Editor (`/studio`)
 Features:
-  1. Startup Splash Screen -> Customer Name & Certificate Key Sign-In Gate
+  1. Startup Splash Screen -> Customer Name & License Key Sign-In Gate
   2. Left Sidebar: Create Video | Template Store | Account | Settings | Sign Out
   3. Create Video: Step 1 (Select Template) -> Step 2 (Clips & Dynamic Options) -> Step 3 (Captions & Export)
 """
@@ -234,34 +234,34 @@ def get_template_studio_html() -> str:
     </div>
   </div>
 
-  <!-- STAGE 0B: CERTIFICATE / LICENSE SIGN-IN GATE -->
+  <!-- STAGE 0B: LICENSE KEY SIGN-IN GATE -->
   <div class="gate-overlay" id="authGate" style="display:none;">
-    <div class="gate-card">
+    <form class="gate-card" onsubmit="event.preventDefault(); submitGateLogin();">
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
         <svg width="30" height="30" viewBox="0 0 64 64" style="border-radius:7px;flex-shrink:0;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
         <div>
           <div style="font-size:15px; font-weight:600;">Sign in to CineCut Studio</div>
-          <div style="font-size:12px; color:var(--muted);">Enter your Name &amp; Certificate Key</div>
+          <div style="font-size:12px; color:var(--muted);">Enter your Name &amp; License Key</div>
         </div>
       </div>
       <div class="field" style="margin-bottom:12px;">
         <label for="gateName">Your Name</label>
-        <input id="gateName" class="input" type="text" placeholder="Enter your full name" />
+        <input id="gateName" class="input" type="text" placeholder="Enter your full name" autocomplete="name" />
       </div>
       <div class="field" style="margin-bottom:16px;">
-        <label for="gateKey">Certificate Key (<code>CCUT-...</code>) or 10-Digit Code</label>
-        <input id="gateKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX or 10-digit code" style="font-family:monospace;" />
+        <label for="gateKey">License Key (<code>CCUT-...</code>) or 10-Digit PIN</label>
+        <input id="gateKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX or 10-digit PIN" style="font-family:monospace;" autocomplete="off" />
       </div>
-      <button class="btn btn-primary" style="width:100%;" onclick="submitGateLogin()">Continue to Studio</button>
+      <button id="gateSubmitBtn" type="submit" class="btn btn-primary" style="width:100%;">Continue to Studio</button>
       <div id="gateErr" style="margin-top:12px; font-size:12.5px; color:var(--red);"></div>
       <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted);">
-        <span>Need a certificate?</span>
-        <a href="/" style="text-decoration:underline;">Browse Template Store</a>
+        <span>Need a license key?</span>
+        <a href="https://ai-editor-rouge.vercel.app" target="_blank" style="text-decoration:underline;">CineCut Website</a>
       </div>
-    </div>
+    </form>
   </div>
 
-  <!-- STUDIO SHELL (REVEALED AFTER CERTIFICATE ACTIVATION) -->
+  <!-- STUDIO SHELL (REVEALED AFTER LICENSE ACTIVATION) -->
   <div id="studioShell">
     <div class="app-layout">
       <aside class="sidebar">
@@ -598,12 +598,12 @@ def get_template_studio_html() -> str:
           <div class="card" style="margin-bottom:18px; padding:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
               <div>
-                <div style="font-size:13.5px; font-weight:600;">Unlock Pack with a Certificate Key</div>
-                <div style="font-size:12px; color:var(--muted);">Purchased a new pack? Enter your certificate key to add it to your Studio immediately.</div>
+                <div style="font-size:13.5px; font-weight:600;">Unlock Pack with a License Key</div>
+                <div style="font-size:12px; color:var(--muted);">Purchased a new pack? Enter your license key to add it to your Studio immediately.</div>
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <input id="storeRedeemKey" class="input" type="text" placeholder="CCUT-XXXX-XXXX-XXXX" style="width:240px; font-family:monospace;" />
-                <button type="button" class="btn btn-primary btn-sm" onclick="redeemCertificateInStore()">Apply Certificate</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="redeemLicenseInStore()">Apply License Key</button>
               </div>
             </div>
           </div>
@@ -615,18 +615,18 @@ def get_template_studio_html() -> str:
         <div class="view-pane" id="viewAccount">
           <div style="margin-bottom:18px;">
             <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Account</h2>
-            <p style="font-size:13px; color:var(--muted); margin-top:2px;">Manage your CineCut Studio profile, active certificate, and unlocked templates.</p>
+            <p style="font-size:13px; color:var(--muted); margin-top:2px;">Manage your CineCut Studio profile, active license key, and unlocked templates.</p>
           </div>
           <div class="grid-2">
             <div class="card">
-              <div style="font-size:14px; font-weight:600; margin-bottom:12px;">Certificate Details</div>
+              <div style="font-size:14px; font-weight:600; margin-bottom:12px;">License Details</div>
               <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:8px;">
                   <span style="color:var(--muted);">Customer Name</span>
                   <strong id="accNameVal">-</strong>
                 </div>
                 <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:8px;">
-                  <span style="color:var(--muted);">Certificate Key</span>
+                  <span style="color:var(--muted);">License Key</span>
                   <code id="accKeyVal">-</code>
                 </div>
                 <div style="display:flex; justify-content:space-between;">
@@ -719,8 +719,18 @@ def get_template_studio_html() -> str:
 
     async function getClientFingerprint() {
       const raw = [navigator.userAgent, navigator.platform, screen.width + 'x' + screen.height, Intl.DateTimeFormat().resolvedOptions().timeZone].join('|');
-      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
-      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+      try {
+        if (window.crypto && window.crypto.subtle && window.crypto.subtle.digest) {
+          const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+          return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      } catch (_) {}
+      let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+      for (let i = 0; i < raw.length; i++) {
+        h1 = Math.imul(h1 ^ raw.charCodeAt(i), 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ raw.charCodeAt(i), 0x85ebca6b) >>> 0;
+      }
+      return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
     }
 
     async function bootWithSplash() {
@@ -753,30 +763,40 @@ def get_template_studio_html() -> str:
       const name = document.getElementById('gateName').value.trim();
       const key = document.getElementById('gateKey').value.trim();
       const errEl = document.getElementById('gateErr');
+      const btn = document.getElementById('gateSubmitBtn');
       if (!name || !key) {
         errEl.textContent = 'Enter both your Name and License Key / 10-digit PIN.';
         return;
       }
-      const fp = await getClientFingerprint();
-      const res = await fetch('/api/license/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
-        body: JSON.stringify({
-          name,
-          license_key: key,
-          fingerprint: fp,
-          hostname: navigator.platform || 'Desktop Browser',
-          os_platform: navigator.platform || 'Browser'
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        errEl.textContent = data.detail || 'Access denied';
-        return;
-      }
       errEl.textContent = '';
-      await enterStudio({ account_name: name, license_key: data.order_id || key });
-      document.getElementById('authGate').style.display = 'none';
+      if (btn) { btn.disabled = true; btn.textContent = 'Verifying...'; }
+      try {
+        const fp = await getClientFingerprint();
+        const res = await fetch('/api/license/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
+          body: JSON.stringify({
+            name,
+            license_key: key,
+            fingerprint: fp,
+            hostname: navigator.platform || 'Desktop App',
+            os_platform: navigator.platform || 'Desktop'
+          })
+        });
+        let data = {};
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok) {
+          errEl.textContent = data.detail || ('Verification failed (' + res.status + ')');
+          return;
+        }
+        errEl.textContent = '';
+        await enterStudio({ account_name: name, license_key: data.order_id || key });
+        document.getElementById('authGate').style.display = 'none';
+      } catch (err) {
+        errEl.textContent = 'Connection error: ' + (err && err.message ? err.message : String(err));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Continue to Studio'; }
+      }
     }
 
     function goView(view) {
@@ -813,7 +833,7 @@ def get_template_studio_html() -> str:
               const d = await r.json();
               document.getElementById('studioShell').style.display = 'none';
               document.getElementById('authGate').style.display = 'grid';
-              document.getElementById('gateErr').textContent = d.detail || 'Session ended. Please re-enter your certificate.';
+              document.getElementById('gateErr').textContent = d.detail || 'Session ended. Please re-enter your license key.';
             }
           } catch (_) {}
         }, 60000);
@@ -880,7 +900,7 @@ def get_template_studio_html() -> str:
     async function buyTemplateInApp(productId) {
       const cur = document.getElementById('storeCur').value || 'USD';
       const buyerName = activeLicInfo.account_name || 'Creator';
-      const email = prompt('Enter email to receive your certificate receipt:', 'creator@cinecut.app');
+      const email = prompt('Enter email to receive your license receipt:', 'creator@cinecut.app');
       if (!email) return;
       showToast('Completing purchase...');
       const res = await fetch('/api/store/checkout', {
@@ -892,28 +912,33 @@ def get_template_studio_html() -> str:
       if (!res.ok || !data.order) { showToast(data.detail || 'Purchase failed'); return; }
       const newKey = data.order.license_key;
       document.getElementById('storeRedeemKey').value = newKey;
-      await redeemCertificateInStore(newKey);
-      showToast('Unlocked! Certificate: ' + newKey);
+      await redeemLicenseInStore(newKey);
+      showToast('Unlocked! License Key: ' + newKey);
     }
 
-    async function redeemCertificateInStore(forcedKey) {
+    async function redeemLicenseInStore(forcedKey) {
       const key = (forcedKey || document.getElementById('storeRedeemKey').value || '').trim();
       const name = activeLicInfo.account_name || document.getElementById('gateName').value.trim() || 'Creator';
-      if (!key) { showToast('Enter a certificate key first.'); return; }
-      const fp = await getClientFingerprint();
-      const res = await fetch('/api/license/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
-        body: JSON.stringify({ name, license_key: key, fingerprint: fp, hostname: navigator.platform || 'Desktop Browser', os_platform: navigator.platform || 'Browser' })
-      });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.detail || 'Could not apply certificate'); return; }
-      activeLicInfo = { account_name: name, license_key: data.order_id || key };
-      await loadTemplates();
-      renderStoreCatalog();
-      renderAccountPanel();
-      showToast('Templates updated from certificate!');
+      if (!key) { showToast('Enter a license key first.'); return; }
+      try {
+        const fp = await getClientFingerprint();
+        const res = await fetch('/api/license/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
+          body: JSON.stringify({ name, license_key: key, fingerprint: fp, hostname: navigator.platform || 'Desktop App', os_platform: navigator.platform || 'Desktop' })
+        });
+        const data = await res.json();
+        if (!res.ok) { showToast(data.detail || 'Could not apply license key'); return; }
+        activeLicInfo = { account_name: name, license_key: data.order_id || key };
+        await loadTemplates();
+        renderStoreCatalog();
+        renderAccountPanel();
+        showToast('Templates updated from license key!');
+      } catch (err) {
+        showToast('Error applying license key: ' + (err && err.message ? err.message : err));
+      }
     }
+    const redeemCertificateInStore = redeemLicenseInStore;
 
     async function loadSettingsInfo() {
       try {

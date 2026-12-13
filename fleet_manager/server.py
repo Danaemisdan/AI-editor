@@ -2358,6 +2358,26 @@ async def api_store_releases():
 async def api_store_checkout(request: Request):
     from .storefront import create_store_order
     body = await request.json()
+    remote = _resolve_remote_license_server()
+    if remote:
+        import urllib.request
+        import urllib.error
+        try:
+            req_r = urllib.request.Request(
+                f"{remote}/api/store/checkout",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req_r, timeout=10) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as he:
+            try:
+                err_d = json.loads(he.read().decode("utf-8")).get("detail", str(he))
+            except Exception:
+                err_d = str(he)
+            raise HTTPException(status_code=he.code, detail=err_d)
+        except Exception:
+            pass
     try:
         order = create_store_order(
             product_ids=list(body.get("product_ids") or []),
@@ -2438,7 +2458,7 @@ async def api_license_verify(request: Request):
         req_r = urllib.request.Request(
             f"{remote}/api/license/verify",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
         )
         try:
             with urllib.request.urlopen(req_r, timeout=10) as resp:
@@ -2514,7 +2534,7 @@ def _evaluate_studio_license(fp_req: str = "") -> Dict[str, Any]:
             req_r = urllib.request.Request(
                 f"{remote}/api/license/check-status",
                 data=payload,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
             )
             with urllib.request.urlopen(req_r, timeout=3.5) as resp:
                 st = json.loads(resp.read().decode("utf-8"))
@@ -2597,7 +2617,11 @@ async def api_license_heartbeat(request: Request):
                 "delta_seconds": delta,
                 "rendered": rendered,
             }).encode("utf-8")
-            req_r = urllib.request.Request(f"{remote}/api/license/heartbeat", data=payload, headers={"Content-Type": "application/json"})
+            req_r = urllib.request.Request(
+                f"{remote}/api/license/heartbeat",
+                data=payload,
+                headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
+            )
             with urllib.request.urlopen(req_r, timeout=3.5) as resp:
                 st = json.loads(resp.read().decode("utf-8"))
             defs = st.get("unlocked_template_defs") or []

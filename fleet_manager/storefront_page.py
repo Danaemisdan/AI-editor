@@ -173,7 +173,7 @@ def get_storefront_html() -> str:
           <div class="spec-row"><span class="spec-k">Title Card Recognition</span><span class="spec-v">CineCut Vision OCR Scanner</span></div>
           <div class="spec-row"><span class="spec-k">Camera Framing</span><span class="spec-v">CineCut Subject Pan &amp; 2-Speaker Cut</span></div>
           <div class="spec-row"><span class="spec-k">Languages</span><span class="spec-v">Telugu, Hindi, Tamil, English</span></div>
-          <div class="spec-row"><span class="spec-k">Activation</span><span class="spec-v">Name &amp; Certificate Key</span></div>
+          <div class="spec-row"><span class="spec-k">Activation</span><span class="spec-v">Name &amp; License Key</span></div>
         </div>
       </div>
     </section>
@@ -209,14 +209,14 @@ def get_storefront_html() -> str:
     <section class="section" id="license">
       <div class="container two-col">
         <div class="box">
-          <h3 style="font-size:18px; margin-bottom:6px;">Enter Your Certificate Key</h3>
-          <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">Activate your CineCut Studio certificate or 10-digit code to unlock your templates.</p>
+          <h3 style="font-size:18px; margin-bottom:6px;">Enter Your License Key</h3>
+          <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">Activate your CineCut Studio license key or 10-digit PIN to unlock your templates.</p>
           <div style="margin-bottom:12px;">
-            <label for="licKeyInput">Certificate / License Key or 10-Digit Code</label>
+            <label for="licKeyInput">License Key or 10-Digit PIN</label>
             <input id="licKeyInput" class="input" type="text" placeholder="CCUT-A1B2-C3D4-E5F6" />
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="btn btn-primary" onclick="activateLicense()">Activate Certificate</button>
+            <button class="btn btn-primary" onclick="activateLicense()">Activate License Key</button>
             <button class="btn" onclick="downloadPackByKey()">Download Template Pack</button>
           </div>
           <div id="licResult" style="margin-top:12px; font-size:13px; color:var(--green);"></div>
@@ -225,7 +225,7 @@ def get_storefront_html() -> str:
           <h3 style="font-size:18px; margin-bottom:6px;">Quick Start Guide</h3>
           <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">
             1. Download CineCut Studio for Mac, Windows, or Linux.<br/>
-            2. Open the app and enter your Name &amp; Certificate Key.<br/>
+            2. Open the app and enter your Name &amp; License Key.<br/>
             3. Browse and unlock new templates anytime inside the in-app Template Store.
           </p>
           <a href="#downloads" class="btn btn-primary btn-sm">Download Desktop Installer</a>
@@ -260,7 +260,7 @@ def get_storefront_html() -> str:
         <p style="font-size:13.5px; color:var(--green); font-weight:600;">License issued &amp; registered.</p>
         <div class="license-box" id="issuedKeyDisplay">CCUT-XXXX-XXXX-XXXX</div>
         <div style="display:flex; flex-direction:column; gap:8px;">
-          <button class="btn btn-primary" onclick="activateIssuedKey()">Activate Certificate</button>
+          <button class="btn btn-primary" onclick="activateIssuedKey()">Activate License Key</button>
           <a id="downloadPackLink" class="btn" href="#" download>Download Pack (.json)</a>
           <a href="#downloads" class="btn" onclick="closeModal()">Download Desktop App (Mac / Win / Linux)</a>
         </div>

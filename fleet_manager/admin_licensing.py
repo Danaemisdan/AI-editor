@@ -177,7 +177,7 @@ def _send_webhook_alert(webhook_url: str, alert: Dict[str, Any]) -> None:
             f"IP={alert.get('new_ip')} | Fingerprint={str(alert.get('new_fingerprint'))[:14]}"
         )
         payload = json.dumps({"content": msg, "text": msg, "alert": alert}).encode("utf-8")
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "User-Agent": "CineCut-Backend/1.0"})
         urllib.request.urlopen(req, timeout=4)
     except Exception as e:
         logger.debug(f"Webhook delivery skipped/failed: {e}")
