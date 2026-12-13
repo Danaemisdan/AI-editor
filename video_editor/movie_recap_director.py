@@ -1082,6 +1082,7 @@ def _generate_recap_ass_subtitles(
     target_h: int,
     caption_preset: str = "slumart",
     caption_position: str = "bottom",
+    caption_scale: float = 1.0,
 ) -> str:
     """
     Generates crisp Indic/Telugu subtitles with two clean ASS layers:
@@ -1100,6 +1101,7 @@ def _generate_recap_ass_subtitles(
             "preset": caption_preset or "slumart",
             "font_name": "Kohinoor Telugu" if language == "te" else "Arial Bold",
             "position": caption_position or "bottom",
+            "caption_scale": float(caption_scale or 1.0),
         }
     })
     tmp_std = ass_out_path + ".std.ass"
@@ -1114,10 +1116,14 @@ def _generate_recap_ass_subtitles(
     with open(tmp_std, "r", encoding="utf-8") as f:
         ass_text = f.read()
 
+    eff_scale = max(0.55, min(2.0, float(caption_scale or 1.0)))
+    scaled_recap_sz = max(32, int(round(64 * eff_scale)))
+    scaled_cta_sz = max(34, int(round(66 * eff_scale)))
+
     # Ensure comfortable bottom shelf margin (y ≈ 1670) below the 1152px video band
     ass_text = re.sub(
         r"(Style:\s*Default,[^,\n]+,)(\d+)(,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,\d+,\d+,\d+,)\d+(,\d+)",
-        r"\g<1>64\g<3>230\g<4>",
+        rf"\g<1>{scaled_recap_sz}\g<3>230\g<4>",
         ass_text,
     )
 
@@ -1125,7 +1131,7 @@ def _generate_recap_ass_subtitles(
         # Inject CliffAboveBlur style right after Default Style & render CTA chunks cleanly at MarginV=1070 (above Subscribe bell popup at y=980!)
         style_cta = (
             "Style: CliffAboveBlur,"
-            f"{'Kohinoor Telugu' if language == 'te' else 'Arial Bold'},66,"
+            f"{'Kohinoor Telugu' if language == 'te' else 'Arial Bold'},{scaled_cta_sz},"
             "&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,6.5,2.5,2,60,60,1070,1\n"
         )
         ass_text = re.sub(r"(\[Events\])", style_cta + r"\n\1", ass_text, count=1)
@@ -1171,6 +1177,7 @@ def render_movie_recap_video(
     aspect_ratio: str = "9:16",
     caption_preset: str = "slumart",
     caption_position: str = "bottom",
+    caption_scale: float = 1.0,
     music_track: Optional[str] = "assets/music/hitman.mp3",
     bgm_volume: float = 0.085,
     rate: str = "+15%",
@@ -1330,6 +1337,7 @@ def render_movie_recap_video(
         target_h=target_h,
         caption_preset=caption_preset,
         caption_position=caption_position,
+        caption_scale=caption_scale,
     )
 
     safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", movie_name).strip("_") or "Movie"

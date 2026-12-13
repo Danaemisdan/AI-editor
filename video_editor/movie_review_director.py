@@ -982,6 +982,7 @@ def render_movie_review_short(
     enable_end_credits: bool = False,
     progress_cb: Optional[Any] = None,
     target_duration: float = 60.0,
+    caption_scale: float = 1.0,
 ) -> Dict[str, Any]:
     """
     Full autonomous assembly of a configurable-length (60s or 4-min explainer) Movie Review + Trolls video.
@@ -1528,6 +1529,7 @@ def render_movie_review_short(
             caption_preset=caption_preset or "hormozi",
             caption_font="Impact",
             caption_position=caption_position or "smart",
+            caption_scale=float(caption_scale or 1.0),
             skip_jump_cuts=True,
             detect_existing_music=False,
             enable_watermark=bool(enable_watermark and watermark_path),

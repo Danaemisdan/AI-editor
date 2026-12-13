@@ -96,6 +96,10 @@ class SubtitleGenerator:
         base_preset = PRESETS.get(preset_name, PRESETS["hormozi"]).copy()
 
         self.font_name = cfg.get("font_name") or base_preset["font_name"]
+        try:
+            self.font_scale = max(0.55, min(2.0, float(cfg.get("caption_scale") or cfg.get("font_scale") or 1.0)))
+        except (TypeError, ValueError):
+            self.font_scale = 1.0
         self.font_size = int(cfg.get("font_size") or base_preset["font_size"])
         self.words_per_batch = int(cfg.get("words_per_batch") or base_preset["words_per_batch"])
         self.primary_color = cfg.get("primary_color") or base_preset["primary_color"]
@@ -399,7 +403,7 @@ class SubtitleGenerator:
         eff_font, eff_upper, is_indic = self.resolve_indic_font_and_case(
             combined_sample, self.font_name, self.uppercase, language_hint=language_hint
         )
-        eff_font_size = max(44, int(round(self.font_size * (1.06 if is_indic else 1.0))))
+        eff_font_size = max(26, int(round(self.font_size * (1.06 if is_indic else 1.0) * getattr(self, "font_scale", 1.0))))
         eff_spacing = 0.0 if is_indic else 1.5
         eff_outline = max(6.5, self.outline_width + 1.5) if is_indic else self.outline_width
         eff_shadow = 3.2 if is_indic else 2.2

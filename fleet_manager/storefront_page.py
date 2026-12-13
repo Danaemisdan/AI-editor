@@ -185,10 +185,7 @@ def get_storefront_html() -> str:
             <h2 class="section-title">Creator Template Store</h2>
             <p class="section-sub">Explore and unlock studio templates for your desktop account.</p>
           </div>
-          <div class="currency-toggle">
-            <button class="cur-btn active" id="curUSD" onclick="setCurrency('USD')">USD ($)</button>
-            <button class="cur-btn" id="curINR" onclick="setCurrency('INR')">INR (&#8377;)</button>
-          </div>
+          <div class="badge" style="padding:7px 12px; font-size:12px;">Pricing: N/A</div>
         </div>
         <div class="cards-grid" id="catalogGrid"></div>
       </div>
@@ -250,8 +247,8 @@ def get_storefront_html() -> str:
         <div style="margin-bottom:12px;"><label for="buyerName">Full Name</label><input id="buyerName" class="input" type="text" value="Creator Demo" /></div>
         <div style="margin-bottom:16px;"><label for="buyerEmail">Email</label><input id="buyerEmail" class="input" type="email" value="creator@cinecut.app" /></div>
         <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-top:1px solid var(--border); margin-bottom:14px;">
-          <span style="color:var(--muted); font-size:13.5px;">Total</span>
-          <strong id="checkoutTotalText" style="font-size:20px;">$0</strong>
+          <span style="color:var(--muted); font-size:13.5px;">Pricing</span>
+          <strong id="checkoutTotalText" style="font-size:18px;">N/A</strong>
         </div>
         <button class="btn btn-primary" style="width:100%;" onclick="submitOrder()">Issue License &amp; 10-Digit PIN</button>
       </div>
@@ -273,8 +270,8 @@ def get_storefront_html() -> str:
   <script>
     let catalog = [], currency = 'USD', cart = new Set(), lastLicenseKey = '';
     function showToast(msg){ const el=document.getElementById('toastEl'); el.textContent=msg; el.style.display='block'; clearTimeout(window._t); window._t=setTimeout(()=>el.style.display='none',3200); }
-    function formatPrice(p){ return currency==='INR'?`&#8377;${p.price_inr}`:`$${p.price_usd}`; }
-    function setCurrency(cur){ currency=cur; document.getElementById('curUSD').classList.toggle('active',cur==='USD'); document.getElementById('curINR').classList.toggle('active',cur==='INR'); renderCatalog(); }
+    function formatPrice(p){ return 'N/A'; }
+    function setCurrency(cur){ currency=cur; renderCatalog(); }
     async function loadStoreData(){
       const [c,r] = await Promise.all([fetch('/api/store/catalog').then(x=>x.json()), fetch('/api/store/releases').then(x=>x.json())]);
       catalog = c.products || []; renderCatalog(); renderDownloads(r.releases || []);
@@ -286,12 +283,12 @@ def get_storefront_html() -> str:
             <span class="card-badge">${p.badge}</span>
             <h3>${p.name}</h3>
             <p class="card-tagline">${p.tagline}</p>
-            <div class="price-line"><span class="price">${formatPrice(p)}</span><span class="price-note">one-time</span></div>
+            <div class="price-line"><span class="price">N/A</span><span class="price-note">pricing not set yet</span></div>
             <div class="lang-pills">${(p.languages||[]).map(l=>`<span class="pill">${l}</span>`).join('')}</div>
             <ul class="feat-list">${(p.highlights||[]).map(h=>`<li>${h}</li>`).join('')}</ul>
           </div>
           <div class="card-actions">
-            <button class="btn btn-primary" style="grid-column:span 2;" onclick="buyNow('${p.id}')">Buy Template</button>
+            <button class="btn btn-primary" style="grid-column:span 2;" onclick="buyNow('${p.id}')">Request License (N/A)</button>
           </div>
         </div>`).join('');
     }
@@ -306,9 +303,8 @@ def get_storefront_html() -> str:
     function openCartModal(){
       if(!cart.size){ showToast('Select a template first.'); return; }
       const sel=catalog.filter(p=>cart.has(p.id));
-      const tot=sel.reduce((a,p)=>a+(currency==='INR'?p.price_inr:p.price_usd),0);
-      document.getElementById('cartItemsSummary').innerHTML=sel.map(p=>`<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span>${p.name}</span><strong>${formatPrice(p)}</strong></div>`).join('');
-      document.getElementById('checkoutTotalText').innerHTML=currency==='INR'?`&#8377;${tot}`:`$${tot}`;
+      document.getElementById('cartItemsSummary').innerHTML=sel.map(p=>`<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span>${p.name}</span><strong>N/A</strong></div>`).join('');
+      document.getElementById('checkoutTotalText').textContent='N/A';
       document.getElementById('checkoutStepForm').style.display='block';
       document.getElementById('checkoutStepDone').style.display='none';
       document.getElementById('checkoutModal').classList.add('open');

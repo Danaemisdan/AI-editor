@@ -94,6 +94,7 @@ class VideoEditorPipeline:
         script_style: str = "native",
         output_filename: Optional[str] = None,
         precomputed_transcript: Optional[Dict[str, Any]] = None,
+        caption_scale: float = 1.0,
     ) -> Dict[str, Any]:
         """
         Runs full production render on raw footage with custom captions, multilingual AI (EN/TE/HI), & smart placement.
@@ -174,7 +175,8 @@ class VideoEditorPipeline:
                 "subtitles": {
                     "preset": caption_preset or "hormozi",
                     "font_name": caption_font or "Impact",
-                    "position": caption_position or "smart"
+                    "position": caption_position or "smart",
+                    "caption_scale": float(caption_scale or 1.0),
                 }
             })
             eff_caption_mode = (caption_mode or "speech_only").strip().lower()

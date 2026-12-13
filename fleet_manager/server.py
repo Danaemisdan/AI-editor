@@ -2234,6 +2234,7 @@ class PreviewTemplateRequest(BaseModel):
     aspect_ratio: Optional[str] = "9:16"
     caption_preset: Optional[str] = "slumart"
     caption_position: Optional[str] = "smart"
+    caption_scale: Optional[float] = 1.0
     watermark: Optional[str] = "none"
     enable_watermark: bool = False
     foreground_clip: Optional[str] = ""
@@ -3434,7 +3435,13 @@ async def api_preview_template(req: PreviewTemplateRequest, request: Request):
         {"word": w, "start": round(i * 0.28, 2), "end": round((i + 1) * 0.28, 2)}
         for i, w in enumerate(sample.split())
     ]
-    sg = SubtitleGenerator({"subtitles": {"preset": req.caption_preset or "slumart", "position": req.caption_position or "smart"}})
+    sg = SubtitleGenerator({
+        "subtitles": {
+            "preset": req.caption_preset or "slumart",
+            "position": req.caption_position or "smart",
+            "caption_scale": float(req.caption_scale or 1.0),
+        }
+    })
     sg.generate_ass(
         words_list,
         ass_path,

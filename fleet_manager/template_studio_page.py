@@ -521,6 +521,15 @@ def get_template_studio_html() -> str:
               </select>
             </div>
             <div class="field">
+              <label for="cfgCapSize">Caption Size</label>
+              <select id="cfgCapSize">
+                <option value="0.75">Small (S)</option>
+                <option value="1.0" selected>Medium (M)</option>
+                <option value="1.25">Large (L)</option>
+                <option value="1.5">Extra Large (XL)</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="cfgPos">Caption Position</label>
               <select id="cfgPos">
                 <option value="smart">Smart Safe-Zone</option>
@@ -548,18 +557,16 @@ def get_template_studio_html() -> str:
               <label for="cfgDuration">Target Length (seconds)</label>
               <input id="cfgDuration" class="input" type="number" min="15" max="600" value="60" />
             </div>
-            <div class="field">
-              <label for="cfgSampleCap">Preview Caption Sample</label>
-              <input id="cfgSampleCap" class="input" type="text" placeholder="Leave blank for language sample" />
-            </div>
+          </div>
+
+          <div class="field" style="margin-bottom:14px;">
+            <label for="cfgSampleCap">Preview Caption Sample</label>
+            <input id="cfgSampleCap" class="input" type="text" placeholder="Type sample line or leave blank for auto-preview..." />
           </div>
 
           <div class="pane-footer">
             <button class="btn" onclick="goStep(2)">&larr; Back</button>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button class="btn" onclick="previewCaptionsOnVideo()">Preview Captions on Video</button>
-              <button class="btn btn-primary" onclick="renderVideo()">Render Video</button>
-            </div>
+            <button class="btn btn-primary" onclick="renderVideo()">Render Video</button>
           </div>
         </div>
       </section>
@@ -569,14 +576,14 @@ def get_template_studio_html() -> str:
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <div>
             <strong style="font-size:15px;">Video &amp; Caption Preview</strong>
-            <div style="font-size:12px; color:var(--muted);">Live frame check before rendering</div>
+            <div id="previewStatusSub" style="font-size:12px; color:var(--muted);">Auto-updating live preview</div>
           </div>
-          <button class="btn btn-sm" onclick="previewCaptionsOnVideo()">Refresh</button>
+          <button class="btn btn-sm" onclick="previewCaptionsOnVideo(false)">Refresh</button>
         </div>
 
         <div class="stage-box" id="stageBox">
           <div style="color:var(--muted); font-size:13px; text-align:center; padding:24px;">
-            Click <strong>Preview Captions on Video</strong> to see rendered subtitles over your chosen footage.
+            Loading automatic caption &amp; video preview...
           </div>
         </div>
 
@@ -601,11 +608,8 @@ def get_template_studio_html() -> str:
               <p style="font-size:13px; color:var(--muted); margin-top:2px;">Browse creator workflow packs and unlock new templates directly inside CineCut Studio.</p>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <input id="storeSearch" class="input" type="text" placeholder="Search templates..." style="width:210px;" oninput="renderStoreCatalog()" />
-              <select id="storeCur" style="width:100px;" onchange="renderStoreCatalog()">
-                <option value="USD">USD ($)</option>
-                <option value="INR">INR (&#8377;)</option>
-              </select>
+              <input id="storeSearch" class="input" type="text" placeholder="Search templates..." style="width:230px;" oninput="renderStoreCatalog()" />
+              <span class="badge" style="padding:7px 10px;">Pricing: N/A</span>
             </div>
           </div>
 
@@ -724,11 +728,31 @@ def get_template_studio_html() -> str:
       window._tt = setTimeout(() => t.style.display = 'none', 3200);
     }
 
+    let previewDebounce = null;
+    let previewReqSeq = 0;
+
     function goStep(n) {
       [1, 2, 3].forEach(i => {
         document.getElementById('tab' + i).classList.toggle('active', i === n);
         document.getElementById('pane' + i).classList.toggle('active', i === n);
       });
+      if (n === 3) scheduleAutoPreview(true);
+    }
+
+    function scheduleAutoPreview(immediate) {
+      clearTimeout(previewDebounce);
+      previewDebounce = setTimeout(() => previewCaptionsOnVideo(true), immediate ? 50 : 220);
+    }
+
+    function bindAutoPreviewControls() {
+      if (window._autoPrevBound) return;
+      window._autoPrevBound = true;
+      ['cfgLanguage', 'cfgScript', 'cfgPreset', 'cfgCapSize', 'cfgPos', 'cfgAspect', 'cfgBgMode'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => scheduleAutoPreview(true));
+      });
+      const sampleEl = document.getElementById('cfgSampleCap');
+      if (sampleEl) sampleEl.addEventListener('input', () => scheduleAutoPreview(false));
     }
 
     async function getClientFingerprint() {
@@ -834,6 +858,8 @@ def get_template_studio_html() -> str:
       renderAccountPanel();
       await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog(), checkAllPermissions(false)]);
       initDropzone();
+      bindAutoPreviewControls();
+      scheduleAutoPreview(true);
       if (!window._hbTimer) {
         window._hbTimer = setInterval(async () => {
           try {
@@ -883,12 +909,10 @@ def get_template_studio_html() -> str:
       const grid = document.getElementById('inAppStoreGrid');
       if (!grid) return;
       const q = (document.getElementById('storeSearch').value || '').trim().toLowerCase();
-      const cur = document.getElementById('storeCur').value || 'USD';
       const unlockedIds = new Set(templates.map(t => t.id));
       const items = storeCatalog.filter(p => !q || (p.name + ' ' + p.tagline).toLowerCase().includes(q));
       grid.innerHTML = items.map(p => {
         const owned = (p.template_ids || []).every(id => unlockedIds.has(id));
-        const price = cur === 'INR' ? ('&#8377;' + p.price_inr) : ('$' + p.price_usd);
         return `
           <div class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:14px;">
             <div>
@@ -898,12 +922,13 @@ def get_template_studio_html() -> str:
               </div>
               <h3 style="font-size:16px; font-weight:600; margin-bottom:5px;">${p.name}</h3>
               <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">${p.tagline}</p>
-              <div style="font-size:24px; font-weight:700;">${price}</div>
+              <div style="font-size:20px; font-weight:700;">N/A</div>
+              <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Pricing not set yet</div>
             </div>
             <div style="display:flex; gap:8px;">
               ${owned
                 ? `<button type="button" class="btn" style="width:100%;" onclick="goView('create')">Use in Studio</button>`
-                : `<button type="button" class="btn btn-primary" style="width:100%;" onclick="buyTemplateInApp('${p.id}')">Purchase &amp; Unlock</button>`
+                : `<button type="button" class="btn" style="width:100%;" onclick="buyTemplateInApp('${p.id}')">Pricing N/A &mdash; Enter License Key</button>`
               }
             </div>
           </div>
@@ -912,22 +937,9 @@ def get_template_studio_html() -> str:
     }
 
     async function buyTemplateInApp(productId) {
-      const cur = document.getElementById('storeCur').value || 'USD';
-      const buyerName = activeLicInfo.account_name || 'Creator';
-      const email = prompt('Enter email to receive your license receipt:', 'creator@cinecut.app');
-      if (!email) return;
-      showToast('Completing purchase...');
-      const res = await fetch('/api/store/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ product_ids: [productId], buyer_name: buyerName, buyer_email: email, currency: cur })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.order) { showToast(data.detail || 'Purchase failed'); return; }
-      const newKey = data.order.license_key;
-      document.getElementById('storeRedeemKey').value = newKey;
-      await redeemLicenseInStore(newKey);
-      showToast('Unlocked! License Key: ' + newKey);
+      const inp = document.getElementById('storeRedeemKey');
+      if (inp) { inp.focus(); inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      showToast('Pricing is N/A (not decided yet) — enter a License Key above to unlock.');
     }
 
     async function redeemLicenseInStore(forcedKey) {
@@ -1044,6 +1056,7 @@ def get_template_studio_html() -> str:
         }
       }
       await loadClips();
+      scheduleAutoPreview(true);
       st.style.color = 'var(--green)';
       st.textContent = `Imported ${okCount} clip(s) into your list.`;
       document.getElementById('sourceLinkInput').value = '';
@@ -1175,9 +1188,10 @@ def get_template_studio_html() -> str:
       if (selectedClips.has(name)) selectedClips.delete(name);
       else selectedClips.add(name);
       renderClips();
+      scheduleAutoPreview(true);
     }
 
-    function clearSelectedClips() { selectedClips.clear(); renderClips(); }
+    function clearSelectedClips() { selectedClips.clear(); renderClips(); scheduleAutoPreview(true); }
 
     async function uploadClips(fileList) {
       if (!fileList || !fileList.length) return;
@@ -1189,6 +1203,7 @@ def get_template_studio_html() -> str:
         const data = await res.json();
         (data.uploaded || []).forEach(u => selectedClips.add(typeof u === 'string' ? u : u.name));
         await loadClips();
+        scheduleAutoPreview(true);
         showToast(`Added ${(data.uploaded || []).length} clip(s)!`);
       } else {
         showToast('Upload failed.');
@@ -1224,6 +1239,7 @@ def get_template_studio_html() -> str:
     function selectTpl(tid) {
       activeTplId = tid;
       renderTemplates();
+      scheduleAutoPreview(true);
     }
 
     function applySelectedTemplateUI() {
@@ -1249,37 +1265,52 @@ def get_template_studio_html() -> str:
       document.getElementById('cfgLanguage').value = t.language || 'te';
       document.getElementById('cfgScript').value = t.script_style || 'native';
       document.getElementById('cfgPreset').value = t.caption_preset || 'slumart';
+      document.getElementById('cfgCapSize').value = String(t.caption_scale || '1.0');
       document.getElementById('cfgPos').value = t.caption_position || (isRecap ? 'bottom' : 'smart');
       document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
       document.getElementById('cfgAudio').value = (t.music_track === 'none') ? 'none' : 'auto_smart';
       document.getElementById('cfgDuration').value = t.target_duration || (isRecap ? 265 : 60);
     }
 
-    async function previewCaptionsOnVideo() {
+    async function previewCaptionsOnVideo(quiet) {
+      const reqSeq = ++previewReqSeq;
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
       const fgClip = Array.from(selectedClips)[0] || '';
       const links = _parseInputLinks();
       const revUrl = links[0] || '';
-      showToast('Generating live caption preview...');
-      const res = await fetch('/api/studio/preview-template', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          foreground_clip: fgClip,
-          review_url: revUrl,
-          language: document.getElementById('cfgLanguage').value,
-          script_style: document.getElementById('cfgScript').value,
-          caption_preset: document.getElementById('cfgPreset').value,
-          caption_position: document.getElementById('cfgPos').value,
-          aspect_ratio: document.getElementById('cfgAspect').value,
-          bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
-          sample_text: document.getElementById('cfgSampleCap').value.trim(),
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.detail || 'Preview failed'); return; }
-      document.getElementById('stageBox').innerHTML = `<img src="${data.image_url}?t=${Date.now()}" alt="Live Caption Preview" />`;
+      const subEl = document.getElementById('previewStatusSub');
+      if (subEl) subEl.textContent = 'Updating live preview...';
+      if (!quiet) showToast('Refreshing live caption preview...');
+      try {
+        const res = await fetch('/api/studio/preview-template', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            foreground_clip: fgClip,
+            review_url: revUrl,
+            language: document.getElementById('cfgLanguage').value,
+            script_style: document.getElementById('cfgScript').value,
+            caption_preset: document.getElementById('cfgPreset').value,
+            caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
+            caption_position: document.getElementById('cfgPos').value,
+            aspect_ratio: document.getElementById('cfgAspect').value,
+            bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
+            sample_text: document.getElementById('cfgSampleCap').value.trim(),
+          })
+        });
+        const data = await res.json();
+        if (reqSeq !== previewReqSeq) return;
+        if (!res.ok) {
+          if (subEl) subEl.textContent = data.detail || 'Preview error';
+          if (!quiet) showToast(data.detail || 'Preview failed');
+          return;
+        }
+        document.getElementById('stageBox').innerHTML = `<img src="${data.image_url}?t=${Date.now()}" alt="Live Caption Preview" />`;
+        if (subEl) subEl.textContent = 'Auto-updating live preview';
+      } catch (err) {
+        if (reqSeq === previewReqSeq && subEl) subEl.textContent = 'Preview unavailable';
+      }
     }
 
     async function renderVideo() {
@@ -1308,6 +1339,7 @@ def get_template_studio_html() -> str:
           template_id: activeTplId,
           template_overrides: {
             caption_preset: document.getElementById('cfgPreset').value,
+            caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
             caption_position: document.getElementById('cfgPos').value,
             aspect_ratio: document.getElementById('cfgAspect').value,
             music_track: document.getElementById('cfgAudio').value,
