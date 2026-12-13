@@ -20,7 +20,103 @@ import uuid
 import webbrowser
 import zipfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUNDLE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _user_data_dir() -> str:
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/CineCut Studio")
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "CineCut Studio")
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "CineCut Studio")
+
+
+def _dir_is_writable(path: str) -> bool:
+    try:
+        probe = os.path.join(path, ".cc_wtest")
+        with open(probe, "w", encoding="utf-8") as fp:
+            fp.write("1")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+def _prepare_writable_workspace() -> str:
+    """
+    Runs all writable runtime state (data/, logs/, temp/, output/, .venv/, OTA patches)
+    inside a guaranteed-writable per-user App Data directory when installed inside a read-only
+    bundle (/Applications, macOS AppTranslocation from Chrome Downloads, or Program Files).
+    """
+    if os.path.exists(os.path.join(BUNDLE_ROOT, ".git")):
+        return BUNDLE_ROOT
+    # Always isolate packaged app writes cleanly in user App Data when running from a .app/_internal/.runtime bundle
+    if ("CineCut Studio.app" in BUNDLE_ROOT) or ("/AppTranslocation/" in BUNDLE_ROOT) or (not _dir_is_writable(BUNDLE_ROOT)):
+        ud = _user_data_dir()
+    else:
+        ud = _user_data_dir() if os.path.basename(BUNDLE_ROOT) in ("Resources", "_internal", ".runtime") else BUNDLE_ROOT
+
+    if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
+        return BUNDLE_ROOT
+
+    os.makedirs(ud, exist_ok=True)
+    for sub in ("data", "logs", "temp", "output", "desktop_app"):
+        os.makedirs(os.path.join(ud, sub), exist_ok=True)
+
+    # Link heavy read-only model/asset dirs without copying GBs (refresh link target every launch for AppTranslocation UUIDs)
+    for link_name in ("assets", "public", "styles"):
+        src = os.path.join(BUNDLE_ROOT, link_name)
+        dst = os.path.join(ud, link_name)
+        if not os.path.exists(src):
+            continue
+        if os.path.islink(dst):
+            try:
+                if os.readlink(dst) != src:
+                    os.unlink(dst)
+                    os.symlink(src, dst)
+            except OSError:
+                pass
+        elif os.path.exists(dst):
+            # Existing real dir left over: replace with symlink only if empty, else keep
+            try:
+                if not os.listdir(dst):
+                    os.rmdir(dst)
+                    os.symlink(src, dst)
+            except OSError:
+                pass
+        else:
+            try:
+                if sys.platform.startswith("win"):
+                    subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    os.symlink(src, dst)
+            except OSError:
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+
+    # Seed lightweight runtime files into writable dir on first run (or if missing)
+    for frel in ("engine_core.bin", "boot_vault.py", "main.py", "config.yaml", "requirements.txt"):
+        s = os.path.join(BUNDLE_ROOT, frel)
+        d = os.path.join(ud, frel)
+        if os.path.isfile(s) and not os.path.exists(d):
+            shutil.copy2(s, d)
+    for df in ("config.json", "launcher.py", "splash.html", "hardware_id.js", "main.js", "package.json"):
+        s = os.path.join(BUNDLE_ROOT, "desktop_app", df)
+        d = os.path.join(ud, "desktop_app", df)
+        if os.path.isfile(s) and not os.path.exists(d):
+            shutil.copy2(s, d)
+    # Remove stale compiled boot_vault.pyc if boot_vault.py is present
+    stale_pyc = os.path.join(ud, "boot_vault.pyc")
+    if os.path.exists(os.path.join(ud, "boot_vault.py")) and os.path.exists(stale_pyc):
+        try:
+            os.remove(stale_pyc)
+        except OSError:
+            pass
+    return ud
+
+
+ROOT = _prepare_writable_workspace()
 
 
 def get_machine_fingerprint() -> dict:
@@ -89,6 +185,7 @@ def ensure_deps() -> str:
             import gdown  # noqa: F401
             import requests  # noqa: F401
             import cryptography  # noqa: F401
+            import webview  # noqa: F401
             return py_exe
         except ImportError:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack...")
@@ -139,6 +236,9 @@ def _notify_crash_dialog(msg: str) -> None:
 
 
 def open_app_window(target_url: str) -> None:
+    """Fallback isolated app shell (separate user-data-dir, zero user extensions) only if WebView unavailable."""
+    iso_dir = os.path.join(ROOT, "temp", "isolated_shell")
+    os.makedirs(iso_dir, exist_ok=True)
     candidates = []
     if sys.platform == "darwin":
         candidates = [
@@ -162,9 +262,57 @@ def open_app_window(target_url: str) -> None:
 
     for exe in candidates:
         if os.path.exists(exe):
-            subprocess.Popen([exe, f"--app={target_url}", "--window-size=1360,880"])
+            subprocess.Popen([
+                exe,
+                f"--app={target_url}",
+                f"--user-data-dir={iso_dir}",
+                "--disable-extensions",
+                "--disable-default-apps",
+                "--no-first-run",
+                "--new-window",
+                "--window-size=1360,880",
+            ])
             return
     webbrowser.open(target_url)
+
+
+def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str) -> bool:
+    """Opens CineCut Studio inside a true standalone native OS WebView window (no Chrome or extensions)."""
+    target_url = f"http://127.0.0.1:{port}/studio"
+    health_url = f"http://127.0.0.1:{port}/api/health"
+    try:
+        import webview
+        splash_p = os.path.join(ROOT, "desktop_app", "splash.html")
+        splash_html = open(splash_p, "r", encoding="utf-8").read() if os.path.exists(splash_p) else "<html><body style='background:#09090b'></body></html>"
+        win = webview.create_window(
+            "CineCut Studio",
+            html=splash_html,
+            width=1380,
+            height=880,
+            min_size=(960, 680),
+            background_color="#09090b",
+        )
+
+        def _boot(w):
+            if wait_health(health_url, proc=srv):
+                w.load_url(target_url)
+            else:
+                err_tail = ""
+                try:
+                    log_fp.flush()
+                    err_tail = open(log_path, "r", encoding="utf-8", errors="ignore").read()[-300:]
+                except Exception:
+                    pass
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+                _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
+
+        webview.start(_boot, win, private_mode=False)
+        return True
+    except Exception:
+        return False
 
 
 def _safe_replace_file(src_file: str, dst_file: str) -> None:
@@ -421,6 +569,8 @@ def main():
 
     port = free_port()
     py_exe = ensure_deps()
+    if os.path.abspath(py_exe) != os.path.abspath(sys.executable) and "--reexec" not in sys.argv:
+        os.execv(py_exe, [py_exe, os.path.join(ROOT, "desktop_app", "launcher.py"), "--skip-update", "--reexec"])
     _heal_boot_vault_if_corrupt(py_exe)
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
@@ -431,19 +581,24 @@ def main():
         kw["creationflags"] = 0x08000000
     srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], **kw)
     try:
-        if wait_health(f"http://127.0.0.1:{port}/api/health", proc=srv):
-            open_app_window(f"http://127.0.0.1:{port}/studio")
-        else:
-            err_tail = ""
-            try:
-                log_fp.flush()
-                err_tail = open(log_path, "r", encoding="utf-8", errors="ignore").read()[-300:]
-            except Exception:
-                pass
-            print(f"[CineCut] Server failed to start. See {log_path}\n{err_tail}")
-            _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
-            return
-        srv.wait()
+        used_native = False
+        if "--no-gui" not in sys.argv:
+            used_native = _run_desktop_window(port, srv, log_fp, log_path)
+        if not used_native:
+            if wait_health(f"http://127.0.0.1:{port}/api/health", proc=srv):
+                if "--no-gui" not in sys.argv:
+                    open_app_window(f"http://127.0.0.1:{port}/studio")
+            else:
+                err_tail = ""
+                try:
+                    log_fp.flush()
+                    err_tail = open(log_path, "r", encoding="utf-8", errors="ignore").read()[-300:]
+                except Exception:
+                    pass
+                print(f"[CineCut] Server failed to start. See {log_path}\n{err_tail}")
+                _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
+                return
+            srv.wait()
     except KeyboardInterrupt:
         pass
     finally:
