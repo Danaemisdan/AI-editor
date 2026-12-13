@@ -139,29 +139,27 @@ def build_protected_release(use_pyarmor: bool = False, sealed_buyer: bool = True
     pkg_paths = [os.path.join(seal_stage, p) for p in PACKAGES_TO_PROTECT]
     vault_out = os.path.join(DIST_PROTECTED, "engine_core.bin")
     count = build_encrypted_code_vault(pkg_paths, vault_out)
-    # Also seal `main_entry` inside the same vault by reading entries directly via helper
-    import io, marshal, zlib, secrets
+    # Also seal `main_entry` inside the same cross-version vault
+    import base64, json, zlib, secrets
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     blob = open(vault_out, "rb").read()
-    entries = marshal.loads(zlib.decompress(AESGCM(_reconstruct_engine_key()).decrypt(blob[6:18], blob[18:], _CODE_MAGIC)))
-    me_src = open(os.path.join(seal_stage, "main_entry.py"), "r", encoding="utf-8").read()
-    entries["main_entry"] = {"is_pkg": False, "code": marshal.dumps(compile(me_src, "<sealed:main_entry>", "exec", optimize=2))}
-    buf = io.BytesIO()
-    marshal.dump(entries, buf)
+    entries = json.loads(zlib.decompress(AESGCM(_reconstruct_engine_key()).decrypt(blob[6:18], blob[18:], _CODE_MAGIC)).decode("utf-8"))
+    me_bytes = open(os.path.join(seal_stage, "main_entry.py"), "rb").read()
+    entries["main_entry"] = {"is_pkg": False, "src_b64": base64.b64encode(zlib.compress(me_bytes, level=6)).decode("ascii")}
+    comp = zlib.compress(json.dumps(entries).encode("utf-8"), level=9)
     nonce = secrets.token_bytes(12)
-    ct = AESGCM(_reconstruct_engine_key()).encrypt(nonce, zlib.compress(buf.getvalue(), level=9), _CODE_MAGIC)
+    ct = AESGCM(_reconstruct_engine_key()).encrypt(nonce, comp, _CODE_MAGIC)
     with open(vault_out, "wb") as f:
         f.write(_CODE_MAGIC + nonce + ct)
     count += 1
     shutil.rmtree(seal_stage, ignore_errors=True)
-    print(f"[1/3] Sealed {count} proprietary modules into AES-256-GCM vault (engine_core.bin, ZERO .py/.pyc modules).")
+    print(f"[1/3] Sealed {count} proprietary modules into AES-256-GCM vault (engine_core.bin, cross-Python compatible).")
 
-    # 4. Write minimal compiled boot_vault.pyc + 6-line main.py shim
+    # 4. Write cross-version boot_vault.py + 6-line main.py shim (never .pyc so 3.10-3.14 never hit bad magic number)
     shutil.copy2(os.path.join("fleet_manager", "crypto_vault.py"), os.path.join(DIST_PROTECTED, "boot_vault.py"))
     with open(os.path.join(DIST_PROTECTED, "main.py"), "w", encoding="utf-8") as fp:
         fp.write(_SEALED_MAIN_STUB)
-    compileall.compile_file(os.path.join(DIST_PROTECTED, "boot_vault.py"), force=True, legacy=True, optimize=2)
-    os.remove(os.path.join(DIST_PROTECTED, "boot_vault.py"))
 
     # 5. Copy static assets & configs ONLY (never data/editor_templates.json or logs/)
     print("[2/3] Copying static assets, styles, and configs (zero template JSONs or admin files)...")

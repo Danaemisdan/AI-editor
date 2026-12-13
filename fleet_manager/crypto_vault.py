@@ -126,14 +126,14 @@ def _reconstruct_engine_key(shards: Optional[List[bytes]] = None) -> bytes:
 
 def build_encrypted_code_vault(src_dirs: List[str], out_vault_path: str, exclude_modules: Optional[set] = None) -> int:
     """
-    Compiles Python modules into stripped optimize=2 code objects, marshals & compresses,
-    then seals the entire package tree into one AES-256-GCM binary (`engine_core.bin`).
+    Collects Python modules and seals the entire package tree into one cross-version
+    AES-256-GCM binary (`engine_core.bin`) readable on Python 3.10–3.14 across all OSes.
     """
+    import base64
     excluded = exclude_modules or set()
     entries: Dict[str, Dict[str, Any]] = {}
     for pkg in src_dirs:
         pkg_root = os.path.abspath(pkg)
-        pkg_name = os.path.basename(pkg_root)
         for base, _, files in os.walk(pkg_root):
             for fn in sorted(files):
                 if not fn.endswith(".py"):
@@ -146,16 +146,14 @@ def build_encrypted_code_vault(src_dirs: List[str], out_vault_path: str, exclude
                     mod = mod[:-9]
                 if mod in excluded or any(mod.startswith(ex + ".") for ex in excluded):
                     continue
-                src_txt = open(full, "r", encoding="utf-8").read()
-                code_obj = compile(src_txt, f"<sealed:{mod}>", "exec", optimize=2)
+                src_bytes = open(full, "rb").read()
+                compile(src_bytes.decode("utf-8"), f"<sealed:{mod}>", "exec", optimize=2)
                 entries[mod] = {
                     "is_pkg": is_pkg,
-                    "code": marshal.dumps(code_obj),
+                    "src_b64": base64.b64encode(zlib.compress(src_bytes, level=6)).decode("ascii"),
                 }
 
-    buf = io.BytesIO()
-    marshal.dump(entries, buf)
-    comp = zlib.compress(buf.getvalue(), level=9)
+    comp = zlib.compress(json.dumps(entries).encode("utf-8"), level=9)
     nonce = secrets.token_bytes(12)
     key = _reconstruct_engine_key()
     ct = AESGCM(key).encrypt(nonce, comp, _CODE_MAGIC)
@@ -180,6 +178,7 @@ class _SealedVaultFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return None
 
     def exec_module(self, module):
+        import base64
         rec = self._entries[module.__name__]
         parts = module.__name__.split(".")
         base = os.path.dirname(os.path.abspath(__file__))
@@ -188,7 +187,11 @@ class _SealedVaultFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
             module.__file__ = os.path.join(base, *parts, "__init__.py")
         else:
             module.__file__ = os.path.join(base, *parts) + ".py"
-        code_obj = marshal.loads(rec["code"])
+        if "src_b64" in rec:
+            src_txt = zlib.decompress(base64.b64decode(rec["src_b64"])).decode("utf-8")
+            code_obj = compile(src_txt, f"<sealed:{module.__name__}>", "exec", optimize=2)
+        else:
+            code_obj = marshal.loads(rec["code"])
         exec(code_obj, module.__dict__)
 
 
@@ -202,7 +205,11 @@ def install_encrypted_import_hook(vault_path: str) -> bool:
     nonce = blob[6:18]
     ct = blob[18:]
     pt = AESGCM(_reconstruct_engine_key()).decrypt(nonce, ct, _CODE_MAGIC)
-    entries = marshal.loads(zlib.decompress(pt))
+    raw = zlib.decompress(pt)
+    if raw[:1] == b"{":
+        entries = json.loads(raw.decode("utf-8"))
+    else:
+        entries = marshal.loads(raw)
     finder = _SealedVaultFinder(entries)
     sys.meta_path.insert(0, finder)
     return True

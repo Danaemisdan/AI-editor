@@ -101,6 +101,19 @@ def _prepare_stage(stage_dir: str) -> None:
         if os.path.exists(src_f):
             shutil.copy2(src_f, os.path.join(desk_dst, fname))
 
+    # Stamp current HEAD commit into staged config.json so fresh releases match latest patch SHA
+    try:
+        import json as _json
+        head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        cfg_dst = os.path.join(desk_dst, "config.json")
+        if head_sha and os.path.exists(cfg_dst):
+            cfg_data = _json.load(open(cfg_dst, "r", encoding="utf-8"))
+            cfg_data["commit_sha"] = head_sha
+            with open(cfg_dst, "w", encoding="utf-8") as cf:
+                _json.dump(cfg_data, cf, indent=2)
+    except Exception:
+        pass
+
     with open(os.path.join(stage_dir, "README_INSTALL.txt"), "w", encoding="utf-8") as fp:
         fp.write(
             "CineCut Studio Desktop App (All-AI Bundled Edition)\n"

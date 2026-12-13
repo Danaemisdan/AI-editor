@@ -88,6 +88,7 @@ def ensure_deps() -> str:
             import imageio_ffmpeg  # noqa: F401
             import gdown  # noqa: F401
             import requests  # noqa: F401
+            import cryptography  # noqa: F401
             return py_exe
         except ImportError:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack...")
@@ -111,9 +112,11 @@ def ensure_deps() -> str:
     return active_py
 
 
-def wait_health(url: str, timeout: float = 55.0) -> bool:
+def wait_health(url: str, timeout: float = 55.0, proc: "subprocess.Popen | None" = None) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            return False
         try:
             with urllib.request.urlopen(url, timeout=1.5) as resp:
                 if resp.status == 200:
@@ -121,6 +124,18 @@ def wait_health(url: str, timeout: float = 55.0) -> bool:
         except Exception:
             time.sleep(0.45)
     return False
+
+
+def _notify_crash_dialog(msg: str) -> None:
+    try:
+        if sys.platform == "darwin":
+            safe = msg.replace('"', "'")[:280]
+            subprocess.Popen(["osascript", "-e", f'display alert "CineCut Studio" message "{safe}" as critical'])
+        elif sys.platform.startswith("win"):
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg[:400], "CineCut Studio", 0x10)
+    except Exception:
+        pass
 
 
 def open_app_window(target_url: str) -> None:
@@ -209,7 +224,7 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
         src_root = ext_dir
 
     # Replace sealed AES-256-GCM binary, bootstrap, UI/runtime dirs (preserve buyer data/, media/, assets/models/)
-    for rel in ("engine_core.bin", "boot_vault.pyc", "main.py", "desktop_app", "styles", "config.yaml", "requirements.txt", "fleet_manager", "video_editor"):
+    for rel in ("engine_core.bin", "boot_vault.py", "boot_vault.pyc", "main.py", "desktop_app", "public", "styles", "config.yaml", "requirements.txt", "fleet_manager", "video_editor"):
         s = os.path.join(src_root, rel)
         d = os.path.join(ROOT, rel)
         if os.path.isdir(s):
@@ -223,6 +238,13 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
                     _safe_replace_file(sf, os.path.join(d, rel_sub))
         elif os.path.isfile(s):
             _safe_replace_file(s, d)
+
+    # Remove legacy version-pinned boot_vault.pyc if cross-version boot_vault.py is present
+    if os.path.exists(os.path.join(ROOT, "boot_vault.py")) and os.path.exists(os.path.join(ROOT, "boot_vault.pyc")):
+        try:
+            os.remove(os.path.join(ROOT, "boot_vault.pyc"))
+        except OSError:
+            pass
 
     # Prune any old .old cleanup files safely
     for old_f in os.listdir(ROOT):
@@ -243,16 +265,16 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
     print(f"[CineCut Auto-Update] Replaced runtime files cleanly ({tag_key}={tag_val})!")
 
 
-def check_and_apply_auto_update() -> None:
+def check_and_apply_auto_update() -> bool:
     """Checks sealed GitHub patches, full OS releases, & /api/app/latest on every app restart."""
     cfg_path = os.path.join(ROOT, "desktop_app", "config.json")
     if not os.path.exists(cfg_path):
-        return
+        return False
     try:
         with open(cfg_path, "r", encoding="utf-8") as fp:
             cfg = json.load(fp)
     except Exception:
-        return
+        return False
 
     srv_url = (os.environ.get("CINECUT_LICENSE_SERVER") or cfg.get("license_server_url") or "").strip().rstrip("/")
     local_ver = str(cfg.get("version") or "1.0.0").strip()
@@ -286,7 +308,7 @@ def check_and_apply_auto_update() -> None:
                 dl_asset = next((a.get("browser_download_url") for a in (rel_data.get("assets") or []) if want.lower() in str(a.get("name") or "").lower()), None)
                 if dl_asset:
                     _apply_archive_update(dl_asset, cfg, cfg_path, "version", tag)
-                    return
+                    return True
         except Exception:
             pass
 
@@ -304,7 +326,7 @@ def check_and_apply_auto_update() -> None:
             )
             if patch_asset and remote_sha and remote_sha != local_sha:
                 _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", remote_sha)
-                return
+                return True
         except Exception as exc:
             print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
 
@@ -314,8 +336,10 @@ def check_and_apply_auto_update() -> None:
     if remote_ver and remote_ver != local_ver and dl_url.startswith(("http://", "https://")):
         try:
             _apply_archive_update(dl_url, cfg, cfg_path, "version", remote_ver)
+            return True
         except Exception as exc:
             print(f"[CineCut Auto-Update] Fallback update skipped: {exc}")
+    return False
 
 
 def ensure_os_permissions() -> None:
@@ -345,8 +369,13 @@ def ensure_os_permissions() -> None:
 def main():
     os.chdir(ROOT)
     ensure_os_permissions()
-    check_and_apply_auto_update()
-    if "--update-only" in sys.argv:
+    if "--skip-update" not in sys.argv:
+        updated = check_and_apply_auto_update()
+        if "--update-only" in sys.argv:
+            return
+        if updated:
+            os.execv(sys.executable, [sys.executable, "desktop_app/launcher.py", "--skip-update"])
+    elif "--update-only" in sys.argv:
         return
     hw = get_machine_fingerprint()
     env = os.environ.copy()
@@ -358,20 +387,35 @@ def main():
     port = free_port()
     py_exe = ensure_deps()
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
-    kw = {"cwd": ROOT, "env": env}
+    os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+    log_path = os.path.join(ROOT, "logs", "app_launch.log")
+    log_fp = open(log_path, "w", encoding="utf-8")
+    kw = {"cwd": ROOT, "env": env, "stdout": log_fp, "stderr": subprocess.STDOUT}
     if os.name == "nt":
         kw["creationflags"] = 0x08000000
     srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], **kw)
     try:
-        if wait_health(f"http://127.0.0.1:{port}/api/health"):
+        if wait_health(f"http://127.0.0.1:{port}/api/health", proc=srv):
             open_app_window(f"http://127.0.0.1:{port}/studio")
         else:
-            print("[CineCut] Server startup timed out. Check logs.")
+            err_tail = ""
+            try:
+                log_fp.flush()
+                err_tail = open(log_path, "r", encoding="utf-8", errors="ignore").read()[-300:]
+            except Exception:
+                pass
+            print(f"[CineCut] Server failed to start. See {log_path}\n{err_tail}")
+            _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
+            return
         srv.wait()
     except KeyboardInterrupt:
         pass
     finally:
         srv.terminate()
+        try:
+            log_fp.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

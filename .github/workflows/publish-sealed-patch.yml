@@ -32,11 +32,11 @@ jobs:
           python - <<'EOF'
           import os, zipfile
           with zipfile.ZipFile("CineCut-Sealed-Patch.zip", "w", zipfile.ZIP_DEFLATED) as zf:
-              for rel in ("engine_core.bin", "boot_vault.pyc", "main.py", "config.yaml", "requirements.txt"):
+              for rel in ("engine_core.bin", "boot_vault.py", "main.py", "config.yaml", "requirements.txt"):
                   p = os.path.join("dist_protected", rel)
                   if os.path.isfile(p):
                       zf.write(p, arcname=os.path.join("CineCut-Studio", rel))
-              for fname in ("package.json", "main.js", "hardware_id.js", "splash.html", "launcher.py"):
+              for fname in ("package.json", "main.js", "hardware_id.js", "config.json", "splash.html", "launcher.py"):
                   p = os.path.join("desktop_app", fname)
                   if os.path.isfile(p):
                       zf.write(p, arcname=os.path.join("CineCut-Studio", "desktop_app", fname))

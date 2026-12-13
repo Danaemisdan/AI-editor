@@ -56,7 +56,13 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    char *new_argv[] = { (char *)py, "desktop_app/launcher.py", NULL };
+    char *new_argv[argc + 2];
+    new_argv[0] = (char *)py;
+    new_argv[1] = "desktop_app/launcher.py";
+    for (int i = 1; i < argc; i++) {
+        new_argv[i + 1] = argv[i];
+    }
+    new_argv[argc + 1] = NULL;
     execv(py, new_argv);
     return 1;
 }
