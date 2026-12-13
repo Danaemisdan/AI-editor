@@ -674,7 +674,7 @@ async def run_batch_variation_job(
                 mr_res = await asyncio.to_thread(
                     render_movie_review_short,
                     review_video_path=review_path,
-                    movie_name=vcfg.get("movie_name") or vcfg.get("topic_prompt") or "Movie Review",
+                    movie_name=vcfg.get("movie_name") or "",
                     industry=vcfg.get("industry") or "",
                     release_year=vcfg.get("release_year") or "",
                     trailer_url=vcfg.get("trailer_url") or None,
@@ -706,6 +706,7 @@ async def run_batch_variation_job(
                     enable_end_credits=bool(vcfg.get("enable_end_credits", False)),
                     progress_cb=_mr_progress,
                     target_duration=float(vcfg.get("target_duration") or 60.0),
+                    control_cb=_ctrl_poll,
                 )
                 if _ctrl_poll() == "cancelled":
                     raise RuntimeError("Render cancelled by user.")

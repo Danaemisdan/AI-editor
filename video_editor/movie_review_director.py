@@ -91,10 +91,14 @@ def acquire_movie_footage(
     release_year: str = "",
     trailer_url: Optional[str] = None,
     local_trailer_path: Optional[str] = None,
+    fallback_local_path: Optional[str] = None,
+    progress_cb: Optional[Any] = None,
+    cancel_check: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Resolves movie or official trailer video either from a local file, an explicit link,
     or disambiguated YouTube search scored by movie_name + release_year + industry.
+    Falls back cleanly to `fallback_local_path` when no movie_name or trailer link is supplied.
     """
     os.makedirs(MOVIE_CACHE_DIR, exist_ok=True)
 
@@ -108,7 +112,19 @@ def acquire_movie_footage(
         }
 
     url_clean = (trailer_url or "").strip()
-    cache_key_raw = url_clean or f"{movie_name}_{industry}_{release_year}"
+    name_clean = (movie_name or "").strip()
+    if not url_clean and not name_clean:
+        if fallback_local_path and os.path.exists(fallback_local_path):
+            return {
+                "path": os.path.abspath(fallback_local_path),
+                "title": os.path.basename(fallback_local_path),
+                "source_url": "local_review",
+                "duration": _ffprobe_duration(fallback_local_path, 30.0),
+                "match_note": "No separate trailer link entered; using uploaded clip directly.",
+            }
+        raise ValueError("Provide a Movie Name, Trailer URL, or local clip.")
+
+    cache_key_raw = url_clean or f"{name_clean}_{industry}_{release_year}"
     cache_slug = re.sub(r"[^a-z0-9]+", "_", cache_key_raw.lower()).strip("_")[:56] or f"movie_{int(time.time())}"
     cached_mp4 = os.path.join(MOVIE_CACHE_DIR, f"{cache_slug}.mp4")
 
@@ -232,22 +248,41 @@ def acquire_movie_footage(
     if not chosen_url:
         chosen_url, chosen_title, chosen_channel = _search_best_trailer()
 
-    # Prefer fast MP4 H.264 stream <= 720p for full-length movies so 2h videos cache quickly without re-encoding
+    # Prefer fast MP4 H.264 stream <= 720p for trailers/movies
     raw_out = os.path.join(MOVIE_CACHE_DIR, f"{cache_slug}_dl.%(ext)s")
     node_p = shutil.which("node") or ""
+    last_tr_ts = [0.0]
+
+    def _tr_hook(d: Dict[str, Any]) -> None:
+        if cancel_check and cancel_check():
+            raise yt_dlp.utils.DownloadCancelled("Render cancelled by user.")
+        if d.get("status") == "downloading":
+            now = time.time()
+            if now - last_tr_ts[0] < 0.5:
+                return
+            last_tr_ts[0] = now
+            dl_b = float(d.get("downloaded_bytes") or 0.0)
+            tot_b = float(d.get("total_bytes") or d.get("total_bytes_estimate") or 0.0)
+            spd = float(d.get("speed") or 0.0) / (1024 * 1024)
+            if progress_cb:
+                if tot_b > 0:
+                    frac = min(1.0, dl_b / tot_b)
+                    progress_cb(10 + int(frac * 12), f"Downloading trailer {int(frac * 100)}% ({spd:.1f} MB/s)...")
+                else:
+                    progress_cb(14, f"Downloading trailer ({dl_b / (1024 * 1024):.1f} MB)...")
+
     dl_opts = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
-        "format": "bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=1080]+ba/b",
+        "format": "bv*[height<=720][vcodec^=avc]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
         "merge_output_format": "mp4",
         "outtmpl": raw_out,
-        "writesubtitles": True,
-        "writeautomaticsub": True,
-        "subtitleslangs": ["en", "te", "hi"],
-        "subtitlesformat": "vtt",
+        "writesubtitles": False,
+        "writeautomaticsub": False,
         "remote_components": ["ejs:github"],
-        "ignoreerrors": True,
+        "ignoreerrors": False,
+        "progress_hooks": [_tr_hook],
     }
     if node_p:
         dl_opts["js_runtimes"] = {"node": {"path": node_p}}
@@ -983,6 +1018,7 @@ def render_movie_review_short(
     progress_cb: Optional[Any] = None,
     target_duration: float = 60.0,
     caption_scale: float = 1.0,
+    control_cb: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Full autonomous assembly of a configurable-length (60s or 4-min explainer) Movie Review + Trolls video.
@@ -1005,21 +1041,32 @@ def render_movie_review_short(
     temps_to_clean: List[str] = []
 
     def _report(pct: int, msg: str) -> None:
+        if control_cb:
+            while str(control_cb() or "running").lower() == "paused":
+                time.sleep(0.45)
+            if str(control_cb() or "running").lower() in ("cancelled", "canceled", "stop", "stopped"):
+                raise RuntimeError("Render cancelled by user.")
         if progress_cb:
             try:
                 progress_cb(int(pct), msg)
             except Exception:
                 pass
 
+    def _is_cancelled() -> bool:
+        return bool(control_cb and str(control_cb() or "running").lower() in ("cancelled", "canceled", "stop", "stopped"))
+
     try:
         # 1. Acquire verified movie trailer / movie footage
-        _report(10, "Acquiring movie trailer & indexing shots...")
+        _report(10, "Resolving movie trailer / visual cutaways...")
         trailer_info = acquire_movie_footage(
             movie_name=movie_name,
             industry=industry,
             release_year=release_year,
             trailer_url=trailer_url,
             local_trailer_path=local_trailer_path,
+            fallback_local_path=review_video_path,
+            progress_cb=_report,
+            cancel_check=_is_cancelled,
         )
         trailer_path = trailer_info["path"]
         trailer_crop = _detect_letterbox_crop(trailer_path, probe_t=300.0 if _ffprobe_duration(trailer_path, 90.0) > 600.0 else 5.0)
