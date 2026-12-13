@@ -35,8 +35,8 @@ jobs:
           .\dist_protected\python_embed\python.exe -c "import os, easyocr, webview, imageio_ffmpeg; os.makedirs('dist_protected/assets/models/easyocr/model', exist_ok=True); os.environ['EASYOCR_MODULE_PATH']=os.path.abspath('dist_protected/assets/models/easyocr'); easyocr.Reader(['en','ko'], gpu=False, verbose=False)"
           .\dist_protected\python_embed\python.exe -c "import os; from faster_whisper import WhisperModel; os.makedirs('dist_protected/assets/models/hf_cache', exist_ok=True); os.environ['HF_HOME']=os.path.abspath('dist_protected/assets/models/hf_cache'); WhisperModel('tiny', device='cpu', compute_type='int8')"
           New-Item -ItemType Directory -Force -Path dist_protected\assets\models\llama_3b_gguf | Out-Null
-          $ggufUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-IQ4_XS.gguf"
-          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\llama_3b_gguf\Llama-3.2-3B-Instruct-IQ4_XS.gguf
+          $ggufUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-IQ3_M.gguf"
+          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\llama_3b_gguf\Llama-3.2-3B-Instruct-IQ3_M.gguf
 
       - name: Compile Windows Launcher (with AppIcon.ico) & Create Portable Zip + Setup.exe
         shell: pwsh

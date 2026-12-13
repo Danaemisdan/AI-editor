@@ -36,25 +36,35 @@ def copy_win_runtime(dst_dir: str) -> None:
     import shutil
     src_root = sys.base_prefix
     os.makedirs(dst_dir, exist_ok=True)
+    skip_top = {"Doc", "include", "libs", "tcl", "Tools"}
+    skip_tree = shutil.ignore_patterns(
+        "__pycache__", "*.pdb", "test", "tests", "ensurepip", "idlelib", "turtledemo", "pydoc_data",
+    )
     for fn in os.listdir(src_root):
         s = os.path.join(src_root, fn)
         d = os.path.join(dst_dir, fn)
-        if fn in ("Doc", "include", "libs", "tcl", "Tools"):
+        if fn in skip_top:
             continue
         if os.path.isdir(s):
-            shutil.copytree(s, d, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pdb", "test", "tests"))
+            shutil.copytree(s, d, dirs_exist_ok=True, ignore=skip_tree)
         elif os.path.isfile(s):
             shutil.copy2(s, d)
+    # Strip heavy dev-only caches inside copied site-packages to keep bundle well below 2 GiB
+    sp = os.path.join(dst_dir, "Lib", "site-packages")
+    for prune in ("pip", "setuptools", "wheel", "torch/include", "torch/test", "torch/share"):
+        pp = os.path.join(sp, *prune.split("/"))
+        if os.path.exists(pp):
+            shutil.rmtree(pp, ignore_errors=True)
 
 
 def make_win_zip(src_stage_dir: str, out_zip: str) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(out_zip)), exist_ok=True)
-    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as zf:
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
         for base, _, files in os.walk(src_stage_dir):
             for fn in files:
                 full = os.path.join(base, fn)
                 arc = os.path.relpath(full, src_stage_dir).replace("\\", "/")
-                store = fn.endswith((".gguf", ".onnx", ".pt", ".pth", ".bin", ".pyd", ".dll", ".exe"))
+                store = fn.endswith(".gguf")
                 zinfo = zipfile.ZipInfo.from_file(full, arcname=arc)
                 zinfo.compress_type = zipfile.ZIP_STORED if store else zipfile.ZIP_DEFLATED
                 with open(full, "rb") as rf, zf.open(zinfo, "w") as wf:
@@ -76,7 +86,7 @@ OutputBaseFilename=CineCut-Studio-Windows-Setup
 SetupIconFile=assets\\icons\\AppIcon.ico
 UninstallDisplayIcon={{app}}\\CineCut Studio.exe
 PrivilegesRequired=lowest
-Compression=lzma2/fast
+Compression=lzma2/normal
 SolidCompression=no
 [Files]
 Source: "stage_win\\CineCut-Studio\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
