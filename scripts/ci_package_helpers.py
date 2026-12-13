@@ -60,9 +60,13 @@ def copy_win_runtime(dst_dir: str) -> None:
             shutil.copytree(s, d, dirs_exist_ok=True, ignore=skip_tree)
         elif os.path.isfile(s):
             shutil.copy2(s, d)
-    # Strip heavy dev-only caches inside copied site-packages to keep bundle well below 2 GiB
+    # Strip heavy dev-only & unused dataset dirs inside site-packages to keep Setup.exe well below 2 GiB
     sp = os.path.join(dst_dir, "Lib", "site-packages")
-    for prune in ("pip", "setuptools", "wheel", "torch/include", "torch/test", "torch/share"):
+    for prune in (
+        "pip", "setuptools", "wheel",
+        "torch/include", "torch/test", "torch/share", "torch/testing", "torch/csrc",
+        "skimage/data", "matplotlib/mpl-data/sample_data",
+    ):
         pp = os.path.join(sp, *prune.split("/"))
         if os.path.exists(pp):
             shutil.rmtree(pp, ignore_errors=True)
@@ -98,7 +102,7 @@ SetupIconFile=assets\\icons\\AppIcon.ico
 UninstallDisplayIcon={{app}}\\CineCut Studio.exe
 PrivilegesRequired=lowest
 Compression=lzma2/normal
-SolidCompression=no
+SolidCompression=yes
 [Files]
 Source: "stage_win\\CineCut-Studio\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]

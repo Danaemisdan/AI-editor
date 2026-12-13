@@ -206,7 +206,7 @@ export default {
         github_branch: st.github_branch || 'main',
         download_urls: {
           macos: st.url_macos || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-macOS.zip`,
-          windows: st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows.zip`,
+          windows: st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows-Setup.exe`,
           linux: st.url_linux || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Linux.tar.gz`
         }
       });
@@ -257,11 +257,11 @@ export default {
       const st = await env.DB.prepare('SELECT github_repo, url_macos, url_windows, url_linux FROM settings WHERE id = 1').first() || {};
       const gh = st.github_repo || 'Danaemisdan/AI-editor';
       const uMac = st.url_macos || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-macOS.zip`;
-      const uWin = st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows.zip`;
+      const uWin = st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows-Setup.exe`;
       const uLin = st.url_linux || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Linux.tar.gz`;
       const releases = [
-        { platform: 'macos', label: 'macOS (Apple Silicon & Intel)', filename: 'CineCut-Studio-macOS.zip', requirements: 'macOS 12+ • Bundled Offline AI', available: true, size_mb: 1830, download_url: uMac },
-        { platform: 'windows', label: 'Windows 10 / 11 (x64)', filename: 'CineCut-Studio-Windows.zip', requirements: 'Windows 10/11 64-bit • Bundled Offline AI', available: true, size_mb: 1790, download_url: uWin },
+        { platform: 'macos', label: 'macOS (Apple Silicon & Intel)', filename: 'CineCut-Studio-macOS.zip', requirements: 'macOS 12+ • Bundled Offline AI', available: true, size_mb: 1896, download_url: uMac },
+        { platform: 'windows', label: 'Windows 10 / 11 (x64)', filename: 'CineCut-Studio-Windows-Setup.exe', requirements: 'Windows 10/11 64-bit • Bundled Offline AI', available: true, size_mb: 1800, download_url: uWin },
         { platform: 'linux', label: 'Linux (x64 App Bundle)', filename: 'CineCut-Studio-Linux.tar.gz', requirements: 'Ubuntu / Debian / Fedora • Bundled Offline AI', available: true, size_mb: 1780, download_url: uLin }
       ];
       return jsonResp({ status: 'success', releases });
@@ -273,7 +273,7 @@ export default {
       const gh = st.github_repo || 'Danaemisdan/AI-editor';
       const map = {
         macos: st.url_macos || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-macOS.zip`,
-        windows: st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows.zip`,
+        windows: st.url_windows || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Windows-Setup.exe`,
         linux: st.url_linux || `https://github.com/${gh}/releases/latest/download/CineCut-Studio-Linux.tar.gz`
       };
       if (!map[plat]) return jsonResp({ detail: 'Unknown OS platform' }, 404);

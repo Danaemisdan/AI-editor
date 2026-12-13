@@ -332,8 +332,8 @@ def get_release_manifest() -> List[Dict[str, Any]]:
         {
             "platform": "windows",
             "label": "Windows 10 / 11 (x64)",
-            "filename": "CineCut-Studio-Windows.zip",
-            "requirements": "Windows 10/11 64-bit • Python 3.10+ & FFmpeg",
+            "filename": "CineCut-Studio-Windows-Setup.exe",
+            "requirements": "Windows 10/11 64-bit • Self-Contained Installer",
         },
         {
             "platform": "linux",
