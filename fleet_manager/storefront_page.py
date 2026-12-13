@@ -119,7 +119,11 @@ def get_storefront_html() -> str:
 
     .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 90; padding: 20px; }
     .modal-backdrop.open { display: flex; }
-    .modal { background: var(--surface); border: 1px solid var(--border-hi); border-radius: 14px; width: 100%; max-width: 520px; padding: 24px; max-height: 90vh; overflow-y: auto; }
+    .modal { background: var(--surface); border: 1px solid var(--border-hi); border-radius: 16px; width: 100%; max-width: 680px; padding: 24px; max-height: 90vh; overflow-y: auto; }
+    .modal-step-card { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); font-size: 13px; color: #e4e4e7; margin-bottom: 12px; }
+    .step-gfx { width: 220px; height: 112px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border-hi); background: #141418; display: block; }
+    .step-tag { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border-hi); color: var(--text); margin-bottom: 6px; }
+    @media (max-width: 640px) { .modal-step-card { grid-template-columns: 1fr; } .step-gfx { width: 100%; height: auto; } }
     .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
     .modal-title { font-size: 18px; font-weight: 600; }
     .close-btn { background: none; border: none; color: var(--muted); font-size: 20px; cursor: pointer; }
@@ -307,29 +311,36 @@ def get_storefront_html() -> str:
           </div>
         </div>`).join('');
     }
+    const GFX = {
+      win_edge: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#18181b"/><rect x="10" y="10" width="200" height="92" rx="8" fill="#232329" stroke="#3f3f46"/><text x="20" y="27" fill="#a1a1aa" font-family="sans-serif" font-size="8.5" font-weight="600">Downloads</text><rect x="18" y="34" width="184" height="28" rx="5" fill="#18181b" stroke="#3f3f46"/><circle cx="30" cy="48" r="6" fill="#facc15" opacity="0.22"/><text x="28" y="51" fill="#facc15" font-family="sans-serif" font-size="9" font-weight="700">!</text><text x="42" y="45" fill="#fafafa" font-family="sans-serif" font-size="8.5" font-weight="600">CineCut-Windows-Setup.exe</text><text x="42" y="56" fill="#a1a1aa" font-family="sans-serif" font-size="7.5">isn&apos;t commonly downloaded</text><rect x="178" y="39" width="18" height="16" rx="3" fill="#27272a" stroke="#fafafa" stroke-width="1.2"/><text x="182" y="50" fill="#fafafa" font-family="sans-serif" font-size="10" font-weight="700">...</text><rect x="92" y="67" width="110" height="28" rx="5" fill="#09090b" stroke="#52525b"/><text x="102" y="79" fill="#d4d4d8" font-family="sans-serif" font-size="8">1. Keep</text><rect x="98" y="83" width="98" height="10" rx="2" fill="#fafafa"/><text x="104" y="90.5" fill="#09090b" font-family="sans-serif" font-size="7.5" font-weight="700">2. Show more &#8594; Keep anyway</text></svg>`,
+      win_smartscreen: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#0b2447"/><rect x="12" y="8" width="196" height="96" rx="6" fill="#005a9e" stroke="#38bdf8" stroke-opacity="0.5"/><text x="22" y="28" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="700">Windows protected your PC</text><text x="22" y="42" fill="#e0f2fe" font-family="sans-serif" font-size="7.5">Defender SmartScreen prevented an unrecognised app.</text><rect x="20" y="48" width="54" height="16" rx="3" fill="rgba(255,255,255,0.14)" stroke="#fafafa" stroke-width="1.4"/><text x="26" y="59" fill="#ffffff" font-family="sans-serif" font-size="8.5" font-weight="700" text-decoration="underline">More info</text><path d="M78 56 L108 56 L108 82" stroke="#facc15" stroke-width="1.5" fill="none" stroke-dasharray="3,2"/><rect x="64" y="74" width="70" height="20" rx="4" fill="#fafafa" stroke="#facc15" stroke-width="1.6"/><text x="74" y="87" fill="#09090b" font-family="sans-serif" font-size="8.5" font-weight="700">Run anyway</text><rect x="140" y="74" width="56" height="20" rx="4" fill="rgba(255,255,255,0.18)"/><text x="149" y="87" fill="#e4e4e7" font-family="sans-serif" font-size="8">Don&apos;t run</text></svg>`,
+      mac_drag: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#18181b"/><rect x="10" y="10" width="200" height="92" rx="8" fill="#111114" stroke="#3f3f46"/><circle cx="22" cy="20" r="3" fill="#ef4444"/><circle cx="31" cy="20" r="3" fill="#facc15"/><circle cx="40" cy="20" r="3" fill="#22c55e"/><text x="86" y="23" fill="#a1a1aa" font-family="sans-serif" font-size="8">Finder</text><rect x="26" y="34" width="52" height="52" rx="11" fill="#fafafa"/><path d="M48 47H39a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h9v-5h-6V52h6v-5z" fill="#09090b"/><path d="M67 47H58a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h9v-5h-6V52h6v-5z" fill="#09090b"/><polygon points="60,54 66,57 60,60" fill="#09090b"/><text x="20" y="96" fill="#d4d4d8" font-family="sans-serif" font-size="7.5" font-weight="600">CineCut Studio.app</text><path d="M88 60 L128 60" stroke="#fafafa" stroke-width="2.2" stroke-linecap="round"/><polygon points="126,54 136,60 126,66" fill="#fafafa"/><rect x="142" y="34" width="52" height="52" rx="10" fill="#27272a" stroke="#52525b"/><path d="M152 44 H164 L168 48 H184 V76 H152 Z" fill="#38bdf8" opacity="0.88"/><text x="144" y="96" fill="#fafafa" font-family="sans-serif" font-size="7.5" font-weight="700">Applications</text></svg>`,
+      mac_open: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#18181b"/><rect x="14" y="8" width="192" height="96" rx="10" fill="#27272a" stroke="#52525b"/><rect x="96" y="15" width="28" height="22" rx="5" fill="#fafafa"/><text x="103" y="30" fill="#09090b" font-family="sans-serif" font-size="9" font-weight="800">CC</text><text x="110" y="48" text-anchor="middle" fill="#fafafa" font-family="sans-serif" font-size="8.5" font-weight="700">&ldquo;CineCut Studio&rdquo; is an app</text><text x="110" y="59" text-anchor="middle" fill="#a1a1aa" font-family="sans-serif" font-size="7.5">downloaded from the internet.</text><text x="110" y="69" text-anchor="middle" fill="#a1a1aa" font-family="sans-serif" font-size="7.5">Apple checked it &mdash; click Open.</text><rect x="30" y="77" width="72" height="19" rx="5" fill="#3f3f46"/><text x="66" y="89.5" text-anchor="middle" fill="#e4e4e7" font-family="sans-serif" font-size="8">Cancel</text><rect x="116" y="77" width="74" height="19" rx="5" fill="#2563eb" stroke="#93c5fd" stroke-width="1.4"/><text x="153" y="89.5" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="8.5" font-weight="700">Open</text></svg>`,
+      linux_cli: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#09090b"/><rect x="10" y="10" width="200" height="92" rx="8" fill="#111114" stroke="#3f3f46"/><text x="20" y="26" fill="#71717a" font-family="monospace" font-size="8">Terminal &bull; Linux x64</text><text x="20" y="48" fill="#22c55e" font-family="monospace" font-size="8.5">$ tar -xzf CineCut-Linux.tar.gz</text><text x="20" y="66" fill="#fafafa" font-family="monospace" font-size="8.5">$ cd CineCut-Studio</text><text x="20" y="84" fill="#38bdf8" font-family="monospace" font-size="8.5" font-weight="700">$ ./&quot;CineCut Studio&quot;</text></svg>`,
+      activate_key: `<svg class="step-gfx" viewBox="0 0 220 112" xmlns="http://www.w3.org/2000/svg"><rect width="220" height="112" fill="#09090b"/><rect x="16" y="10" width="188" height="92" rx="8" fill="#18181b" stroke="#3f3f46"/><text x="28" y="27" fill="#fafafa" font-family="sans-serif" font-size="9" font-weight="700">Sign in to CineCut Studio</text><rect x="28" y="34" width="164" height="18" rx="4" fill="#09090b" stroke="#27272a"/><text x="35" y="46" fill="#a1a1aa" font-family="sans-serif" font-size="7.5">Your Name</text><rect x="28" y="56" width="164" height="18" rx="4" fill="#09090b" stroke="#52525b"/><text x="35" y="68" fill="#fafafa" font-family="monospace" font-size="8">CCUT-XXXX-XXXX-XXXX</text><rect x="28" y="80" width="164" height="16" rx="4" fill="#fafafa"/><text x="110" y="91" text-anchor="middle" fill="#09090b" font-family="sans-serif" font-size="8" font-weight="700">Unlock Studio &#8594;</text></svg>`
+    };
     const OS_INSTALL_GUIDES = {
       windows: {
         title: 'Downloading CineCut Studio for Windows',
         steps: [
-          'If Microsoft Edge warns the file isn&apos;t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.',
-          'Run <code>CineCut-Studio-Windows-Setup.exe</code>. If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.',
-          'Open CineCut Studio and enter your Name &amp; License Key.'
+          { img: GFX.win_edge, txt: 'If Microsoft Edge warns the file isn&apos;t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.' },
+          { img: GFX.win_smartscreen, txt: 'Double-click <code>CineCut-Studio-Windows-Setup.exe</code>. If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.' },
+          { img: GFX.activate_key, txt: 'Open CineCut Studio and enter your Name &amp; License Key to unlock your workspace.' }
         ]
       },
       macos: {
         title: 'Downloading CineCut Studio for macOS',
         steps: [
-          'Extract <code>CineCut-Studio-macOS.zip</code> and drag <strong>CineCut Studio.app</strong> into your <strong>Applications</strong> folder.',
-          'Open it from Applications. If macOS asks <em>&ldquo;downloaded from the internet&rdquo;</em>, click <strong>Open</strong>.',
-          'First launch takes ~15&ndash;20s loading CineCut 3B &amp; offline vision models, then enter your Name &amp; License Key.'
+          { img: GFX.mac_drag, txt: 'Extract <code>CineCut-Studio-macOS.zip</code> and drag <strong>CineCut Studio.app</strong> into your <strong>Applications</strong> folder.' },
+          { img: GFX.mac_open, txt: 'Open it from Applications. If macOS asks <em>&ldquo;downloaded from the internet&rdquo;</em>, click <strong>Open</strong>.' },
+          { img: GFX.activate_key, txt: 'First launch takes ~15&ndash;20s loading CineCut 3B &amp; offline vision AI, then sign in with your Name &amp; License Key.' }
         ]
       },
       linux: {
         title: 'Downloading CineCut Studio for Linux',
         steps: [
-          'Extract <code>CineCut-Studio-Linux.tar.gz</code>.',
-          'Run <code>./CineCut Studio</code> from the extracted directory.',
-          'Enter your Name &amp; License Key to activate.'
+          { img: GFX.linux_cli, txt: 'Extract <code>CineCut-Studio-Linux.tar.gz</code> and run <code>./&quot;CineCut Studio&quot;</code>.' },
+          { img: GFX.activate_key, txt: 'Enter your Name &amp; License Key to activate.' }
         ]
       }
     };
@@ -337,7 +348,7 @@ def get_storefront_html() -> str:
       const g = OS_INSTALL_GUIDES[plat] || OS_INSTALL_GUIDES.windows;
       document.getElementById('installGuideTitle').textContent = g.title;
       document.getElementById('installGuideSteps').innerHTML = g.steps.map((s,i) =>
-        `<div style="display:flex;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:13px;margin-bottom:8px;"><span style="width:22px;height:22px;border-radius:99px;background:var(--text);color:var(--bg);font-weight:700;font-size:11.5px;display:grid;place-items:center;flex-shrink:0;">${i+1}</span><span>${s}</span></div>`
+        `<div class="modal-step-card"><div>${s.img}</div><div><div class="step-tag">STEP ${i+1}</div><div>${s.txt}</div></div></div>`
       ).join('');
       if(dlUrl) document.getElementById('installGuideRetry').href = dlUrl;
       document.getElementById('installGuideModal').classList.add('open');
