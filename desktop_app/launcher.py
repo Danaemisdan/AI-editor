@@ -366,6 +366,41 @@ def ensure_os_permissions() -> None:
         pass
 
 
+def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
+    """If a previous update left a stale Python-version-mismatched boot_vault.pyc, remove it and restore boot_vault.py."""
+    bv_pyc = os.path.join(ROOT, "boot_vault.pyc")
+    bv_py = os.path.join(ROOT, "boot_vault.py")
+    if os.path.exists(bv_py) and os.path.exists(bv_pyc):
+        try:
+            os.remove(bv_pyc)
+        except OSError:
+            pass
+    if os.path.exists(bv_py):
+        return
+    # Missing boot_vault.py (e.g. upgraded from legacy boot_vault.pyc build): pull boot_vault.py cleanly from sealed-patch-latest
+    if os.path.exists(bv_pyc):
+        probe = subprocess.run([py_exe, "-c", "import boot_vault"], cwd=ROOT, capture_output=True)
+        if probe.returncode == 0:
+            return
+        try:
+            os.remove(bv_pyc)
+        except OSError:
+            pass
+    cfg_path = os.path.join(ROOT, "desktop_app", "config.json")
+    try:
+        cfg = json.load(open(cfg_path, "r", encoding="utf-8"))
+        gh_repo = str(cfg.get("github_repo") or "Danaemisdan/AI-editor").strip().strip("/")
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+        p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
+        with urllib.request.urlopen(p_req, timeout=6.0) as resp:
+            p_data = json.loads(resp.read().decode("utf-8"))
+        patch_asset = next((a.get("browser_download_url") for a in (p_data.get("assets") or []) if "sealed-patch" in str(a.get("name") or "").lower()), None)
+        if patch_asset:
+            _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", str(p_data.get("body") or "self_healed").replace("commit:", "").strip().splitlines()[0])
+    except Exception as exc:
+        print(f"[CineCut Self-Heal] Could not restore boot_vault.py: {exc}")
+
+
 def main():
     os.chdir(ROOT)
     ensure_os_permissions()
@@ -386,6 +421,7 @@ def main():
 
     port = free_port()
     py_exe = ensure_deps()
+    _heal_boot_vault_if_corrupt(py_exe)
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     log_path = os.path.join(ROOT, "logs", "app_launch.log")
