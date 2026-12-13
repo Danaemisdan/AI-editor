@@ -637,6 +637,8 @@ def main():
         return
     hw = get_machine_fingerprint()
     env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     env["CINECUT_BUYER_APP"] = "1"
     env["CINECUT_MANAGED_BY_LAUNCHER"] = "1"
     env["CINECUT_HW_FINGERPRINT"] = hw["fingerprint"]
