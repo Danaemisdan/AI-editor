@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Stage Self-Contained Embedded Python 3.12 + Prebuilt AI Wheels
+      - name: Stage Self-Contained Python 3.12 + Prebuilt AI Wheels
         shell: pwsh
         run: |
           python -m pip install --upgrade pip cryptography pillow
@@ -26,23 +26,13 @@ jobs:
           mkdir dist_protected\desktop_app -Force
           Copy-Item desktop_app\* dist_protected\desktop_app\ -Force
           python scripts/ci_package_helpers.py stamp dist_protected/desktop_app/config.json "${{ github.sha }}"
-          $embUrl = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
-          Invoke-WebRequest -Uri $embUrl -OutFile python_embed.zip
-          Expand-Archive python_embed.zip -DestinationPath dist_protected\python_embed -Force
-          Remove-Item python_embed.zip
-          $pth = "dist_protected\python_embed\python312._pth"
-          (Get-Content $pth) -replace '#import site','import site' | Set-Content $pth
-          Add-Content $pth "`r`n.."
-          Add-Content $pth "..\desktop_app"
-          Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile get-pip.py
-          .\dist_protected\python_embed\python.exe get-pip.py --no-warn-script-location
-          Remove-Item get-pip.py
-          python scripts/ci_package_helpers.py install-win .\dist_protected\python_embed\python.exe requirements.txt
+          python scripts/ci_package_helpers.py install-win python requirements.txt
+          python scripts/ci_package_helpers.py copy-win-rt dist_protected\python_embed
 
       - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)
         shell: pwsh
         run: |
-          .\dist_protected\python_embed\python.exe -c "import os, easyocr; os.makedirs('dist_protected/assets/models/easyocr/model', exist_ok=True); os.environ['EASYOCR_MODULE_PATH']=os.path.abspath('dist_protected/assets/models/easyocr'); easyocr.Reader(['en','ko'], gpu=False, verbose=False)"
+          .\dist_protected\python_embed\python.exe -c "import os, easyocr, webview, imageio_ffmpeg; os.makedirs('dist_protected/assets/models/easyocr/model', exist_ok=True); os.environ['EASYOCR_MODULE_PATH']=os.path.abspath('dist_protected/assets/models/easyocr'); easyocr.Reader(['en','ko'], gpu=False, verbose=False)"
           .\dist_protected\python_embed\python.exe -c "import os; from faster_whisper import WhisperModel; os.makedirs('dist_protected/assets/models/hf_cache', exist_ok=True); os.environ['HF_HOME']=os.path.abspath('dist_protected/assets/models/hf_cache'); WhisperModel('tiny', device='cpu', compute_type='int8')"
           New-Item -ItemType Directory -Force -Path dist_protected\assets\models\llama_3b_gguf | Out-Null
           $ggufUrl = "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-IQ4_XS.gguf"
