@@ -554,6 +554,8 @@ def build_variation_configs(
             "sequence_blocks": mr_opts.get("sequence_blocks") or template.get("sequence_blocks") or ["hook", "intro", "review_body", "outro"],
             "custom_intro_clip": str(mr_opts.get("custom_intro_clip") or template.get("custom_intro_clip") or "").strip(),
             "custom_outro_clip": str(mr_opts.get("custom_outro_clip") or template.get("custom_outro_clip") or "").strip(),
+            "narrator_mode": str(mr_opts.get("narrator_mode") or template.get("narrator_mode") or ""),
+            "announcer_clip": str(mr_opts.get("announcer_clip") or template.get("announcer_clip") or "").strip(),
             "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
             "reframe_mode": str(template.get("reframe_mode") or "dynamic"),
         })
@@ -676,9 +678,26 @@ async def run_batch_variation_job(
                 from video_editor.llm_director import LLMDirector
                 from video_editor.movie_recap_director import render_movie_recap_video
 
-                movie_path = resolve_clip_fn(vcfg["clips"][0])
-                if not movie_path or not os.path.exists(movie_path):
+                resolved_clips = [(c, resolve_clip_fn(c), media_info_fn(resolve_clip_fn(c) or "")) for c in vcfg["clips"] if resolve_clip_fn(c)]
+                if not resolved_clips:
                     raise FileNotFoundError(f"Movie file not found: {vcfg['clips'][0]}")
+
+                narr_mode = vcfg.get("narrator_mode") or "ai_voiceover"
+                ann_clip_name = vcfg.get("announcer_clip") or ""
+                announcer_path = resolve_clip_fn(ann_clip_name) if ann_clip_name else None
+
+                # If user picked Uploaded Announcer Track with 2+ clips without choosing explicitly,
+                # treat the shorter/audio track as announcer and the longer video as full movie
+                if narr_mode == "uploaded_announcer" and not announcer_path and len(resolved_clips) >= 2:
+                    audio_cands = [x for x in resolved_clips if (x[2].get("media_type") == "audio" or str(x[0]).lower().endswith((".mp3", ".wav", ".m4a")))]
+                    if audio_cands:
+                        announcer_path = audio_cands[0][1]
+                    else:
+                        by_dur = sorted(resolved_clips, key=lambda x: float((x[2] or {}).get("duration") or 0.0))
+                        announcer_path = by_dur[0][1]
+
+                movie_cands = [x[1] for x in resolved_clips if x[1] != announcer_path]
+                movie_path = movie_cands[0] if movie_cands else resolved_clips[0][1]
 
                 m_track = vcfg["music_track"]
                 eff_music = (
@@ -715,6 +734,8 @@ async def run_batch_variation_job(
                     temp_dir=os.path.join(temp_dir, f"recap_{job_id}_{idx + 1}"),
                     output_dir="output",
                     progress_cb=_rc_progress,
+                    narrator_mode=narr_mode,
+                    announcer_media_path=announcer_path,
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
                 var_rec.update({

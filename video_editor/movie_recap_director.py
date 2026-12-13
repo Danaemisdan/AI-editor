@@ -521,6 +521,154 @@ def generate_recap_beat_plan_from_cues(
     return beats
 
 
+def generate_recap_beat_plan_from_announcer(
+    announcer_media_path: str,
+    cues: List[Tuple[float, float, str]],
+    duration_sec: float,
+    movie_name: str,
+    industry: str = "South Korea",
+    release_year: str = "2026",
+    title_hit: Optional[Dict[str, Any]] = None,
+    language: str = "te",
+    num_parts: int = 2,
+    target_duration: float = 265.0,
+    llm_director: Any = None,
+    video_path: Optional[str] = None,
+) -> Tuple[List[RecapBeat], float]:
+    """
+    Transcribe a human-supplied announcer video/audio track and lock chronological movie
+    scenes directly onto what the announcer is speaking sentence by sentence.
+    """
+    from video_editor.audio_transcriber import AudioTranscriber
+
+    eff_lang = None if not language or language == "auto" else language
+    ann_dur = float(_ffprobe_duration(announcer_media_path) or 60.0)
+    cap_dur = max(10.0, min(ann_dur or 60.0, float(target_duration or 265.0)))
+
+    tr = AudioTranscriber(model_size="base")
+    tx = tr.transcribe_with_words(announcer_media_path, language=eff_lang, max_duration_sec=cap_dur)
+    segs = [s for s in (tx.get("segments") or []) if float(s.get("end") or 0) > float(s.get("start") or 0)]
+    all_words = list(tx.get("words") or [])
+
+    if not segs:
+        segs = [{"start": 0.0, "end": min(cap_dur, 6.0), "text": f"{movie_name} recap"}]
+
+    # Merge short phrases into coherent 3.2s-10.5s beat blocks for smooth visual cuts
+    grouped: List[Dict[str, Any]] = []
+    for seg in segs:
+        s_t = float(seg.get("start") or 0.0)
+        e_t = min(cap_dur, float(seg.get("end") or s_t + 2.0))
+        txt = str(seg.get("text") or "").strip()
+        if s_t >= cap_dur - 0.3 or not txt:
+            continue
+        if grouped and ((grouped[-1]["end"] - grouped[-1]["start"]) < 3.2 or (e_t - grouped[-1]["start"]) <= 8.5):
+            grouped[-1]["end"] = e_t
+            grouped[-1]["text"] = (grouped[-1]["text"] + " " + txt).strip()
+        else:
+            grouped.append({"start": s_t, "end": e_t, "text": txt})
+
+    if not grouped:
+        grouped = [{"start": 0.0, "end": min(cap_dur, ann_dur or 15.0), "text": f"{movie_name} recap"}]
+
+    part_end = min(duration_sec - 45.0, duration_sec * (0.68 if num_parts >= 2 else 0.96)) if duration_sec > 90 else duration_sec
+    start_t = cues[0][0] if cues else 0.0
+    m_low = (movie_name or "").strip().lower()
+    cap_cv = cv2.VideoCapture(video_path) if (video_path and os.path.exists(video_path)) else None
+    yunet = _get_yunet_detector() if cap_cv is not None else None
+    yolo = _get_yolo_person_detector() if cap_cv is not None else None
+
+    beats: List[RecapBeat] = []
+    cursor_t = 0.0
+    n_grp = len(grouped)
+    for idx, g in enumerate(grouped):
+        seg_start = float(g["start"])
+        next_start = float(grouped[idx + 1]["start"]) if idx + 1 < n_grp else min(cap_dur, float(g["end"]) + 0.65)
+        slot_end = max(cursor_t + 1.2, min(cap_dur, next_start))
+        slot_dur = round(slot_end - cursor_t, 3)
+
+        txt = g["text"]
+        # Collect exact spoken word timestamps within [cursor_t, slot_end]
+        beat_words = [
+            {"word": str(w.get("word") or "").strip(), "start": float(w["start"]), "end": float(w["end"])}
+            for w in all_words
+            if cursor_t - 0.15 <= float(w.get("start") or 0.0) < slot_end and str(w.get("word") or "").strip()
+        ]
+        if not beat_words:
+            beat_words = _build_word_timings(txt, slot_dur, start_offset=cursor_t)
+
+        txt_low = txt.lower()
+        is_title_mention = idx <= 1 and title_hit and (
+            (m_low and len(m_low) >= 2 and m_low in txt_low)
+            or any(k in txt_low for k in ("movie name", "సినిమా పేరు", "టైటిల్", "recap", "రీక్యాప్", "film"))
+        )
+        is_last = idx == (n_grp - 1)
+        is_cliff = bool(num_parts >= 2 and is_last)
+
+        if is_title_mention and title_hit:
+            scene_s = max(0.0, float(title_hit["start"]))
+            scene_e = max(scene_s + 2.0, float(title_hit["end"]))
+            shot_mode = "title_wide"
+        elif cues:
+            # Translate spoken line into concise plot keywords when LLM is loaded for accurate SRT window match
+            eng_q = txt
+            if llm_director is not None and getattr(llm_director, "has_llm", False) and not all(ord(ch) < 128 for ch in txt):
+                tr_out = _llm_chat_generate(
+                    llm_director,
+                    system_msg=f"Translate this movie narration about '{movie_name}' ({release_year} {industry}) to short English plot keywords (max 15 words).",
+                    user_msg=txt,
+                    max_tokens=45,
+                )
+                if tr_out:
+                    eng_q = tr_out.splitlines()[0].strip()
+
+            q_toks = {w for w in re.findall(r"[a-z]{3,}", eng_q.lower()) if w not in ("the", "and", "this", "that", "with", "from", "movie", "then")}
+            prog = idx / float(max(1, n_grp))
+            win_center = start_t + prog * max(10.0, (part_end - start_t))
+            win_span = max(90.0, (part_end - start_t) * 0.24)
+            cand_cues = [c for c in cues if (win_center - win_span) <= c[0] <= (win_center + win_span)] or cues
+
+            # Pick sub-window inside cand_cues with strongest semantic/keyword alignment to spoken beat
+            if q_toks and len(cand_cues) > 4:
+                best_ci = 0
+                best_sc = -1.0
+                for ci, c in enumerate(cand_cues):
+                    c_low = c[2].lower()
+                    hit_sc = sum(1.0 for qt in q_toks if qt in c_low)
+                    prox_sc = max(0.0, 1.0 - abs(c[0] - win_center) / win_span) * 0.35
+                    if hit_sc + prox_sc > best_sc:
+                        best_sc = hit_sc + prox_sc
+                        best_ci = ci
+                sub_slice = cand_cues[max(0, best_ci - 2): min(len(cand_cues), best_ci + 4)]
+            else:
+                slice_idx = int(prog * max(0, len(cand_cues) - 4))
+                sub_slice = cand_cues[slice_idx: slice_idx + 5] or cand_cues[:4]
+
+            scene_s, scene_e, shot_mode = _auto_pick_visual_shot(cap_cv, yunet, yolo, sub_slice, duration_sec)
+        else:
+            prog = idx / float(max(1, n_grp))
+            scene_s = max(0.0, min(max(0.0, duration_sec - slot_dur - 1.0), prog * max(1.0, part_end)))
+            scene_e = min(duration_sec, scene_s + max(slot_dur, 6.0))
+            shot_mode = "track_pan" if idx % 2 == 0 else "scene_wide"
+
+        beats.append(RecapBeat(
+            index=idx + 1,
+            narration=txt,
+            scene_start=scene_s,
+            scene_end=scene_e,
+            shot_mode=shot_mode,
+            is_title_card=bool(is_title_mention),
+            is_cliffhanger=is_cliff,
+            chapter_label="Title Card" if is_title_mention else f"Announcer Beat {idx + 1}",
+            audio_dur=slot_dur,
+            words=beat_words,
+        ))
+        cursor_t = slot_end
+
+    if cap_cv is not None:
+        cap_cv.release()
+    return beats, round(cursor_t, 3)
+
+
 def _build_word_timings(text: str, total_dur: float, start_offset: float = 0.0) -> List[Dict[str, Any]]:
     """
     Distributes spoken word timestamps proportionally by character length
@@ -1187,6 +1335,8 @@ def render_movie_recap_video(
     temp_dir: str = "temp/hope_recap",
     output_dir: str = "output",
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    narrator_mode: str = "ai_voiceover",
+    announcer_media_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
@@ -1224,6 +1374,10 @@ def render_movie_recap_video(
     title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
     logger.info(f"OCR Title Card Discovery for '{movie_name}': {title_hit}")
 
+    use_uploaded_announcer = bool(announcer_media_path and os.path.exists(announcer_media_path))
+    padded_wavs: List[str] = []
+    master_vo_wav = os.path.join(temp_dir, "master_vo.wav")
+
     if custom_beats:
         beats = custom_beats
         if title_hit:
@@ -1231,6 +1385,33 @@ def render_movie_recap_video(
                 if b.is_title_card:
                     b.scene_start = max(0.0, float(title_hit["start"]))
                     b.scene_end = float(title_hit["end"])
+    elif use_uploaded_announcer:
+        if progress_cb:
+            progress_cb(16, "Transcribing announcer video/audio & matching movie scenes...")
+        beats, total_vo_dur = generate_recap_beat_plan_from_announcer(
+            announcer_media_path=announcer_media_path,
+            cues=cues,
+            duration_sec=movie_dur,
+            movie_name=movie_name,
+            industry=industry,
+            release_year=release_year,
+            title_hit=title_hit,
+            language=language,
+            num_parts=num_parts,
+            target_duration=target_duration,
+            llm_director=llm_director,
+            video_path=movie_video_path,
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", announcer_media_path,
+                "-vn", "-t", f"{total_vo_dur:.3f}",
+                "-af", f"apad=whole_dur={total_vo_dur:.3f},dynaudnorm=f=150:g=11",
+                "-ar", "44100", "-ac", "2", master_vo_wav,
+            ],
+            capture_output=True, check=True,
+        )
+        logger.info(f"Synced {len(beats)} human announcer beats | Total recap duration: {total_vo_dur:.2f}s")
     else:
         beats = generate_recap_beat_plan_from_cues(
             cues=cues,
@@ -1247,47 +1428,46 @@ def render_movie_recap_video(
             video_path=movie_video_path,
         )
 
-    total_vo_dur = synthesize_beats_voiceover(
-        beats, temp_dir=temp_dir, language=language, rate=rate, progress_cb=progress_cb,
-    )
-    logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s")
+    if not use_uploaded_announcer:
+        total_vo_dur = synthesize_beats_voiceover(
+            beats, temp_dir=temp_dir, language=language, rate=rate, progress_cb=progress_cb,
+        )
+        logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s")
 
-    # Build concatenated voiceover track synced seamlessly with per-beat exact slots
-    concat_audio_txt = os.path.join(temp_dir, "vo_concat.txt")
-    padded_wavs: List[str] = []
-    with open(concat_audio_txt, "w") as af:
-        for i, b in enumerate(beats):
-            pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
-            slot_dur = b.audio_dur + 0.14
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-i", b.audio_path,
-                    "-af", f"apad=whole_dur={slot_dur:.3f}",
-                    "-t", f"{slot_dur:.3f}", "-ar", "44100", "-ac", "2", pad_wav,
-                ],
-                capture_output=True, check=True,
-            )
-            af.write(f"file '{os.path.abspath(pad_wav)}'\n")
-            padded_wavs.append(pad_wav)
-            if b.is_cliffhanger and b.cta_audio_path and b.cta_audio_dur > 0:
-                cta_pad = os.path.join(temp_dir, f"vo_cta_slot_{i:02d}.wav")
-                cta_slot_dur = b.cta_audio_dur + 0.45
+        # Build concatenated voiceover track synced seamlessly with per-beat exact slots
+        concat_audio_txt = os.path.join(temp_dir, "vo_concat.txt")
+        with open(concat_audio_txt, "w") as af:
+            for i, b in enumerate(beats):
+                pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
+                slot_dur = b.audio_dur + 0.14
                 subprocess.run(
                     [
-                        "ffmpeg", "-y", "-i", b.cta_audio_path,
-                        "-af", f"apad=whole_dur={cta_slot_dur:.3f}",
-                        "-t", f"{cta_slot_dur:.3f}", "-ar", "44100", "-ac", "2", cta_pad,
+                        "ffmpeg", "-y", "-i", b.audio_path,
+                        "-af", f"apad=whole_dur={slot_dur:.3f}",
+                        "-t", f"{slot_dur:.3f}", "-ar", "44100", "-ac", "2", pad_wav,
                     ],
                     capture_output=True, check=True,
                 )
-                af.write(f"file '{os.path.abspath(cta_pad)}'\n")
-                padded_wavs.append(cta_pad)
+                af.write(f"file '{os.path.abspath(pad_wav)}'\n")
+                padded_wavs.append(pad_wav)
+                if b.is_cliffhanger and b.cta_audio_path and b.cta_audio_dur > 0:
+                    cta_pad = os.path.join(temp_dir, f"vo_cta_slot_{i:02d}.wav")
+                    cta_slot_dur = b.cta_audio_dur + 0.45
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-y", "-i", b.cta_audio_path,
+                            "-af", f"apad=whole_dur={cta_slot_dur:.3f}",
+                            "-t", f"{cta_slot_dur:.3f}", "-ar", "44100", "-ac", "2", cta_pad,
+                        ],
+                        capture_output=True, check=True,
+                    )
+                    af.write(f"file '{os.path.abspath(cta_pad)}'\n")
+                    padded_wavs.append(cta_pad)
 
-    master_vo_wav = os.path.join(temp_dir, "master_vo.wav")
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_audio_txt, "-c", "copy", master_vo_wav],
-        capture_output=True, check=True,
-    )
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_audio_txt, "-c", "copy", master_vo_wav],
+            capture_output=True, check=True,
+        )
 
     yunet = _get_yunet_detector()
     yolo = _get_yolo_person_detector()

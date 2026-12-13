@@ -262,6 +262,24 @@ def get_template_studio_html() -> str:
     </form>
   </div>
 
+  <!-- MANDATORY UPDATE OVERLAY -->
+  <div id="mandatoryUpdateModal" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(9,9,11,0.9); backdrop-filter:blur(10px); place-items:center; padding:24px;">
+    <div style="width:100%; max-width:440px; border:1px solid var(--border-hi); border-radius:14px; background:var(--surface); padding:28px; box-shadow:0 28px 80px rgba(0,0,0,0.72);">
+      <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+        <svg width="32" height="32" viewBox="0 0 64 64" style="border-radius:7px;flex-shrink:0;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
+        <div>
+          <h2 style="font-size:17px; font-weight:600;">Update Required</h2>
+          <p id="updateModalMeta" style="font-size:12px; color:var(--muted);">A mandatory CineCut Studio update is ready.</p>
+        </div>
+      </div>
+      <p style="font-size:13px; color:var(--muted); line-height:1.5; margin-bottom:18px;">
+        A new update has been published. Please restart CineCut Studio to install the latest engine and templates before continuing.
+      </p>
+      <button id="mandatoryUpdateBtn" type="button" class="btn btn-primary" style="width:100%;" onclick="applyMandatoryRestartUpdate()">Restart to Update</button>
+      <div id="updateModalStatus" style="margin-top:10px; font-size:12px; color:var(--muted); text-align:center;"></div>
+    </div>
+  </div>
+
   <!-- STUDIO SHELL (REVEALED AFTER LICENSE ACTIVATION) -->
   <div id="studioShell">
     <div class="app-layout">
@@ -416,7 +434,7 @@ def get_template_studio_html() -> str:
             <div class="grid-2">
               <div class="field">
                 <label for="recapNarratorMode">Voiceover Source</label>
-                <select id="recapNarratorMode">
+                <select id="recapNarratorMode" onchange="toggleRecapAnnouncerBox()">
                   <option value="ai_voiceover">AI Narrator</option>
                   <option value="uploaded_announcer">Uploaded Announcer Track</option>
                 </select>
@@ -441,6 +459,21 @@ def get_template_studio_html() -> str:
                   <option value="dynamic">Dynamic Subject Pan</option>
                   <option value="center">Center Crop</option>
                 </select>
+              </div>
+            </div>
+            <div id="recapAnnouncerBox" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+              <div style="font-size:12px; font-weight:600; margin-bottom:8px;">Announcer Track (Matches scenes to whatever the announcer says)</div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="recapAnnouncerClip">Announcer Video / Audio File</label>
+                  <select id="recapAnnouncerClip">
+                    <option value="">Auto-detect (2nd clip or audio track)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="recapAnnouncerUrl">Or Announcer Link (Drive / YouTube / URL)</label>
+                  <input id="recapAnnouncerUrl" class="input" type="text" placeholder="Optional public Drive or YouTube link..." />
+                </div>
               </div>
             </div>
           </div>
@@ -683,9 +716,12 @@ def get_template_studio_html() -> str:
                 <span style="color:var(--muted);">AI Engine</span>
                 <strong>CineCut 3B Offline Suite</strong>
               </div>
-              <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
+              <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px; align-items:center;">
                 <span style="color:var(--muted);">Automatic Updates</span>
-                <span>Enabled automatically on restart</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span id="setUpdateStatusText">Mandatory updates enabled</span>
+                  <button type="button" class="btn btn-sm" onclick="checkMandatoryUpdate(true)">Check Now</button>
+                </div>
               </div>
               <div style="display:flex; justify-content:space-between;">
                 <span style="color:var(--muted);">Exports Directory</span>
@@ -794,6 +830,52 @@ def get_template_studio_html() -> str:
         if (licInfo && licInfo.reason) {
           document.getElementById('gateErr').textContent = licInfo.reason;
         }
+      }
+      checkMandatoryUpdate(false);
+      if (!window._updPollTimer) {
+        window._updPollTimer = setInterval(() => checkMandatoryUpdate(false), 60000);
+      }
+    }
+
+    async function checkMandatoryUpdate(manualCheck) {
+      try {
+        const res = await fetch('/api/app/update-status' + (manualCheck ? '?force=1' : ''));
+        const data = await res.json();
+        const stTxt = document.getElementById('setUpdateStatusText');
+        if (data.update_available) {
+          const modal = document.getElementById('mandatoryUpdateModal');
+          const meta = document.getElementById('updateModalMeta');
+          if (meta) {
+            const verTag = data.remote_version ? ('v' + data.remote_version) : 'New Patch';
+            const shaTag = data.remote_sha ? (' (' + data.remote_sha + ')') : '';
+            meta.textContent = verTag + shaTag + ' — Mandatory Update Available';
+          }
+          if (modal) modal.style.display = 'grid';
+          if (stTxt) stTxt.textContent = 'Update ready (' + (data.remote_sha || data.remote_version || 'new') + ')';
+        } else if (manualCheck) {
+          if (stTxt) stTxt.textContent = 'Up to date (' + (data.local_sha || data.local_version || 'latest') + ')';
+          showToast('CineCut Studio is up to date.');
+        }
+      } catch (_) {}
+    }
+
+    async function applyMandatoryRestartUpdate() {
+      const btn = document.getElementById('mandatoryUpdateBtn');
+      const st = document.getElementById('updateModalStatus');
+      if (btn) { btn.disabled = true; btn.textContent = 'Downloading update & restarting...'; }
+      if (st) st.textContent = 'Applying sealed update package cleanly...';
+      try {
+        const res = await fetch('/api/app/restart-update', { method: 'POST' });
+        const data = await res.json();
+        if (data && data.managed) {
+          if (st) st.textContent = 'Update applied! Relaunching CineCut Studio window...';
+        } else {
+          if (st) st.textContent = 'Update installed! Reloading studio...';
+          setTimeout(() => window.location.reload(), 1600);
+        }
+      } catch (err) {
+        if (st) st.textContent = 'Update error — please close and reopen CineCut Studio.';
+        if (btn) { btn.disabled = false; btn.textContent = 'Restart to Update'; }
       }
     }
 
@@ -1166,6 +1248,13 @@ def get_template_studio_html() -> str:
 
     function renderClips() {
       const box = document.getElementById('clipsGrid');
+      const annSel = document.getElementById('recapAnnouncerClip');
+      const prevAnn = annSel ? annSel.value : '';
+      if (annSel) {
+        annSel.innerHTML = '<option value="">Auto-detect (2nd clip or audio track)</option>' +
+          allClips.map(f => `<option value="${f.name.replace(/"/g, '&quot;')}">${f.name} (${Math.round(f.duration || 0)}s)</option>`).join('');
+        if (prevAnn && allClips.some(f => f.name === prevAnn)) annSel.value = prevAnn;
+      }
       document.getElementById('selCountLabel').textContent = `${selectedClips.size} clip(s) selected`;
       if (!allClips.length) {
         box.style.display = 'none';
@@ -1251,6 +1340,7 @@ def get_template_studio_html() -> str:
       // Dynamically transform Step 2 based on template type!
       document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
       document.getElementById('reviewOptionsPanel').style.display = isRecap ? 'none' : 'block';
+      toggleRecapAnnouncerBox();
       document.getElementById('step2Heading').textContent = isRecap
         ? 'Movie Source & Recap Engine Options'
         : 'Reviewer / Announcer Clip & Troll Options';
@@ -1270,6 +1360,14 @@ def get_template_studio_html() -> str:
       document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
       document.getElementById('cfgAudio').value = (t.music_track === 'none') ? 'none' : 'auto_smart';
       document.getElementById('cfgDuration').value = t.target_duration || (isRecap ? 265 : 60);
+    }
+
+    function toggleRecapAnnouncerBox() {
+      const sel = document.getElementById('recapNarratorMode');
+      const box = document.getElementById('recapAnnouncerBox');
+      if (sel && box) {
+        box.style.display = (sel.value === 'uploaded_announcer') ? 'block' : 'none';
+      }
     }
 
     async function previewCaptionsOnVideo(quiet) {
@@ -1348,12 +1446,15 @@ def get_template_studio_html() -> str:
             enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
             part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
             reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
+            announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
           },
           clips,
           variation_count: 1,
           language: document.getElementById('cfgLanguage').value,
           script_style: document.getElementById('cfgScript').value,
           review_url: revUrl,
+          announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
+          announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
           movie_name: document.getElementById('movieTitleInput').value.trim(),
           release_year: document.getElementById('movieYearInput').value.trim(),
           industry: document.getElementById('movieIndustryInput').value.trim(),

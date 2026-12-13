@@ -2181,6 +2181,8 @@ class BatchGenerateRequest(BaseModel):
     custom_outro_clip: Optional[str] = None
     custom_intro_url: Optional[str] = ""
     custom_outro_url: Optional[str] = ""
+    announcer_clip: Optional[str] = ""
+    announcer_url: Optional[str] = ""
 
 
 class ImportMediaUrlRequest(BaseModel):
@@ -2672,16 +2674,31 @@ async def api_license_logout():
     return {"status": "logged_out"}
 
 
+_UPDATE_CHECK_CACHE: Dict[str, Any] = {"ts": 0.0, "data": {}}
+
+
+def _read_local_app_cfg() -> Dict[str, Any]:
+    cfg_path = os.path.abspath(os.path.join("desktop_app", "config.json"))
+    if os.path.exists(cfg_path):
+        try:
+            return json.load(open(cfg_path, "r", encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
 @app.get("/api/app/latest")
 async def api_app_latest():
     from .admin_licensing import admin_dashboard_snapshot
     snap = admin_dashboard_snapshot()
     st = snap.get("settings") or {}
     ru = st.get("release_urls") or {}
+    cfg = _read_local_app_cfg()
     return {
-        "version": st.get("app_version") or "1.0.0",
+        "version": st.get("app_version") or cfg.get("version") or "1.0.0",
+        "local_commit_sha": os.environ.get("CINECUT_APP_COMMIT_SHA") or cfg.get("commit_sha") or "",
         "release_notes": st.get("release_notes") or "",
-        "github_repo": st.get("github_repo") or "Danaemisdan/AI-editor",
+        "github_repo": st.get("github_repo") or cfg.get("github_repo") or "Danaemisdan/AI-editor",
         "github_branch": st.get("github_branch") or "main",
         "download_urls": {
             "macos": ru.get("macos") or "/api/store/download-app/macos",
@@ -2689,6 +2706,99 @@ async def api_app_latest():
             "linux": ru.get("linux") or "/api/store/download-app/linux",
         },
     }
+
+
+@app.get("/api/app/update-status")
+async def api_app_update_status(force: int = 0):
+    """Checks GitHub sealed-patch-latest & releases/latest (cached 45s) for mandatory updates."""
+    import urllib.request
+    cfg = _read_local_app_cfg()
+    local_ver = str(os.environ.get("CINECUT_APP_VERSION") or cfg.get("version") or "1.0.0").strip().lstrip("v")
+    local_sha = str(os.environ.get("CINECUT_APP_COMMIT_SHA") or cfg.get("commit_sha") or "").strip()
+    gh_repo = str(cfg.get("github_repo") or "Danaemisdan/AI-editor").strip().strip("/")
+    is_desktop_runtime = bool(
+        os.environ.get("CINECUT_BUYER_APP") == "1"
+        or os.path.exists(os.path.abspath("engine_core.bin"))
+        or bool(force)
+    )
+    now = time.time()
+    if not force and _UPDATE_CHECK_CACHE.get("data") and (now - float(_UPDATE_CHECK_CACHE.get("ts") or 0)) < 45.0:
+        cached = dict(_UPDATE_CHECK_CACHE["data"])
+        cached["cached"] = True
+        return cached
+
+    remote_sha = ""
+    remote_ver = local_ver
+    if gh_repo and "/" in gh_repo and is_desktop_runtime:
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+        def _fetch_gh():
+            r_sha, r_ver = "", local_ver
+            try:
+                p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
+                with urllib.request.urlopen(p_req, timeout=4.5) as resp:
+                    p_data = json.loads(resp.read().decode("utf-8"))
+                raw_b = str(p_data.get("body") or p_data.get("target_commitish") or "").strip()
+                r_sha = raw_b.split("commit:", 1)[1].strip().splitlines()[0].strip() if raw_b.startswith("commit:") else raw_b
+            except Exception:
+                pass
+            try:
+                rel_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/latest", headers=headers)
+                with urllib.request.urlopen(rel_req, timeout=4.0) as resp:
+                    rel_data = json.loads(resp.read().decode("utf-8"))
+                rt = str(rel_data.get("tag_name") or "").strip()
+                if rt and rt != "sealed-patch-latest":
+                    r_ver = rt.lstrip("v")
+            except Exception:
+                pass
+            return r_sha, r_ver
+        remote_sha, remote_ver = await asyncio.to_thread(_fetch_gh)
+
+    sha_diff = bool(remote_sha and remote_sha != local_sha)
+    ver_diff = bool(remote_ver and local_ver and remote_ver != local_ver)
+    real_desktop = bool(os.environ.get("CINECUT_BUYER_APP") == "1" or os.path.exists(os.path.abspath("engine_core.bin")))
+    avail = bool((real_desktop or force) and (sha_diff or ver_diff))
+    out = {
+        "status": "ok",
+        "is_desktop_runtime": is_desktop_runtime,
+        "update_available": avail,
+        "mandatory": avail,
+        "local_version": local_ver,
+        "remote_version": remote_ver,
+        "local_sha": local_sha[:12] if local_sha else "",
+        "remote_sha": remote_sha[:12] if remote_sha else "",
+        "can_restart": os.environ.get("CINECUT_MANAGED_BY_LAUNCHER") == "1",
+    }
+    _UPDATE_CHECK_CACHE["ts"] = now
+    _UPDATE_CHECK_CACHE["data"] = out
+    return out
+
+
+@app.post("/api/app/restart-update")
+async def api_app_restart_update():
+    """Downloads & applies the latest sealed update, then signals the desktop launcher to relaunch immediately."""
+    def _apply_now() -> bool:
+        try:
+            from desktop_app import launcher
+            return bool(launcher.check_and_apply_auto_update())
+        except Exception as exc:
+            logger.warning(f"Immediate update download error: {exc}")
+            return False
+
+    updated = await asyncio.to_thread(_apply_now)
+    cfg = _read_local_app_cfg()
+    if cfg.get("commit_sha"):
+        os.environ["CINECUT_APP_COMMIT_SHA"] = str(cfg["commit_sha"])
+    if cfg.get("version"):
+        os.environ["CINECUT_APP_VERSION"] = str(cfg["version"])
+    _UPDATE_CHECK_CACHE["ts"] = 0.0
+    _UPDATE_CHECK_CACHE["data"] = {}
+
+    managed = os.environ.get("CINECUT_MANAGED_BY_LAUNCHER") == "1"
+    if managed:
+        os.makedirs("data", exist_ok=True)
+        with open(os.path.join("data", ".relaunch_requested"), "w", encoding="utf-8") as fp:
+            fp.write(str(time.time()))
+    return {"status": "restarting", "updated": updated, "managed": managed}
 
 
 def _require_studio_access(request: Request) -> None:
@@ -2993,6 +3103,17 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Could not fetch Outro Video Link: {exc}")
 
+    resolved_announcer_clip = (req.announcer_clip or "").strip()
+    if req.announcer_url and req.announcer_url.strip():
+        try:
+            ap = await asyncio.to_thread(_resolve_review_url_cached, req.announcer_url.strip())
+            if ap:
+                resolved_announcer_clip = os.path.basename(ap)
+                if resolved_announcer_clip not in clips:
+                    clips.append(resolved_announcer_clip)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not fetch Announcer Video/Audio Link: {exc}")
+
     movie_opts = {
         "movie_name": req.movie_name or "",
         "industry": req.industry or "",
@@ -3008,6 +3129,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
         "sequence_blocks": req.sequence_blocks or base_tpl.get("sequence_blocks"),
         "custom_intro_clip": resolved_intro_clip,
         "custom_outro_clip": resolved_outro_clip,
+        "announcer_clip": resolved_announcer_clip,
     }
 
     variation_configs = await asyncio.to_thread(

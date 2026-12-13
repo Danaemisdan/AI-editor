@@ -276,11 +276,18 @@ def open_app_window(target_url: str) -> None:
     webbrowser.open(target_url)
 
 
-def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str) -> bool:
+def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str, relaunch_flag: list) -> bool:
     """Opens CineCut Studio inside a true standalone native OS WebView window (no Chrome or extensions)."""
     target_url = f"http://127.0.0.1:{port}/studio"
     health_url = f"http://127.0.0.1:{port}/api/health"
+    marker_file = os.path.join(ROOT, "data", ".relaunch_requested")
+    if os.path.exists(marker_file):
+        try:
+            os.remove(marker_file)
+        except OSError:
+            pass
     try:
+        import threading
         import webview
         splash_p = os.path.join(ROOT, "desktop_app", "splash.html")
         splash_html = open(splash_p, "r", encoding="utf-8").read() if os.path.exists(splash_p) else "<html><body style='background:#09090b'></body></html>"
@@ -293,7 +300,23 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str)
             background_color="#09090b",
         )
 
+        def _watch_relaunch(w):
+            while srv.poll() is None:
+                if os.path.exists(marker_file):
+                    try:
+                        os.remove(marker_file)
+                    except OSError:
+                        pass
+                    relaunch_flag[0] = True
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+                    return
+                time.sleep(0.55)
+
         def _boot(w):
+            threading.Thread(target=_watch_relaunch, args=(w,), daemon=True).start()
             if wait_health(health_url, proc=srv):
                 w.load_url(target_url)
             else:
@@ -564,9 +587,16 @@ def main():
     hw = get_machine_fingerprint()
     env = os.environ.copy()
     env["CINECUT_BUYER_APP"] = "1"
+    env["CINECUT_MANAGED_BY_LAUNCHER"] = "1"
     env["CINECUT_HW_FINGERPRINT"] = hw["fingerprint"]
     env["CINECUT_HW_HOST"] = hw["hostname"]
     env["CINECUT_HW_OS"] = hw["os_platform"]
+    try:
+        cfg_now = json.load(open(os.path.join(ROOT, "desktop_app", "config.json"), "r", encoding="utf-8"))
+        env["CINECUT_APP_VERSION"] = str(cfg_now.get("version") or "1.0.0")
+        env["CINECUT_APP_COMMIT_SHA"] = str(cfg_now.get("commit_sha") or "")
+    except Exception:
+        pass
 
     port = free_port()
     py_exe = ensure_deps()
@@ -581,10 +611,12 @@ def main():
     if os.name == "nt":
         kw["creationflags"] = 0x08000000
     srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], **kw)
+    relaunch_flag = [False]
+    marker_file = os.path.join(ROOT, "data", ".relaunch_requested")
     try:
         used_native = False
         if "--no-gui" not in sys.argv:
-            used_native = _run_desktop_window(port, srv, log_fp, log_path)
+            used_native = _run_desktop_window(port, srv, log_fp, log_path, relaunch_flag)
         if not used_native:
             if wait_health(f"http://127.0.0.1:{port}/api/health", proc=srv):
                 if "--no-gui" not in sys.argv:
@@ -599,15 +631,39 @@ def main():
                 print(f"[CineCut] Server failed to start. See {log_path}\n{err_tail}")
                 _notify_crash_dialog(f"Failed to start CineCut Studio engine.\n\n{err_tail or 'See logs/app_launch.log'}")
                 return
-            srv.wait()
+            while srv.poll() is None:
+                if os.path.exists(marker_file):
+                    try:
+                        os.remove(marker_file)
+                    except OSError:
+                        pass
+                    relaunch_flag[0] = True
+                    break
+                time.sleep(0.55)
     except KeyboardInterrupt:
         pass
     finally:
         srv.terminate()
         try:
+            srv.wait(timeout=3)
+        except Exception:
+            try:
+                srv.kill()
+            except Exception:
+                pass
+        try:
             log_fp.close()
         except Exception:
             pass
+
+    if relaunch_flag[0]:
+        args = [py_exe, os.path.join(ROOT, "desktop_app", "launcher.py"), "--skip-update", "--reexec"]
+        if "--no-gui" in sys.argv:
+            args.append("--no-gui")
+        if os.name == "nt":
+            subprocess.Popen(args, cwd=ROOT)
+            os._exit(0)
+        os.execv(py_exe, args)
 
 
 if __name__ == "__main__":
