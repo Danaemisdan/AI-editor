@@ -12,6 +12,7 @@ Produces completely unreadable buyer releases:
 """
 
 import compileall
+import importlib.util
 import os
 import re
 import shutil
@@ -128,14 +129,19 @@ def build_protected_release(use_pyarmor: bool = False, sealed_buyer: bool = True
                 os.remove(p)
 
     # 3. Encrypt all proprietary Python modules + main_entry into AES-256-GCM `engine_core.bin`
-    from fleet_manager.crypto_vault import build_encrypted_code_vault
+    spec = importlib.util.spec_from_file_location("cinecut_crypto_vault", os.path.join(ROOT, "fleet_manager", "crypto_vault.py"))
+    cv_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cv_mod)
+    build_encrypted_code_vault = cv_mod.build_encrypted_code_vault
+    _reconstruct_engine_key = cv_mod._reconstruct_engine_key
+    _CODE_MAGIC = cv_mod._CODE_MAGIC
+
     pkg_paths = [os.path.join(seal_stage, p) for p in PACKAGES_TO_PROTECT]
     vault_out = os.path.join(DIST_PROTECTED, "engine_core.bin")
     count = build_encrypted_code_vault(pkg_paths, vault_out)
     # Also seal `main_entry` inside the same vault by reading entries directly via helper
     import io, marshal, zlib, secrets
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from fleet_manager.crypto_vault import _reconstruct_engine_key, _CODE_MAGIC
     blob = open(vault_out, "rb").read()
     entries = marshal.loads(zlib.decompress(AESGCM(_reconstruct_engine_key()).decrypt(blob[6:18], blob[18:], _CODE_MAGIC)))
     me_src = open(os.path.join(seal_stage, "main_entry.py"), "r", encoding="utf-8").read()

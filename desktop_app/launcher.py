@@ -71,22 +71,44 @@ def free_port() -> int:
 def ensure_deps() -> str:
     venv_dir = os.path.join(ROOT, ".venv")
     req_file = os.path.join(ROOT, "requirements.txt")
+    req_hash_file = os.path.join(ROOT, "data", ".req_hash")
     py_exe = sys.executable
+
+    cur_req_hash = ""
+    if os.path.exists(req_file):
+        cur_req_hash = hashlib.sha256(open(req_file, "rb").read()).hexdigest()
+
+    vpy = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
+    active_py = vpy if os.path.exists(vpy) else py_exe
+
     if not os.path.exists(venv_dir) and os.path.exists(req_file):
         try:
             import fastapi  # noqa: F401
             import cv2  # noqa: F401
             import imageio_ffmpeg  # noqa: F401
+            import gdown  # noqa: F401
+            import requests  # noqa: F401
             return py_exe
         except ImportError:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack...")
             subprocess.check_call([sys.executable, "-m", "venv", venv_dir])
-            vpy = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
-            subprocess.check_call([vpy, "-m", "pip", "install", "--upgrade", "pip"])
-            subprocess.check_call([vpy, "-m", "pip", "install", "-r", req_file])
-            return vpy
-    vpy = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
-    return vpy if os.path.exists(vpy) else py_exe
+            active_py = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
+            subprocess.check_call([active_py, "-m", "pip", "install", "--upgrade", "pip"])
+            subprocess.check_call([active_py, "-m", "pip", "install", "-r", req_file])
+            os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
+            with open(req_hash_file, "w", encoding="utf-8") as fp:
+                fp.write(cur_req_hash)
+            return active_py
+
+    if cur_req_hash and os.path.exists(venv_dir):
+        prev_hash = open(req_hash_file, "r", encoding="utf-8").read().strip() if os.path.exists(req_hash_file) else ""
+        if prev_hash != cur_req_hash:
+            print("[CineCut Auto-Update] Syncing updated dependencies cleanly...")
+            subprocess.check_call([active_py, "-m", "pip", "install", "-r", req_file])
+            os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
+            with open(req_hash_file, "w", encoding="utf-8") as fp:
+                fp.write(cur_req_hash)
+    return active_py
 
 
 def wait_health(url: str, timeout: float = 55.0) -> bool:

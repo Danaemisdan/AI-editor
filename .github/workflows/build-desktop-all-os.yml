@@ -2,9 +2,6 @@ name: Build & Publish Free Cross-Platform Installers (GitHub Releases)
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: write
