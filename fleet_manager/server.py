@@ -2803,11 +2803,14 @@ async def api_app_update_status(force: int = 0):
 
     sha_diff = bool(remote_sha and remote_sha != local_sha)
     ver_diff = bool(not remote_sha and remote_ver and local_ver and remote_ver != local_ver)
-    real_desktop = bool(os.environ.get("CINECUT_BUYER_APP") == "1" or os.path.exists(os.path.abspath("engine_core.bin")))
-    avail = bool((real_desktop or force) and (sha_diff or ver_diff))
+    real_desktop = bool(
+        os.environ.get("CINECUT_BUYER_APP") == "1"
+        or (os.path.exists(os.path.abspath("engine_core.bin")) and not os.path.exists(os.path.abspath(".git")))
+    )
+    avail = bool(real_desktop and (sha_diff or ver_diff))
     out = {
         "status": "ok",
-        "is_desktop_runtime": is_desktop_runtime,
+        "is_desktop_runtime": real_desktop,
         "update_available": avail,
         "mandatory": avail,
         "local_version": local_ver,
@@ -2816,14 +2819,18 @@ async def api_app_update_status(force: int = 0):
         "remote_sha": remote_sha[:12] if remote_sha else "",
         "can_restart": os.environ.get("CINECUT_MANAGED_BY_LAUNCHER") == "1",
     }
-    _UPDATE_CHECK_CACHE["ts"] = now
-    _UPDATE_CHECK_CACHE["data"] = out
+    if not force:
+        _UPDATE_CHECK_CACHE["ts"] = now
+        _UPDATE_CHECK_CACHE["data"] = out
     return out
 
 
 @app.post("/api/app/restart-update")
 async def api_app_restart_update():
     """Downloads & applies the latest sealed update, then signals the desktop launcher to relaunch immediately."""
+    if os.path.exists(os.path.abspath(".git")) and os.environ.get("CINECUT_BUYER_APP") != "1":
+        return {"status": "skipped", "updated": False, "restarting": False, "reason": "dev_workspace"}
+
     def _apply_now() -> bool:
         try:
             from desktop_app import launcher

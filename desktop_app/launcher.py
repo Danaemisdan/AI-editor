@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -479,6 +480,8 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
 
 def check_and_apply_auto_update() -> bool:
     """Checks sealed GitHub patches, full OS releases, & /api/app/latest on every app restart."""
+    if os.path.exists(os.path.join(ROOT, ".git")) and os.environ.get("CINECUT_BUYER_APP") != "1":
+        return False
     cfg_path = os.path.join(ROOT, "desktop_app", "config.json")
     if not os.path.exists(cfg_path):
         return False
