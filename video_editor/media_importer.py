@@ -10,7 +10,32 @@ import re
 import shutil
 import subprocess
 import time
-from typing import Any, Callable, Dict, List, Optional
+import sys
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+
+def get_ytdlp_cookie_attempts() -> List[Optional[Tuple[str, ...]]]:
+    """
+    Prefers local Chrome browser cookies first when Chrome is installed so YouTube downloads
+    use your local signed-in Chrome session cleanly, falling back to anonymous or Edge/Safari
+    if Chrome cookies are locked or unavailable.
+    """
+    attempts: List[Optional[Tuple[str, ...]]] = []
+    chrome_paths = [
+        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data"),
+        os.path.expanduser("~/.config/google-chrome"),
+    ]
+    if any(p and os.path.isdir(p) for p in chrome_paths):
+        attempts.append(("chrome",))
+    attempts.append(None)
+    if sys.platform.startswith("win"):
+        attempts.append(("edge",))
+    elif sys.platform == "darwin":
+        attempts.append(("safari",))
+    if ("chrome",) not in attempts:
+        attempts.append(("chrome",))
+    return attempts
 
 logger = logging.getLogger("video_editor.media_importer")
 
@@ -384,7 +409,7 @@ def download_media_from_url(
 
             info = None
             last_err = None
-            for attempt_cookies in (None, ("chrome",)):
+            for attempt_cookies in get_ytdlp_cookie_attempts():
                 if cancel_check and cancel_check():
                     raise RuntimeError("Render cancelled by user.")
                 opts = dict(base_opts)
@@ -409,10 +434,10 @@ def download_media_from_url(
                     if "cancelled" in msg_low:
                         raise RuntimeError("Render cancelled by user.")
                     if any(k in msg_low for k in ("private video", "this video is private", "members-only", "login required")):
-                        raise PermissionError("Rejected: This video is private or requires channel access.")
-                    if attempt_cookies is None:
-                        logger.info("Anonymous link fetch hit gate/error (%s); retrying with Chrome session...", str(dl_exc)[:120])
-                        continue
+                        if attempt_cookies is None:
+                            raise PermissionError("Rejected: This video is private or requires channel access.")
+                    logger.info("yt_dlp attempt (cookies=%s) note: %s; trying next...", attempt_cookies, str(dl_exc)[:120])
+                    continue
 
             if (not downloaded_path or not os.path.exists(downloaded_path)) and is_url and target.lower().split("?")[0].endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
                 try:

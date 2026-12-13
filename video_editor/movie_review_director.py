@@ -139,7 +139,7 @@ def acquire_movie_footage(
 
     import shutil
     import yt_dlp
-    from .media_importer import download_media_from_url, is_google_drive_url
+    from .media_importer import download_media_from_url, get_ytdlp_cookie_attempts, is_google_drive_url
 
     chosen_url = url_clean
     if chosen_url and is_google_drive_url(chosen_url):
@@ -288,7 +288,7 @@ def acquire_movie_footage(
         dl_opts["js_runtimes"] = {"node": {"path": node_p}}
     try:
         dl_ok = False
-        for attempt_cookies in (None, ("chrome",)):
+        for attempt_cookies in get_ytdlp_cookie_attempts():
             opts_try = dict(dl_opts)
             if attempt_cookies is not None:
                 opts_try["cookiesfrombrowser"] = attempt_cookies
@@ -301,9 +301,7 @@ def acquire_movie_footage(
                     dl_ok = True
                     break
             except Exception:
-                if attempt_cookies is None:
-                    continue
-                raise
+                continue
         if not dl_ok:
             raise RuntimeError("No video stream downloaded")
     except Exception as exc:

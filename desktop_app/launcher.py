@@ -517,25 +517,45 @@ def check_and_apply_auto_update() -> bool:
     except OSError:
         pass
 
-    # Automatic <1MB Sealed Patch Sync (Mac, Windows & Linux — instant startup, never blocks on 2GB installers!)
+    # Automatic <1MB Sealed Patch Sync (unthrottled GitHub web URLs first; zero 60/hr API rate limits!)
     if gh_repo and "/" in gh_repo:
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+        remote_sha = ""
+        patch_asset = f"https://github.com/{gh_repo}/releases/download/sealed-patch-latest/CineCut-Sealed-Patch.zip"
+        web_headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
         try:
-            p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
-            with urllib.request.urlopen(p_req, timeout=4.5) as resp:
-                p_data = json.loads(resp.read().decode("utf-8"))
-            remote_sha = str(p_data.get("body") or p_data.get("target_commitish") or p_data.get("published_at") or "").strip()
-            if remote_sha.startswith("commit:"):
-                remote_sha = remote_sha.split("commit:", 1)[1].strip().splitlines()[0].strip()
-            patch_asset = next(
-                (a.get("browser_download_url") for a in (p_data.get("assets") or []) if "sealed-patch" in str(a.get("name") or "").lower()),
-                None,
-            )
-            if patch_asset and remote_sha and remote_sha != local_sha:
+            tag_req = urllib.request.Request(f"https://github.com/{gh_repo}/releases/tag/sealed-patch-latest", headers=web_headers)
+            with urllib.request.urlopen(tag_req, timeout=5.0) as resp:
+                html_txt = resp.read().decode("utf-8", errors="ignore")
+            m_sha = re.search(r"commit:([0-9a-f]{7,40})", html_txt)
+            if m_sha:
+                remote_sha = m_sha.group(1).strip()
+        except Exception as web_exc:
+            print(f"[CineCut Auto-Update] Direct tag check note: {web_exc}")
+
+        if not remote_sha:
+            headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+            try:
+                p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
+                with urllib.request.urlopen(p_req, timeout=4.5) as resp:
+                    p_data = json.loads(resp.read().decode("utf-8"))
+                remote_sha = str(p_data.get("body") or p_data.get("target_commitish") or p_data.get("published_at") or "").strip()
+                if remote_sha.startswith("commit:"):
+                    remote_sha = remote_sha.split("commit:", 1)[1].strip().splitlines()[0].strip()
+                api_asset = next(
+                    (a.get("browser_download_url") for a in (p_data.get("assets") or []) if "sealed-patch" in str(a.get("name") or "").lower()),
+                    None,
+                )
+                if api_asset:
+                    patch_asset = api_asset
+            except Exception as exc:
+                print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
+
+        if patch_asset and remote_sha and remote_sha != local_sha:
+            try:
                 _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", remote_sha)
                 return True
-        except Exception as exc:
-            print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
+            except Exception as exc:
+                print(f"[CineCut Auto-Update] Patch apply failed: {exc}")
 
     # Keep version string synced cleanly from hosted manifest metadata without re-downloading 2GB installers
     remote_ver = str(meta.get("version") or "").strip()
@@ -597,13 +617,8 @@ def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
     try:
         cfg = json.load(open(cfg_path, "r", encoding="utf-8"))
         gh_repo = str(cfg.get("github_repo") or "Danaemisdan/AI-editor").strip().strip("/")
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
-        p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
-        with urllib.request.urlopen(p_req, timeout=6.0) as resp:
-            p_data = json.loads(resp.read().decode("utf-8"))
-        patch_asset = next((a.get("browser_download_url") for a in (p_data.get("assets") or []) if "sealed-patch" in str(a.get("name") or "").lower()), None)
-        if patch_asset:
-            _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", str(p_data.get("body") or "self_healed").replace("commit:", "").strip().splitlines()[0])
+        patch_asset = f"https://github.com/{gh_repo}/releases/download/sealed-patch-latest/CineCut-Sealed-Patch.zip"
+        _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", "self_healed")
     except Exception as exc:
         print(f"[CineCut Self-Heal] Could not restore boot_vault.py: {exc}")
 

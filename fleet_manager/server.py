@@ -2158,6 +2158,7 @@ class BatchGenerateRequest(BaseModel):
     template_overrides: Optional[Dict[str, Any]] = None
     clips: Optional[List[str]] = None
     review_url: Optional[str] = ""
+    review_urls: Optional[List[str]] = None
     review_start_sec: Optional[float] = None
     review_duration_sec: Optional[float] = None
     topic_prompt: Optional[str] = ""
@@ -2209,6 +2210,7 @@ class PreviewIntroRequest(BaseModel):
 class PreviewCutoutRequest(BaseModel):
     foreground_clip: Optional[str] = ""
     review_url: Optional[str] = ""
+    review_urls: Optional[List[str]] = None
     review_start_sec: Optional[float] = None
     review_duration_sec: Optional[float] = None
     background_clip: Optional[str] = ""
@@ -2241,6 +2243,7 @@ class PreviewTemplateRequest(BaseModel):
     enable_watermark: bool = False
     foreground_clip: Optional[str] = ""
     review_url: Optional[str] = ""
+    review_urls: Optional[List[str]] = None
     review_start_sec: Optional[float] = None
     review_duration_sec: Optional[float] = None
     background_clip: Optional[str] = ""
@@ -2765,7 +2768,7 @@ async def api_app_update_status(force: int = 0):
         or bool(force)
     )
     now = time.time()
-    if not force and _UPDATE_CHECK_CACHE.get("data") and (now - float(_UPDATE_CHECK_CACHE.get("ts") or 0)) < 45.0:
+    if not force and _UPDATE_CHECK_CACHE.get("data") and (now - float(_UPDATE_CHECK_CACHE.get("ts") or 0)) < 300.0:
         cached = dict(_UPDATE_CHECK_CACHE["data"])
         cached["cached"] = True
         return cached
@@ -2773,24 +2776,26 @@ async def api_app_update_status(force: int = 0):
     remote_sha = ""
     remote_ver = local_ver
     if gh_repo and "/" in gh_repo and is_desktop_runtime:
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
+        web_headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
         def _fetch_gh():
             r_sha, r_ver = "", local_ver
             try:
-                p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
-                with urllib.request.urlopen(p_req, timeout=4.5) as resp:
-                    p_data = json.loads(resp.read().decode("utf-8"))
-                raw_b = str(p_data.get("body") or p_data.get("target_commitish") or "").strip()
-                r_sha = raw_b.split("commit:", 1)[1].strip().splitlines()[0].strip() if raw_b.startswith("commit:") else raw_b
+                tag_req = urllib.request.Request(f"https://github.com/{gh_repo}/releases/tag/sealed-patch-latest", headers=web_headers)
+                with urllib.request.urlopen(tag_req, timeout=4.5) as resp:
+                    html_txt = resp.read().decode("utf-8", errors="ignore")
+                m_sha = re.search(r"commit:([0-9a-f]{7,40})", html_txt)
+                if m_sha:
+                    r_sha = m_sha.group(1).strip()
             except Exception:
                 pass
             try:
-                rel_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/latest", headers=headers)
+                rel_req = urllib.request.Request(f"https://github.com/{gh_repo}/releases/latest", headers=web_headers)
                 with urllib.request.urlopen(rel_req, timeout=4.0) as resp:
-                    rel_data = json.loads(resp.read().decode("utf-8"))
-                rt = str(rel_data.get("tag_name") or "").strip()
-                if rt and rt != "sealed-patch-latest":
-                    r_ver = rt.lstrip("v")
+                    final_url = str(resp.geturl() or "")
+                if "/releases/tag/" in final_url:
+                    rt = final_url.rstrip("/").split("/")[-1].strip()
+                    if rt and rt != "sealed-patch-latest":
+                        r_ver = rt.lstrip("v")
             except Exception:
                 pass
             return r_sha, r_ver
@@ -3088,7 +3093,8 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
         base_tpl.update(req.template_overrides)
 
     initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
-    has_any_link = bool((req.review_url or "").strip() or (req.announcer_url or "").strip() or (req.movie_name or "").strip())
+    queued_links = [u.strip() for u in (req.review_urls or ([req.review_url] if req.review_url else [])) if u and u.strip()]
+    has_any_link = bool(queued_links or (req.announcer_url or "").strip() or (req.movie_name or "").strip())
     if not initial_clips and not has_any_link:
         raise HTTPException(status_code=400, detail="Select a clip, paste a Video Link, or enter a Movie Name in Step 2.")
 
@@ -3141,11 +3147,13 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
             job["status"] = "running"
             clips = list(initial_clips)
 
-            if req.review_url and req.review_url.strip():
-                job["current_step"] = "Fetching video link..."
+            for link_idx, q_url in enumerate(queued_links):
+                if _is_cancelled():
+                    raise RuntimeError("Render cancelled by user.")
+                job["current_step"] = f"Fetching video link ({link_idx + 1}/{len(queued_links)}) via Chrome / stream..."
                 url_path = await asyncio.to_thread(
                     _resolve_review_url_cached,
-                    req.review_url,
+                    q_url,
                     req.review_start_sec,
                     req.review_duration_sec,
                     _dl_prog,
@@ -3154,7 +3162,10 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 if url_path:
                     fname = os.path.basename(url_path)
                     if fname not in clips:
-                        clips.insert(0, fname)
+                        if link_idx == 0:
+                            clips.insert(0, fname)
+                        else:
+                            clips.append(fname)
 
             if not clips and (req.movie_name and req.movie_name.strip()):
                 job["current_step"] = f"Searching review/trailer for '{req.movie_name}'..."

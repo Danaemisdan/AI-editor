@@ -411,15 +411,15 @@ def get_template_studio_html() -> str:
           <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg); margin-bottom:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
               <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12px; font-weight:600; color:var(--text);">
-                Or Import from Link (Public Drive / YouTube / Direct URL)
+                Or Paste Video Link(s) (YouTube / Public Drive / Direct URL)
               </label>
-              <span style="font-size:11px; color:var(--dim);">Private Drive rejected</span>
+              <span style="font-size:11px; color:var(--dim);">Auto-downloads via Chrome/Local on Render &bull; Private Drive rejected</span>
             </div>
-            <textarea id="sourceLinkInput" class="input" rows="1" placeholder="https://drive.google.com/file/d/... or https://youtube.com/watch?v=..."></textarea>
+            <textarea id="sourceLinkInput" class="input" rows="2" oninput="updatePastedLinksHint()" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/file/d/... (no extra Import click needed)"></textarea>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; align-items:center;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="importLinksToClips()">Import Link</button>
-              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Browser Drive</button>
               <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste</button>
+              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Browser Drive</button>
+              <button type="button" class="btn btn-sm" onclick="importLinksToClips()" title="Optional: pre-download into saved clips list right now">Pre-cache to Clips</button>
               <span id="linkImportStatus" style="font-size:12px; color:var(--muted);"></span>
             </div>
           </div>
@@ -1201,13 +1201,27 @@ def get_template_studio_html() -> str:
       return raw.split(/[\\r\\n]+/).map(s => s.trim()).filter(Boolean);
     }
 
+    function updatePastedLinksHint() {
+      const links = _parseInputLinks();
+      const st = document.getElementById('linkImportStatus');
+      if (!st) return;
+      if (links.length) {
+        st.style.color = 'var(--green)';
+        st.textContent = `${links.length} link(s) queued — click Next directly (downloads automatically on Render).`;
+      } else {
+        st.style.color = 'var(--muted)';
+        st.textContent = '';
+      }
+    }
+
     async function pasteLinksFromClipboard() {
       try {
         const txt = await navigator.clipboard.readText();
         if (txt && txt.trim()) {
           const box = document.getElementById('sourceLinkInput');
           box.value = box.value.trim() ? (box.value.trim() + '\\n' + txt.trim()) : txt.trim();
-          showToast('Link pasted.');
+          updatePastedLinksHint();
+          showToast('Link pasted & queued.');
         }
       } catch (_) {
         showToast('Allow clipboard permission or press Cmd/Ctrl+V inside the link box.');
@@ -1566,10 +1580,6 @@ def get_template_studio_html() -> str:
       if (!clips.length && !links.length && !movieNm) {
         goStep(2); showToast('Upload clips, paste a link, or enter Movie Title in Step 2.'); return;
       }
-      if (links.length > 1) {
-        await importLinksToClips();
-        clips.push(...Array.from(selectedClips).filter(c => !clips.includes(c)));
-      }
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
       const targetDurSec = _getTargetDurationSeconds();
@@ -1613,6 +1623,7 @@ def get_template_studio_html() -> str:
             language: document.getElementById('cfgLanguage').value,
             script_style: document.getElementById('cfgScript').value,
             review_url: revUrl,
+            review_urls: links,
             announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
             announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
             movie_name: movieNm,
