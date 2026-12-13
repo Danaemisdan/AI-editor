@@ -68,6 +68,11 @@
     .price { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
     .feat-list { list-style: none; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: #d4d4d8; }
     .footer { padding: 28px 0; color: var(--dim); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); display: none; align-items: center; justify-content: center; z-index: 90; padding: 20px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border-hi); border-radius: 14px; width: 100%; max-width: 500px; padding: 24px; }
+    .modal-step { display: flex; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); font-size: 13px; color: #e4e4e7; margin-bottom: 10px; }
+    .modal-num { width: 22px; height: 22px; border-radius: 99px; background: var(--text); color: var(--bg); font-weight: 700; font-size: 11.5px; display: grid; place-items: center; flex-shrink: 0; }
     @media (max-width: 900px) { .hero-grid, .grid-3, .grid-2 { grid-template-columns: 1fr; } .nav-links { display: none; } }
   </style>
 </head>
@@ -110,13 +115,8 @@
               <span class="badge">WINDOWS 10 / 11 (x64)</span>
               <h3 style="margin:10px 0 6px;">CineCut Studio for Windows</h3>
               <p style="font-size:13px; color:var(--muted);">Powered by bundled <strong>CineCut 3B</strong> + offline vision &amp; voice AI. Run the 1-click Setup installer.</p>
-              <p style="font-size:11.5px; color:#d4d4d8; margin-top:8px; padding:8px 10px; border-radius:6px; background:var(--surface-2); border:1px solid var(--border);">
-                <strong>Windows SmartScreen / Edge?</strong><br/>
-                If Edge warns: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.<br/>
-                If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.
-              </p>
             </div>
-            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-Windows-Setup.exe">Download Windows (.exe)</a>
+            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-Windows-Setup.exe" onclick="showInstallGuide('windows', this.href)">Download Windows (.exe)</a>
           </div>
           <div class="card">
             <div>
@@ -124,7 +124,7 @@
               <h3 style="margin:10px 0 6px;">CineCut Studio for macOS</h3>
               <p style="font-size:13px; color:var(--muted);">Powered by bundled <strong>CineCut 3B</strong> + offline vision &amp; voice AI. Extract &amp; open <code>CineCut Studio.app</code>.</p>
             </div>
-            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-macOS.zip">Download macOS (.zip)</a>
+            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-macOS.zip" onclick="showInstallGuide('macos', this.href)">Download macOS (.zip)</a>
           </div>
           <div class="card">
             <div>
@@ -132,7 +132,7 @@
               <h3 style="margin:10px 0 6px;">CineCut Studio for Linux</h3>
               <p style="font-size:13px; color:var(--muted);">Powered by bundled <strong>CineCut 3B</strong> + offline vision &amp; voice AI. Extract &amp; open <code>CineCut Studio</code>.</p>
             </div>
-            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-Linux.tar.gz">Download Linux (.tar.gz)</a>
+            <a class="btn btn-primary" href="https://github.com/Danaemisdan/AI-editor/releases/latest/download/CineCut-Studio-Linux.tar.gz" onclick="showInstallGuide('linux', this.href)">Download Linux (.tar.gz)</a>
           </div>
         </div>
       </div>
@@ -143,7 +143,7 @@
         <h2 class="section-title">Get Started in 3 Simple Steps</h2>
         <p class="section-sub">Everything runs locally on your computer with zero cloud render queues.</p>
         <div class="panel">
-          <div class="spec-row"><span style="color:var(--muted);">1. Download App</span><span>Grab CineCut Studio above. On Windows, click <strong>More info &rarr; Run anyway</strong> if SmartScreen appears.</span></div>
+          <div class="spec-row"><span style="color:var(--muted);">1. Download App</span><span>Grab the CineCut Studio installer for Windows, macOS, or Linux above.</span></div>
           <div class="spec-row"><span style="color:var(--muted);">2. Enter License Key</span><span>Open CineCut Studio and enter your Name and License Key to unlock your workspace.</span></div>
           <div class="spec-row"><span style="color:var(--muted);">3. Start Creating</span><span>Pick a template, drop your clips or links, and add more packs anytime in the app's Template Store.</span></div>
         </div>
@@ -155,5 +155,61 @@
     <span>CineCut Studio &bull; Cross-Platform Creator Engine</span>
     <span><a href="#downloads">Downloads</a> &bull; <a href="#guide">Quick Start</a></span>
   </footer>
+
+  <div class="modal-backdrop" id="installGuideModal" onclick="if(event.target===this) closeInstallGuide()">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 id="installGuideTitle" style="font-size:17px; font-weight:600;">Download Started</h3>
+        <button type="button" onclick="closeInstallGuide()" style="background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer;">&times;</button>
+      </div>
+      <p id="installGuideSub" style="font-size:12.5px; color:var(--muted); margin-bottom:14px;">Your installer download has started. Follow these quick steps after it finishes:</p>
+      <div id="installGuideSteps"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:16px;">
+        <a id="installGuideRetry" href="#" style="font-size:12px; color:var(--muted); text-decoration:underline;">Download didn&apos;t start?</a>
+        <button type="button" class="btn btn-primary btn-sm" onclick="closeInstallGuide()">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const OS_GUIDES = {
+      windows: {
+        title: 'Downloading CineCut Studio for Windows',
+        steps: [
+          'If Microsoft Edge says the file isn\'t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.',
+          'Run <code>CineCut-Studio-Windows-Setup.exe</code>. If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.',
+          'Open CineCut Studio and enter your Name &amp; License Key to activate your account.'
+        ]
+      },
+      macos: {
+        title: 'Downloading CineCut Studio for macOS',
+        steps: [
+          'Extract <code>CineCut-Studio-macOS.zip</code> and drag <strong>CineCut Studio.app</strong> into your <strong>Applications</strong> folder.',
+          'Open it from Applications. If macOS says <em>&ldquo;downloaded from the internet&rdquo;</em>, click <strong>Open</strong>.',
+          'First startup takes ~15&ndash;20 seconds while initializing bundled CineCut 3B &amp; vision AI, then sign in with your License Key.'
+        ]
+      },
+      linux: {
+        title: 'Downloading CineCut Studio for Linux',
+        steps: [
+          'Extract <code>CineCut-Studio-Linux.tar.gz</code> cleanly.',
+          'Run <code>./CineCut Studio</code> from the extracted folder (or run <code>chmod +x &quot;CineCut Studio&quot;</code> first).',
+          'Enter your Name &amp; License Key when CineCut Studio opens.'
+        ]
+      }
+    };
+    function showInstallGuide(plat, dlUrl) {
+      const info = OS_GUIDES[plat] || OS_GUIDES.windows;
+      document.getElementById('installGuideTitle').textContent = info.title;
+      document.getElementById('installGuideSteps').innerHTML = info.steps.map((s, i) =>
+        `<div class="modal-step"><span class="modal-num">${i + 1}</span><span>${s}</span></div>`
+      ).join('');
+      if (dlUrl) document.getElementById('installGuideRetry').href = dlUrl;
+      document.getElementById('installGuideModal').classList.add('open');
+    }
+    function closeInstallGuide() {
+      document.getElementById('installGuideModal').classList.remove('open');
+    }
+  </script>
 </body>
 </html>

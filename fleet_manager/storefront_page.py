@@ -265,6 +265,21 @@ def get_storefront_html() -> str:
     </div>
   </div>
 
+  <div class="modal-backdrop" id="installGuideModal" onclick="if(event.target===this) closeInstallGuide()">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title" id="installGuideTitle">Download Started</div>
+        <button class="close-btn" onclick="closeInstallGuide()">&times;</button>
+      </div>
+      <p style="font-size:12.5px; color:var(--muted); margin-bottom:14px;">Follow these steps once your download completes:</p>
+      <div id="installGuideSteps"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:16px;">
+        <a id="installGuideRetry" href="#" style="font-size:12px; color:var(--muted); text-decoration:underline;">Download didn&apos;t start?</a>
+        <button class="btn btn-primary btn-sm" onclick="closeInstallGuide()">Got It</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toastEl"></div>
 
   <script>
@@ -292,6 +307,42 @@ def get_storefront_html() -> str:
           </div>
         </div>`).join('');
     }
+    const OS_INSTALL_GUIDES = {
+      windows: {
+        title: 'Downloading CineCut Studio for Windows',
+        steps: [
+          'If Microsoft Edge warns the file isn\'t commonly downloaded: click <strong>&hellip; &rarr; Keep &rarr; Show more &rarr; Keep anyway</strong>.',
+          'Run <code>CineCut-Studio-Windows-Setup.exe</code>. If <em>Windows protected your PC</em> pops up: click <strong>More info &rarr; Run anyway</strong>.',
+          'Open CineCut Studio and enter your Name &amp; License Key.'
+        ]
+      },
+      macos: {
+        title: 'Downloading CineCut Studio for macOS',
+        steps: [
+          'Extract <code>CineCut-Studio-macOS.zip</code> and drag <strong>CineCut Studio.app</strong> into your <strong>Applications</strong> folder.',
+          'Open it from Applications. If macOS asks <em>&ldquo;downloaded from the internet&rdquo;</em>, click <strong>Open</strong>.',
+          'First launch takes ~15&ndash;20s loading CineCut 3B &amp; offline vision models, then enter your Name &amp; License Key.'
+        ]
+      },
+      linux: {
+        title: 'Downloading CineCut Studio for Linux',
+        steps: [
+          'Extract <code>CineCut-Studio-Linux.tar.gz</code>.',
+          'Run <code>./CineCut Studio</code> from the extracted directory.',
+          'Enter your Name &amp; License Key to activate.'
+        ]
+      }
+    };
+    function showInstallGuide(plat, dlUrl){
+      const g = OS_INSTALL_GUIDES[plat] || OS_INSTALL_GUIDES.windows;
+      document.getElementById('installGuideTitle').textContent = g.title;
+      document.getElementById('installGuideSteps').innerHTML = g.steps.map((s,i) =>
+        `<div style="display:flex;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:13px;margin-bottom:8px;"><span style="width:22px;height:22px;border-radius:99px;background:var(--text);color:var(--bg);font-weight:700;font-size:11.5px;display:grid;place-items:center;flex-shrink:0;">${i+1}</span><span>${s}</span></div>`
+      ).join('');
+      if(dlUrl) document.getElementById('installGuideRetry').href = dlUrl;
+      document.getElementById('installGuideModal').classList.add('open');
+    }
+    function closeInstallGuide(){ document.getElementById('installGuideModal').classList.remove('open'); }
     function renderDownloads(releases){
       document.getElementById('downloadsGrid').innerHTML = releases.map(r => `
         <div class="dl-card">
@@ -299,9 +350,8 @@ def get_storefront_html() -> str:
             <h4>${r.label}</h4>
             <p class="dl-meta" style="margin-top:4px;">${r.requirements}</p>
             <p class="dl-meta" style="margin-top:6px;">${r.available?`Ready (${r.size_mb} MB)`:'Build pending'}</p>
-            ${r.platform === 'windows' ? `<p class="dl-meta" style="margin-top:8px; color:#d4d4d8; padding:7px 9px; background:var(--surface-2); border:1px solid var(--border); border-radius:6px;">Edge warning? Click <strong>... &rarr; Keep &rarr; Keep anyway</strong>. SmartScreen? Click <strong>More info &rarr; Run anyway</strong>.</p>` : ''}
           </div>
-          <a class="btn ${r.available?'btn-primary':''}" href="${r.download_url}" download="${r.filename}">Download ${r.platform.toUpperCase()}</a>
+          <a class="btn ${r.available?'btn-primary':''}" href="${r.download_url}" download="${r.filename}" onclick="showInstallGuide('${r.platform}', this.href)">Download ${r.platform.toUpperCase()}</a>
         </div>`).join('');
     }
     function buyNow(pid){ cart=new Set([pid]); openCartModal(); }
