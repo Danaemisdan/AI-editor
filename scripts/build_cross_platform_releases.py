@@ -342,6 +342,8 @@ def build_all_releases(mac_only: bool = False) -> None:
             "-ov", "-format", "UDZO", mac_dmg,
         ], check=True)
         shutil.rmtree(dmg_stage, ignore_errors=True)
+        if sign_id:
+            subprocess.run(["codesign", "--force", "--timestamp", "--sign", sign_id, mac_dmg], check=True)
         subprocess.run(["xcrun", "notarytool", "submit", mac_dmg, "--keychain-profile", notary_profile, "--wait"], check=True)
         subprocess.run(["xcrun", "stapler", "staple", mac_dmg], check=True)
         # Extract stapled .app from notarized DMG so .zip also ships with a verified ticket
