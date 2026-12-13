@@ -186,7 +186,8 @@ def get_template_studio_html() -> str:
     .clip-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
+    .grid-3 { display: grid; grid-template-columns: 1.4fr 0.75fr 1.15fr; gap: 12px; }
+    @media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
 
     .field label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
     .input, select {
@@ -348,16 +349,16 @@ def get_template_studio_html() -> str:
 
           <div id="step2PermBanner" style="display:none; padding:12px 14px; border-radius:10px; border:1px solid var(--border-hi); background:var(--surface-2); margin-bottom:14px; align-items:center; justify-content:space-between; gap:12px;">
             <div>
-              <div style="font-size:12.5px; font-weight:600;">PC &amp; Folder Permissions Needed</div>
-              <div id="step2PermDesc" style="font-size:12px; color:var(--muted);">Allow local folder access &amp; render notifications so CineCut Studio can read dragged clips cleanly.</div>
+              <div style="font-size:12.5px; font-weight:600;">Local Folder Access Needed</div>
+              <div id="step2PermDesc" style="font-size:12px; color:var(--muted);">Allow folder access so CineCut Studio can read your video files cleanly.</div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" onclick="requestAllPermissions()">Grant Permissions</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="requestAllPermissions()">Grant Access</button>
           </div>
 
           <div class="dropzone" id="dropzone" onclick="if(event.target.tagName!=='BUTTON') document.getElementById('fileInput').click()">
             <div>
-              <strong style="font-size:13.5px;" id="uploadTitle">Drag &amp; Drop Multiple Clips or Upload from PC</strong>
-              <div style="font-size:12px; color:var(--muted);" id="uploadSub">Drop multiple MP4, MKV, MOV, WEBM, MP3, WAV files directly from Finder / Explorer</div>
+              <strong style="font-size:13.5px;" id="uploadTitle">Drag &amp; Drop Clips or Upload from PC</strong>
+              <div style="font-size:12px; color:var(--muted);" id="uploadSub">MP4, MKV, MOV, WEBM, MP3, WAV</div>
             </div>
             <input id="fileInput" type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.webm,.avi" multiple style="display:none;" onchange="uploadClips(this.files)" />
             <button type="button" class="btn" onclick="document.getElementById('fileInput').click()">Choose Files</button>
@@ -367,65 +368,78 @@ def get_template_studio_html() -> str:
             <span style="font-size:12px; font-weight:500; color:var(--muted);" id="selCountLabel">0 clip(s) selected</span>
             <button type="button" class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
           </div>
-          <div class="clips-grid" id="clipsGrid"></div>
+          <div class="clips-grid" id="clipsGrid" style="display:none;"></div>
 
-          <div class="mode-box" style="margin-top:0; margin-bottom:14px;">
+          <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg); margin-bottom:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-              <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12.5px; font-weight:600; color:var(--text);">
-                Add Links (Public Google Drive, YouTube, Instagram, Direct MP4)
+              <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12px; font-weight:600; color:var(--text);">
+                Or Import from Link (Public Drive / YouTube / Direct URL)
               </label>
-              <span style="font-size:11px; color:var(--muted);">Public Drive links supported &bull; Private Drive links rejected</span>
+              <span style="font-size:11px; color:var(--dim);">Private Drive rejected</span>
             </div>
-            <textarea id="sourceLinkInput" class="input" rows="2" placeholder="Paste one or more links (one per line):&#10;https://drive.google.com/file/d/... (Public only) or https://www.youtube.com/watch?v=..."></textarea>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="importLinksToClips()">Import Link(s) to Clips</button>
-              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Download Drive via Browser</button>
-              <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste Link</button>
+            <textarea id="sourceLinkInput" class="input" rows="1" placeholder="https://drive.google.com/file/d/... or https://youtube.com/watch?v=..."></textarea>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; align-items:center;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="importLinksToClips()">Import Link</button>
+              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Browser Drive</button>
+              <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste</button>
               <span id="linkImportStatus" style="font-size:12px; color:var(--muted);"></span>
             </div>
           </div>
 
-          <div class="grid-2" style="margin-bottom:12px;">
+          <div class="grid-3" style="margin-bottom:14px;">
             <div class="field">
-              <label for="movieTitleInput">Movie Title</label>
+              <label for="movieTitleInput">Movie Name</label>
               <input id="movieTitleInput" class="input" type="text" placeholder="e.g. Hope, Kalki 2898 AD" />
             </div>
             <div class="field">
-              <label style="color:var(--dim);">Imported clips auto-appear in your list above</label>
-              <div style="font-size:12px; color:var(--muted); padding:9px 0;">Combine dragged PC clips + imported URLs freely.</div>
+              <label for="movieYearInput">Release Year</label>
+              <input id="movieYearInput" class="input" type="text" inputmode="numeric" maxlength="4" placeholder="e.g. 2026" />
+            </div>
+            <div class="field">
+              <label for="movieIndustryInput">Industry / Origin</label>
+              <input id="movieIndustryInput" class="input" type="text" list="industryPresets" placeholder="e.g. South Korea, Tollywood" />
+              <datalist id="industryPresets">
+                <option value="Tollywood (Telugu)"></option>
+                <option value="Bollywood (Hindi)"></option>
+                <option value="Kollywood (Tamil)"></option>
+                <option value="Korean / South Korea"></option>
+                <option value="Hollywood (English)"></option>
+                <option value="Mollywood (Malayalam)"></option>
+                <option value="Sandalwood (Kannada)"></option>
+              </datalist>
             </div>
           </div>
 
           <!-- DYNAMIC PANEL A: MOVIE RECAP OPTIONS -->
           <div class="mode-box" id="recapOptionsPanel" style="display:none;">
-            <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Recap Engine Options</div>
+            <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Recap Options</div>
             <div class="grid-2">
               <div class="field">
-                <label for="recapNarratorMode">Voiceover / Announcer Source</label>
+                <label for="recapNarratorMode">Voiceover Source</label>
                 <select id="recapNarratorMode">
-                  <option value="ai_voiceover">AI Narrator (No Announcer Clip Needed)</option>
-                  <option value="uploaded_announcer">Keep My Uploaded Announcer Track</option>
+                  <option value="ai_voiceover">AI Narrator</option>
+                  <option value="uploaded_announcer">Uploaded Announcer Track</option>
                 </select>
               </div>
               <div class="field">
                 <label for="recapPartMode">Story Scope &amp; Ending</label>
                 <select id="recapPartMode">
-                  <option value="part1_cliffhanger">Part 1 + Blur Subscribe &amp; Bell Cliffhanger</option>
+                  <option value="part1_cliffhanger">Part 1 + Cliffhanger CTA</option>
                   <option value="full_movie">Full Single-Part Recap</option>
                 </select>
               </div>
               <div class="field">
-                <label for="recapOcrTitle">Movie Title Card OCR Finder</label>
+                <label for="recapOcrTitle">Title Card Finder</label>
                 <select id="recapOcrTitle">
-                  <option value="on">Auto-Detect Title Card on Mention</option>
-                  <option value="off">Skip Title Card Matching</option>
+                  <option value="on">Auto Title Card OCR</option>
+                  <option value="off">Skip Title Card Match</option>
                 </select>
               </div>
               <div class="field">
                 <label for="recapReframeMode">Camera Subject Tracking</label>
                 <select id="recapReframeMode">
-                  <option value="dynamic">Subject Pan + Two-Speaker Cuts</option>
-                  <option value="center">Standard Center Crop</option>
+                  <option value="dynamic">Dynamic Subject Pan</option>
+                  <option value="center">Center Crop</option>
                 </select>
               </div>
             </div>
@@ -1099,7 +1113,7 @@ def get_template_studio_html() -> str:
 
         const osIssues = (sys.permissions || []).some(i => i.status !== 'granted');
         if (banner) {
-          banner.style.display = (osIssues || notifSt === 'default') ? 'flex' : 'none';
+          banner.style.display = osIssues ? 'flex' : 'none';
         }
         if (box) {
           box.innerHTML = items.map(i => `
@@ -1141,9 +1155,11 @@ def get_template_studio_html() -> str:
       const box = document.getElementById('clipsGrid');
       document.getElementById('selCountLabel').textContent = `${selectedClips.size} clip(s) selected`;
       if (!allClips.length) {
-        box.innerHTML = '<div style="color:var(--muted); font-size:12.5px;">No uploaded clips yet.</div>';
+        box.style.display = 'none';
+        box.innerHTML = '';
         return;
       }
+      box.style.display = 'grid';
       box.innerHTML = allClips.map(f => {
         const on = selectedClips.has(f.name);
         return `
@@ -1298,6 +1314,8 @@ def get_template_studio_html() -> str:
             target_duration: parseInt(document.getElementById('cfgDuration').value || '60', 10),
             narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
             enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
+            part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
+            reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
           },
           clips,
           variation_count: 1,
@@ -1305,6 +1323,8 @@ def get_template_studio_html() -> str:
           script_style: document.getElementById('cfgScript').value,
           review_url: revUrl,
           movie_name: document.getElementById('movieTitleInput').value.trim(),
+          release_year: document.getElementById('movieYearInput').value.trim(),
+          industry: document.getElementById('movieIndustryInput').value.trim(),
           trailer_url: isRecap ? '' : document.getElementById('trailerLinkInput').value.trim(),
           bg_removal_mode: isRecap ? 'none' : document.getElementById('cfgBgMode').value,
           troll_frequency: isRecap ? 'none' : document.getElementById('cfgTrollFreq').value,

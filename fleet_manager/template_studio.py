@@ -553,6 +553,8 @@ def build_variation_configs(
             "sequence_blocks": mr_opts.get("sequence_blocks") or template.get("sequence_blocks") or ["hook", "intro", "review_body", "outro"],
             "custom_intro_clip": str(mr_opts.get("custom_intro_clip") or template.get("custom_intro_clip") or "").strip(),
             "custom_outro_clip": str(mr_opts.get("custom_outro_clip") or template.get("custom_outro_clip") or "").strip(),
+            "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
+            "reframe_mode": str(template.get("reframe_mode") or "dynamic"),
         })
     return configs
 
@@ -698,7 +700,7 @@ async def run_batch_variation_job(
                     release_year=vcfg.get("release_year") or "2026",
                     language=vcfg["language"],
                     part=1,
-                    num_parts=2,
+                    num_parts=1 if vcfg.get("part_mode") == "full_movie" else 2,
                     target_duration=float(vcfg.get("target_duration") or 265.0),
                     aspect_ratio=vcfg["aspect_ratio"],
                     caption_preset=vcfg.get("caption_preset") or "slumart",

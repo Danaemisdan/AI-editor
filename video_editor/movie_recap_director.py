@@ -457,10 +457,14 @@ def generate_recap_beat_plan_from_cues(
     title_s = float(title_hit["start"]) if title_hit else start_t + 3.0
     title_e = float(title_hit["end"]) if title_hit else start_t + 8.0
 
+    yr_tag = f"{release_year.strip()}లో " if str(release_year or "").strip() else ""
+    ind_tag = f"{industry.strip()} నుండి వచ్చిన " if str(industry or "").strip() else ""
+    en_meta = " ".join(x for x in [str(release_year or "").strip(), str(industry or "").strip()] if x)
+    en_prefix = f"{en_meta} film " if en_meta else "movie "
     intro_line = (
-        f"ఈరోజు మనం రీక్యాప్ చేయబోతున్న సైన్స్ ఫిక్షన్ థ్రిల్లర్ సినిమా పేరు... {movie_name}!"
+        f"ఈరోజు మనం రీక్యాప్ చేయబోతున్న {yr_tag}{ind_tag}సినిమా పేరు... {movie_name}!"
         if language == "te"
-        else f"Today we are recapping the thriller movie {movie_name}."
+        else f"Today we are recapping the {en_prefix}{movie_name}."
     )
     beats.append(RecapBeat(
         index=1,
@@ -489,7 +493,7 @@ def generate_recap_beat_plan_from_cues(
         if llm_director is not None and getattr(llm_director, "has_llm", False):
             out = _llm_chat_generate(
                 llm_director,
-                system_msg=f"Summarize this movie scene of '{movie_name}' in 1 tense third-person English recap sentence (max 20 words, serious thriller tone, no quotes).",
+                system_msg=f"Summarize this movie scene of '{movie_name}' ({release_year} {industry}) in 1 tense third-person English recap sentence (max 20 words, serious thriller tone, no quotes).",
                 user_msg=snippet_text,
                 max_tokens=70,
             )
