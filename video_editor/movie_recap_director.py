@@ -129,20 +129,27 @@ def extract_subtitles_from_movie(
         logger.warning("No embedded subtitle stream found; falling back to Whisper ASR transcription.")
         try:
             from video_editor.audio_transcriber import AudioTranscriber
-            tr = AudioTranscriber(model_size="base")
-            words = tr.transcribe_with_word_timestamps(video_path, language="en")
+            tr = AudioTranscriber(model_size=None)
+            tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True)
+            segs = tx.get("segments") or []
+            if segs:
+                return [
+                    (float(s.get("start") or 0.0), float(s.get("end") or 2.0), str(s.get("text") or "").strip())
+                    for s in segs if str(s.get("text") or "").strip()
+                ]
+            words = tx.get("words") or []
             cues = []
             buf, b0, b1 = [], None, None
             for w in words:
                 if b0 is None:
-                    b0 = w["start"]
-                buf.append(w["word"])
-                b1 = w["end"]
+                    b0 = float(w.get("start") or 0.0)
+                buf.append(str(w.get("word") or ""))
+                b1 = float(w.get("end") or (b0 + 1.0))
                 if len(buf) >= 9 or (b1 - b0 >= 4.0):
-                    cues.append((b0, b1, " ".join(buf)))
+                    cues.append((b0, b1, " ".join(buf).strip()))
                     buf, b0, b1 = [], None, None
             if buf and b0 is not None:
-                cues.append((b0, b1 or b0 + 2.0, " ".join(buf)))
+                cues.append((b0, b1 or b0 + 2.0, " ".join(buf).strip()))
             return cues
         except Exception as e:
             logger.error(f"Subtitle extraction fallback failed: {e}")
@@ -437,20 +444,27 @@ def generate_recap_beat_plan_from_cues(
     and crafts serious narration beats via local LLMDirector.
     """
     if not cues:
-        return []
-    part1_end = min(duration_sec - 60.0, duration_sec * (0.66 if num_parts >= 2 else 0.96))
+        # Silent or music-only video fallback: slice chronological visual scene windows cleanly
+        safe_dur = max(6.0, float(duration_sec or 30.0))
+        seg_n = max(3, min(16, int(safe_dur / 4.0)))
+        seg_w = safe_dur / seg_n
+        cues = [(round(k * seg_w, 2), round((k + 1) * seg_w, 2), f"Key scene {k + 1} from {movie_name}") for k in range(seg_n)]
+
+    end_guard = max(duration_sec * 0.92, duration_sec - 60.0) if duration_sec > 120.0 else duration_sec
+    part1_end = min(end_guard, duration_sec * (0.66 if num_parts >= 2 else 0.96))
     start_t = cues[0][0]
-    end_t = part1_end if part == 1 else duration_sec - 60.0
+    end_t = part1_end if part == 1 else end_guard
 
     # Look for highest-tension twist cue around 58%-70% of full movie for Part 1 ending
     twist_kws = ("alien", "spaceship", "trap", "baby", "secret", "monster", "dead", "kill", "truth", "run")
-    if part == 1 and num_parts >= 2:
+    if part == 1 and num_parts >= 2 and duration_sec > 90.0:
         cand_cues = [c for c in cues if duration_sec * 0.56 <= c[0] <= duration_sec * 0.70]
         if cand_cues:
             best_c = max(cand_cues, key=lambda c: sum(2 for k in twist_kws if k in c[2].lower()) + len(c[2]) * 0.02)
-            end_t = min(duration_sec - 60.0, best_c[1] + 25.0)
+            end_t = min(end_guard, best_c[1] + 25.0)
 
-    num_beats = max(12, min(180, int(target_duration / 9.5)))
+    min_beats = 4 if target_duration < 45 else 12
+    num_beats = max(min_beats, min(180, int(target_duration / 8.5)))
     step = (end_t - start_t) / float(max(1, num_beats - 2))
     beats: List[RecapBeat] = []
 
@@ -740,18 +754,44 @@ def synthesize_beats_voiceover(
         "te": "te-IN-MohanNeural",
         "hi": "hi-IN-MadhurNeural",
         "ta": "ta-IN-ValluvarNeural",
-        "en": "en-US-AndrewMultilingualNeural",
+        "en": "en-US-GuyNeural",
     }
     voice = voice_map.get(language, "te-IN-MohanNeural")
+    fallback_voice = "en-US-JennyNeural" if language == "en" else "en-US-GuyNeural"
+
+    async def _tts_with_fallback(text_str: str, mp3_out: str, r_str: str, p_str: str) -> None:
+        last_exc = None
+        for v_cand in (voice, fallback_voice):
+            try:
+                await edge_tts.Communicate(text_str, voice=v_cand, rate=r_str, pitch=p_str).save(mp3_out)
+                if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
+                    return
+            except Exception as exc:
+                last_exc = exc
+                continue
+        # Offline OS fallback if network/Edge TTS is unavailable
+        try:
+            import sys as _sys
+            if _sys.platform == "darwin":
+                aiff_tmp = mp3_out + ".aiff"
+                subprocess.run(["say", "-o", aiff_tmp, text_str], check=True)
+                subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", aiff_tmp, mp3_out], check=True)
+                if os.path.exists(aiff_tmp):
+                    os.remove(aiff_tmp)
+                if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
+                    return
+        except Exception:
+            pass
+        if last_exc:
+            raise last_exc
 
     async def _run_all():
         for i, beat in enumerate(beats):
             if progress_cb:
-                progress_cb(20 + int((i / max(1, len(beats))) * 18), f"Synthesizing Telugu VO beat {i + 1}/{len(beats)}...")
+                progress_cb(20 + int((i / max(1, len(beats))) * 18), f"Synthesizing {language.upper()} VO beat {i + 1}/{len(beats)}...")
             raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
             clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
-            comm = edge_tts.Communicate(beat.narration, voice=voice, rate=rate, pitch=pitch)
-            await comm.save(raw_mp3)
+            await _tts_with_fallback(beat.narration, raw_mp3, rate, pitch)
             dur = _trim_silence_and_measure(raw_mp3, clean_wav)
             beat.audio_path = clean_wav
             beat.audio_dur = dur
@@ -759,8 +799,7 @@ def synthesize_beats_voiceover(
             if beat.is_cliffhanger and beat.cta_narration:
                 cta_raw = os.path.join(temp_dir, f"vo_cta_raw_{i:02d}.mp3")
                 cta_wav = os.path.join(temp_dir, f"vo_cta_{i:02d}.wav")
-                comm_cta = edge_tts.Communicate(beat.cta_narration, voice=voice, rate="+12%", pitch=pitch)
-                await comm_cta.save(cta_raw)
+                await _tts_with_fallback(beat.cta_narration, cta_raw, "+12%", pitch)
                 cta_dur = _trim_silence_and_measure(cta_raw, cta_wav)
                 beat.cta_audio_path = cta_wav
                 beat.cta_audio_dur = cta_dur
@@ -1447,6 +1486,9 @@ def render_movie_recap_video(
             llm_director=llm_director,
             video_path=movie_video_path,
         )
+
+    if not beats:
+        raise RuntimeError("Could not extract any dialogue or scene beats from the provided media.")
 
     if not use_uploaded_announcer:
         total_vo_dur = synthesize_beats_voiceover(

@@ -534,9 +534,11 @@ def get_template_studio_html() -> str:
             </div>
           </div>
 
+          <div id="step2ValidationHint" style="display:none; margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); color:#fca5a5; font-size:12px;"></div>
+
           <div class="pane-footer">
             <button class="btn" onclick="goStep(1)">&larr; Back</button>
-            <button class="btn btn-primary" onclick="goStep(3)">Next: Captions &amp; Preview &rarr;</button>
+            <button class="btn btn-primary" id="btnNextStep2" onclick="goStep(3)">Next: Captions &amp; Preview &rarr;</button>
           </div>
         </div>
 
@@ -626,7 +628,7 @@ def get_template_studio_html() -> str:
 
           <div class="pane-footer">
             <button class="btn" onclick="goStep(2)">&larr; Back</button>
-            <button class="btn btn-primary" onclick="renderVideo()">Render Video</button>
+            <button class="btn btn-primary" id="btnRenderVideo" onclick="renderVideo()">Render Video</button>
           </div>
         </div>
       </section>
@@ -880,12 +882,81 @@ def get_template_studio_html() -> str:
       }
     }
 
+    function getStep2ValidationError() {
+      const clips = Array.from(selectedClips);
+      const links = _parseInputLinks();
+      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || '').trim();
+      const t = templates.find(x => x.id === activeTplId);
+      const isRecap = Boolean(t && t.template_type === 'movie_recap');
+
+      if (isRecap) {
+        if (!clips.length && !links.length) {
+          return 'Upload a movie file or paste a YouTube / Drive link first.';
+        }
+        if (!movieNm) {
+          return 'Enter the Movie Name so AI & OCR Title Finder can match the film.';
+        }
+        const narrMode = ((document.getElementById('recapNarratorMode') || {}).value || 'ai_voiceover');
+        if (narrMode === 'uploaded_announcer') {
+          const annClip = ((document.getElementById('recapAnnouncerClip') || {}).value || '').trim();
+          const annUrl = ((document.getElementById('recapAnnouncerUrl') || {}).value || '').trim();
+          if (!annClip && !annUrl && (clips.length + links.length) < 2) {
+            return 'Select or paste your Uploaded Announcer Track (or switch Voiceover Source to AI Narrator).';
+          }
+        }
+        return '';
+      }
+
+      const revMode = ((document.getElementById('reviewNarratorMode') || {}).value || 'uploaded_announcer');
+      if (revMode === 'uploaded_announcer' && !clips.length && !links.length) {
+        return 'Upload your reviewer/announcer clip or paste a video link first.';
+      }
+      if (revMode !== 'uploaded_announcer' && !clips.length && !links.length && !movieNm) {
+        return 'Upload a clip, paste a video link, or enter Movie Name first.';
+      }
+      return '';
+    }
+
+    function refreshStep2Gate(showWarning) {
+      const err = getStep2ValidationError();
+      const hintEl = document.getElementById('step2ValidationHint');
+      const nextBtn = document.getElementById('btnNextStep2');
+      const renderBtn = document.getElementById('btnRenderVideo');
+      if (nextBtn) {
+        nextBtn.disabled = Boolean(err);
+        nextBtn.style.opacity = err ? '0.45' : '1';
+      }
+      if (renderBtn) {
+        renderBtn.disabled = Boolean(err);
+        renderBtn.style.opacity = err ? '0.45' : '1';
+      }
+      if (hintEl) {
+        if (err && (showWarning || selectedClips.size > 0 || _parseInputLinks().length > 0 || ((document.getElementById('movieTitleInput') || {}).value || '').trim())) {
+          hintEl.style.display = 'block';
+          hintEl.textContent = err;
+        } else {
+          hintEl.style.display = 'none';
+        }
+      }
+      return !err;
+    }
+
     function goStep(n) {
+      if (n === 3 && !refreshStep2Gate(true)) {
+        const msg = getStep2ValidationError();
+        if (msg) showToast(msg);
+        [1, 2, 3].forEach(i => {
+          document.getElementById('tab' + i).classList.toggle('active', i === 2);
+          document.getElementById('pane' + i).classList.toggle('active', i === 2);
+        });
+        return;
+      }
       [1, 2, 3].forEach(i => {
         document.getElementById('tab' + i).classList.toggle('active', i === n);
         document.getElementById('pane' + i).classList.toggle('active', i === n);
       });
       renderInstantCaptionOverlay();
+      refreshStep2Gate(false);
       if (n === 3) refreshPreviewFrame(true);
     }
 
@@ -909,6 +980,15 @@ def get_template_studio_html() -> str:
       });
       const sampleEl = document.getElementById('cfgSampleCap');
       if (sampleEl) sampleEl.addEventListener('input', () => renderInstantCaptionOverlay());
+      ['movieTitleInput', 'sourceLinkInput', 'recapAnnouncerUrl'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', () => refreshStep2Gate(false));
+      });
+      ['recapNarratorMode', 'recapAnnouncerClip', 'reviewNarratorMode'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => refreshStep2Gate(false));
+      });
+      refreshStep2Gate(false);
     }
 
     async function getClientFingerprint() {
@@ -1411,10 +1491,11 @@ def get_template_studio_html() -> str:
       if (selectedClips.has(name)) selectedClips.delete(name);
       else selectedClips.add(name);
       renderClips();
+      refreshStep2Gate(false);
       scheduleAutoPreview(true);
     }
 
-    function clearSelectedClips() { selectedClips.clear(); renderClips(); scheduleAutoPreview(true); }
+    function clearSelectedClips() { selectedClips.clear(); renderClips(); refreshStep2Gate(false); scheduleAutoPreview(true); }
 
     async function uploadClips(fileList) {
       if (!fileList || !fileList.length) return;
@@ -1510,6 +1591,7 @@ def get_template_studio_html() -> str:
         }
       }
       renderInstantCaptionOverlay();
+      refreshStep2Gate(false);
     }
 
     function _getTargetDurationSeconds() {
@@ -1573,13 +1655,16 @@ def get_template_studio_html() -> str:
     const previewCaptionsOnVideo = refreshPreviewFrame;
 
     async function renderVideo() {
+      if (!refreshStep2Gate(true)) {
+        const err = getStep2ValidationError();
+        goStep(2);
+        showToast(err || 'Complete required inputs in Step 2 before rendering.');
+        return;
+      }
       const clips = Array.from(selectedClips);
       const links = _parseInputLinks();
       const revUrl = links[0] || '';
       const movieNm = document.getElementById('movieTitleInput').value.trim();
-      if (!clips.length && !links.length && !movieNm) {
-        goStep(2); showToast('Upload clips, paste a link, or enter Movie Title in Step 2.'); return;
-      }
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
       const targetDurSec = _getTargetDurationSeconds();

@@ -16,11 +16,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 def get_ytdlp_cookie_attempts() -> List[Optional[Tuple[str, ...]]]:
     """
-    Prefers local Chrome browser cookies first when Chrome is installed so YouTube downloads
-    use your local signed-in Chrome session cleanly, falling back to anonymous or Edge/Safari
-    if Chrome cookies are locked or unavailable.
+    Tries clean fast stream first (~2s), then immediately uses local Chrome/Edge/Safari
+    cookies cleanly when YouTube requests sign-in, age verification, or session auth.
     """
-    attempts: List[Optional[Tuple[str, ...]]] = []
+    attempts: List[Optional[Tuple[str, ...]]] = [None]
     chrome_paths = [
         os.path.expanduser("~/Library/Application Support/Google/Chrome"),
         os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data"),
@@ -28,7 +27,6 @@ def get_ytdlp_cookie_attempts() -> List[Optional[Tuple[str, ...]]]:
     ]
     if any(p and os.path.isdir(p) for p in chrome_paths):
         attempts.append(("chrome",))
-    attempts.append(None)
     if sys.platform.startswith("win"):
         attempts.append(("edge",))
     elif sys.platform == "darwin":
