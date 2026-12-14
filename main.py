@@ -33,7 +33,6 @@ import json
 import argparse
 from typing import Dict, Any
 
-from viral_scout import ViralScoutOrchestrator
 from video_editor import VideoEditorPipeline, StyleLearner, HardwareOptimizer
 from phone_poster import PosterOrchestrator, ADBController
 
@@ -69,6 +68,7 @@ def cmd_scout(config: Dict[str, Any], args):
     print("=" * 65)
     print("🚀 RUNNING VIRAL INTELLIGENCE SCOUT")
     print("=" * 65)
+    from viral_scout import ViralScoutOrchestrator
     scout = ViralScoutOrchestrator(config)
     report = scout.run_full_scout()
 

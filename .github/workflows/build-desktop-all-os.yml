@@ -29,6 +29,7 @@ jobs:
           python scripts/ci_package_helpers.py install-win python requirements.txt
           python scripts/ci_package_helpers.py copy-win-rt dist_protected\python_embed
           .\dist_protected\python_embed\python.exe -c "import fastapi, uvicorn, cv2, faster_whisper, easyocr, gdown, cryptography, PIL; print('WIN_CORE_OK')"
+          .\dist_protected\python_embed\python.exe -c "import sys; sys.path.insert(0, 'dist_protected'); from boot_vault import install_encrypted_import_hook; install_encrypted_import_hook('dist_protected/engine_core.bin'); import main, fleet_manager.server as s; print('WIN_SERVER_IMPORT_OK routes=' + str(len(s.app.routes)))"
           .\dist_protected\python_embed\python.exe -c "import webview; print('WIN_WEBVIEW_OK')" || Write-Host "[CI] webview deferred to Edge/Chrome app fallback"
 
       - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)

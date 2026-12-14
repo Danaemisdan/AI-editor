@@ -53,7 +53,6 @@ from video_editor.sfx_catalog import get_sfx_catalog, find_sfx_item, SFX_CATALOG
 from video_editor.subtitle_generator import SubtitleGenerator, PRESETS
 from video_editor.audio_transcriber import AudioTranscriber
 from video_editor.llm_director import LLMDirector
-from viral_scout import StealthChromeScout
 import cv2
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -1528,6 +1527,7 @@ async def process_video(req: ProProcessVideoRequest):
 @app.get("/api/scout/auth-status")
 async def get_scout_auth_status():
     def _check():
+        from viral_scout.chrome_scout import StealthChromeScout
         scout = StealthChromeScout(headless=True)
         return scout.check_login_status()
     return await asyncio.to_thread(_check)
@@ -1535,6 +1535,7 @@ async def get_scout_auth_status():
 @app.post("/api/scout/open-login-window")
 async def open_login_window():
     def _launch():
+        from viral_scout.chrome_scout import StealthChromeScout
         scout = StealthChromeScout(headless=False)
         return scout.open_browser_for_login()
 
@@ -1543,6 +1544,7 @@ async def open_login_window():
 @app.post("/api/scout/run")
 async def scout_trends(query: Optional[str] = "#streetart #shorts"):
     def _scout():
+        from viral_scout.chrome_scout import StealthChromeScout
         scout = StealthChromeScout(headless=False)
         return scout.run_stealth_scout(query=query or "#streetart #shorts")
     return await asyncio.to_thread(_scout)

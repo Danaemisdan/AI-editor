@@ -48,6 +48,40 @@ def _viewport_for_aspect(aspect_ratio: str) -> tuple[int, int]:
     return 540, 960
 
 
+def _pil_fallback_card_frames(
+    html_doc: str,
+    width: int,
+    height: int,
+    total_frames: int,
+) -> list[bytes]:
+    """Deterministic Pillow fallback when Playwright/Chromium is unavailable in bundled builds."""
+    import io
+    import re
+    from PIL import Image, ImageDraw, ImageFont
+
+    cleaned = re.sub(r"<style[^>]*>.*?</style>", " ", html_doc, flags=re.S | re.I)
+    cleaned = re.sub(r"<script[^>]*>.*?</script>", " ", cleaned, flags=re.S | re.I)
+    cleaned = re.sub(r"<[^>]+>", "\n", cleaned)
+    lines = [html.unescape(ln).strip() for ln in cleaned.splitlines() if ln.strip()]
+    lines = [ln for ln in lines if len(ln) >= 2][:4] or ["CINECUT STUDIO"]
+
+    base = Image.new("RGBA", (width, height), (8, 10, 15, 255))
+    draw = ImageDraw.Draw(base)
+    draw.rectangle([48, 48, width - 48, height - 48], outline=(245, 158, 11, 140), width=3)
+    font_big = ImageFont.load_default()
+    y = int(height * 0.40)
+    for idx, line in enumerate(lines):
+        snippet = line[:54]
+        color = (248, 250, 252, 255) if idx <= 1 else (180, 190, 210, 255)
+        draw.text((88, y), snippet, fill=color, font=font_big)
+        y += 46
+
+    buf = io.BytesIO()
+    base.convert("RGB").save(buf, format="PNG")
+    frame_bytes = buf.getvalue()
+    return [frame_bytes] * max(1, total_frames)
+
+
 def _render_html_sequence_to_mp4(
     html_doc: str,
     output_path: str,
@@ -56,8 +90,6 @@ def _render_html_sequence_to_mp4(
     aspect_ratio: str = "9:16",
 ) -> str:
     """Render deterministic 21st.dev CSS/SVG animation frames into a Retina MP4."""
-    from playwright.sync_api import sync_playwright
-
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     dur = max(1.6, min(6.0, float(duration or 2.8)))
     total_frames = max(24, int(round(dur * fps)))
@@ -75,16 +107,22 @@ def _render_html_sequence_to_mp4(
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": vp_w, "height": vp_h}, device_scale_factor=2)
-            page.set_content(html_doc, wait_until="load")
-            for idx in range(total_frames):
-                progress = idx / max(1, total_frames - 1)
-                page.evaluate(f"window.__seek && window.__seek({progress:.5f});")
-                png_bytes = page.screenshot(type="png")
+        try:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": vp_w, "height": vp_h}, device_scale_factor=2)
+                page.set_content(html_doc, wait_until="load")
+                for idx in range(total_frames):
+                    progress = idx / max(1, total_frames - 1)
+                    page.evaluate(f"window.__seek && window.__seek({progress:.5f});")
+                    png_bytes = page.screenshot(type="png")
+                    proc.stdin.write(png_bytes)
+                browser.close()
+        except Exception as pw_err:
+            logger.warning("Playwright unavailable (%s); using Pillow motion card fallback", pw_err)
+            for png_bytes in _pil_fallback_card_frames(html_doc, vp_w * 2, vp_h * 2, total_frames):
                 proc.stdin.write(png_bytes)
-            browser.close()
         proc.stdin.flush()
         proc.stdin.close()
         proc.stdin = None
@@ -479,8 +517,7 @@ def render_niche_logo_png(
     Renders a crisp retina 21st.dev glassmorphic corner logo PNG with transparent
     background (RGBA) tailored to any user niche or brand prompt.
     """
-    from playwright.sync_api import sync_playwright
-    from PIL import Image
+    from PIL import Image, ImageDraw, ImageFont
     import io
 
     os.makedirs(os.path.dirname(os.path.abspath(output_png_path)), exist_ok=True)
@@ -530,14 +567,22 @@ def render_niche_logo_png(
 </body>
 </html>"""
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 440, "height": 150}, device_scale_factor=2)
-        page.set_content(logo_html, wait_until="load")
-        raw_png = page.locator("#logo").screenshot(type="png", omit_background=True)
-        browser.close()
-
-    img = Image.open(io.BytesIO(raw_png)).convert("RGBA")
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 440, "height": 150}, device_scale_factor=2)
+            page.set_content(logo_html, wait_until="load")
+            raw_png = page.locator("#logo").screenshot(type="png", omit_background=True)
+            browser.close()
+        img = Image.open(io.BytesIO(raw_png)).convert("RGBA")
+    except Exception:
+        img = Image.new("RGBA", (620, 128), (6, 9, 17, 230))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([4, 4, 615, 123], radius=22, outline=(245, 158, 11, 255), width=3)
+        fnt = ImageFont.load_default()
+        d.text((28, 34), (brand_name or "STUDIO BRIEF").strip()[:28], fill=(255, 255, 255, 255), font=fnt)
+        d.text((28, 72), _smart_case((tagline or "CURATED SHORTS").strip()[:32]), fill=(251, 191, 36, 255), font=fnt)
     bbox = img.getbbox()
     if bbox:
         img = img.crop(bbox)

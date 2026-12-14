@@ -16,12 +16,20 @@ import tempfile
 import subprocess
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from playwright.sync_api import sync_playwright
+def sync_playwright():
+    try:
+        from playwright.sync_api import sync_playwright as _sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Stealth browser automation requires 'playwright' (`pip install playwright`)."
+        ) from exc
+    return _sync_playwright()
+
 
 logger = logging.getLogger(__name__)
 
-PROFILE_DIR = os.path.abspath("chrome_profile")
-os.makedirs(PROFILE_DIR, exist_ok=True)
+_BASE_DATA_DIR = os.environ.get("CINECUT_DATA_DIR") or os.getcwd()
+PROFILE_DIR = os.path.abspath(os.path.join(_BASE_DATA_DIR, "chrome_profile"))
 CDP_PORT = 9222
 
 
@@ -29,6 +37,7 @@ class StealthChromeScout:
     def __init__(self, headless: bool = False):
         self.headless = headless
         self.profile_dir = PROFILE_DIR
+        os.makedirs(self.profile_dir, exist_ok=True)
 
     def _get_context(self, p, headless: bool = False):
         """Launches persistent real Google Chrome with anti-automation flags removed."""

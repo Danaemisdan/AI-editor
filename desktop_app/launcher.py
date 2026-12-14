@@ -736,7 +736,7 @@ def _relaunch_self(py_exe: str, extra_args: list) -> None:
     script_p = os.path.join(ROOT, "desktop_app", "launcher.py")
     cmd = [py_exe, script_p, *extra_args]
     if os.name == "nt":
-        subprocess.Popen(cmd, cwd=ROOT)
+        subprocess.Popen(cmd, cwd=ROOT, creationflags=0x08000000)
         os._exit(0)
     os.execv(py_exe, cmd)
 
