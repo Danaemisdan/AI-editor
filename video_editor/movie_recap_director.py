@@ -121,7 +121,7 @@ def extract_subtitles_from_movie(
         try:
             from video_editor.audio_transcriber import AudioTranscriber
             tr = AudioTranscriber(model_size=None)
-            tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True)
+            tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True, max_duration_sec=600.0)
             segs = tx.get("segments") or []
             if segs:
                 return [
@@ -490,7 +490,8 @@ def generate_recap_beat_plan_from_cues(
     yunet = _get_yunet_detector() if cap is not None else None
     yolo = _get_yolo_person_detector() if cap is not None else None
 
-    prev_story = ""
+    # 1. Select exact visual shot & matching dialogue window for every chapter first
+    chapter_specs: List[Dict[str, Any]] = []
     for idx in range(num_beats - 2):
         w0 = start_t + idx * step
         w1 = w0 + step
@@ -499,48 +500,97 @@ def generate_recap_beat_plan_from_cues(
             continue
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec)
         scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
-        snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:480]
+        snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:420]
         mid_cue = scene_cues[len(scene_cues) // 2]
         shot_hint = (
             "two characters conversing in frame"
             if auto_mode == "two_speaker_cut"
             else ("focused character in motion" if auto_mode == "track_pan" else "wide story moment")
         )
-        eng_summary = f"In this {shot_hint}, events turn around: {mid_cue[2]}"
-        if llm_director is not None and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False)):
-            prev_ctx = f"Previous beat: {prev_story}\n" if prev_story else ""
-            out = _llm_chat_generate(
-                llm_director,
-                system_msg=(
-                    f"You are narrating an accurate chronological recap of '{movie_name}' ({release_year} {industry}). "
-                    f"Based ONLY on the dialogue from this exact scene ({shot_hint}), write 1 natural third-person narrative sentence "
-                    "(max 20 words) explaining what happens next in the story. Never invent events not supported by the dialogue."
-                ),
-                user_msg=f"{prev_ctx}Current scene dialogue:\n{snippet_text}",
-                max_tokens=75,
+        chapter_specs.append({
+            "idx": idx,
+            "scene_s": scene_s,
+            "scene_e": scene_e,
+            "auto_mode": auto_mode,
+            "shot_hint": shot_hint,
+            "snippet": snippet_text,
+            "fallback": f"In this {shot_hint}, events turn around: {mid_cue[2]}",
+        })
+
+    if cap is not None:
+        cap.release()
+
+    # 2. Batch LLM recap narration cleanly (8 scenes per call directly in target language -> ~12x faster on CPU!)
+    narrations: Dict[int, str] = {}
+    has_ready_llm = bool(
+        llm_director is not None
+        and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
+    )
+    if has_ready_llm and chapter_specs:
+        lang_label = (
+            "fluent natural Telugu script (తెలుగు లిపి)" if language == "te"
+            else ("fluent natural Hindi (हिन्दी)" if language == "hi"
+                  else ("fluent natural Tamil (தமிழ்)" if language == "ta" else "concise third-person English"))
+        )
+        prev_tail = ""
+        for b_start in range(0, len(chapter_specs), 8):
+            chunk = chapter_specs[b_start:b_start + 8]
+            menu = "\n".join(
+                f"{sp['idx']}: [{sp['shot_hint']}] {sp['snippet'][:240]}"
+                for sp in chunk
             )
-            if out:
-                eng_summary = out.splitlines()[0].strip()
-        prev_story = eng_summary
-        nar = _translate_or_clean_telugu_llm(llm_director, eng_summary, movie_name) if language == "te" else eng_summary
-        is_last = idx == (num_beats - 3)
+            prev_ctx = f"Previous chapter summary: {prev_tail}\n" if prev_tail else ""
+            sys_p = (
+                f"You are narrating an accurate chronological movie recap of '{movie_name}' ({release_year} {industry}). "
+                f"For each numbered scene below, write 1 crisp narrative sentence (max 20 words) strictly in {lang_label} "
+                "grounded ONLY in that scene's dialogue and visual framing. "
+                'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
+            )
+            usr_p = f"{prev_ctx}Scenes:\n{menu}"
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(900, 110 * len(chunk)))
+            parsed_ok = False
+            try:
+                m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
+                if m_js:
+                    obj = json.loads(m_js.group(0))
+                    for item in (obj.get("lines") or []):
+                        if isinstance(item, dict) and "i" in item and str(item.get("text") or "").strip():
+                            narrations[int(item["i"])] = str(item["text"]).strip()
+                    if any(sp["idx"] in narrations for sp in chunk):
+                        parsed_ok = True
+                        last_idx = max((sp["idx"] for sp in chunk if sp["idx"] in narrations), default=chunk[-1]["idx"])
+                        prev_tail = narrations.get(last_idx, "")[:160]
+            except Exception:
+                pass
+            if not parsed_ok:
+                # Lightweight single-call fallback only for chunks that failed JSON batching
+                for sp in chunk:
+                    if sp["idx"] not in narrations:
+                        out_one = _llm_chat_generate(
+                            llm_director,
+                            f"Summarize this scene of '{movie_name}' in 1 concise sentence in {lang_label}.",
+                            sp["snippet"],
+                            max_tokens=70,
+                        )
+                        narrations[sp["idx"]] = (out_one.splitlines()[0].strip() if out_one else sp["fallback"])
+
+    for pos, sp in enumerate(chapter_specs):
+        nar = narrations.get(sp["idx"]) or sp["fallback"]
+        is_last = (pos == len(chapter_specs) - 1)
         beats.append(RecapBeat(
             index=len(beats) + 1,
             narration=nar,
-            scene_start=scene_s,
-            scene_end=scene_e,
-            shot_mode=auto_mode,
+            scene_start=sp["scene_s"],
+            scene_end=sp["scene_e"],
+            shot_mode=sp["auto_mode"],
             is_cliffhanger=is_last,
             cta_narration=(
                 "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే SUBSCRIBE చేసి బెల్ ఐకాన్ నొక్కండి!"
                 if (is_last and language == "te")
                 else ("Subscribe now with the bell icon to see what happens in Part 2!" if is_last else "")
             ),
-            chapter_label=f"Chapter {idx + 1}",
+            chapter_label=f"Chapter {sp['idx'] + 1}",
         ))
-
-    if cap is not None:
-        cap.release()
     return beats
 
 
@@ -1173,46 +1223,37 @@ def _render_single_recap_clip(
     if clip_t0 + raw_grab_dur > movie_dur - 0.5:
         clip_t0 = max(0.0, movie_dur - raw_grab_dur - 1.0)
 
-    raw_seg = os.path.join(temp_dir, f"seg_raw_{beat.index:02d}.mp4")
-    # Fast accurate keyframe seek + clip decode of only the needed snippet
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-ss", f"{clip_t0:.3f}", "-i", video_path,
-            "-t", f"{raw_grab_dur:.3f}", "-an",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
-            "-pix_fmt", "yuv420p", raw_seg,
-        ],
-        capture_output=True, check=True,
-    )
+    from video_editor.low_spec_optimizer import HardwareOptimizer
+    enc_args = HardwareOptimizer.get_fast_h264_args(intermediate=True)
+    cpu_fallback = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p", "-threads", "0"]
+
+    def _run_enc(cmd_base: list, cmd_tail: list) -> None:
+        r = subprocess.run([*cmd_base, *enc_args, *cmd_tail], capture_output=True)
+        if r.returncode != 0:
+            subprocess.run([*cmd_base, *cpu_fallback, *cmd_tail], capture_output=True, check=True)
 
     fg_h = 1152 if not beat.is_title_card else int(round(target_w * (src_h / float(max(1, src_w)))))
-    # Make fg_h even
     fg_h = (fg_h // 2) * 2
     fg_y = max(60, (target_h - fg_h) // 2 - (70 if not beat.is_title_card else 40))
 
     if beat.is_title_card:
-        # Full-width unclipped HOPE title card over moody dark pine/cinema aura + subtle push-in
+        # Full-width unclipped title card over 4x downscaled blurry backdrop -> 16x faster CPU blur!
         fc = (
             f"[0:v]setpts={title_pts_mul:.3f}*(PTS-STARTPTS),fps={fps},split=2[bg][fg];"
-            f"[bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{target_h},boxblur=28:5,eq=brightness=-0.28:saturation=0.8[bgf];"
-            f"[fg]scale={target_w}:{fg_h}:flags=lanczos,"
-            f"scale=iw*1.06:ih*1.06:flags=lanczos,crop={target_w}:{fg_h}[fgf];"
+            f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop=270:480,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness=-0.28:saturation=0.8[bgf];"
+            f"[fg]scale={target_w}:{fg_h}:flags=bilinear,"
+            f"scale=iw*1.06:ih*1.06:flags=bilinear,crop={target_w}:{fg_h}[fgf];"
             f"[bgf][fgf]overlay=0:{fg_y}:shortest=1[base];"
             f"[base]fade=t=in:st=0:d=0.35,format=yuv420p[vout]"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_seg, "-filter_complex", fc,
-                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
-            ],
-            capture_output=True, check=True,
+        _run_enc(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-filter_complex", fc, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
+            [clip_out_path],
         )
         return
 
-    # Dynamic framing over 720x300 (or generic widescreen source)
-    # Tight 9:16 foreground crop width (~282px out of 720 -> crisp 1080x1152 portrait-ish focus)
+    # Dynamic framing over widescreen source (single-pass decode + crop + blur)
     if beat.shot_mode == "scene_wide" and not (sub_info and sub_info["has_two_speakers"]):
         crop_w = min(src_w, int(round(src_h * 1.48)) // 2 * 2)
     else:
@@ -1246,58 +1287,40 @@ def _render_single_recap_clip(
     fg_grade = "eq=brightness=0.05:gamma=1.14:contrast=1.06" if avg_luma < 56.0 else "null"
     bg_bright = "-0.16" if avg_luma < 56.0 else "-0.22"
 
-    # Note: quote crop_expr cleanly for ffmpeg crop=w:h:x:y
+    # 4x downscaled boxblur for 16x speed while preserving rich dark cinema ambient aura
     base_vf = (
         f"[0:v]fps={fps},setpts=PTS-STARTPTS,split=2[bg][fg];"
-        f"[bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-        f"crop={target_w}:{target_h},boxblur=26:4,eq=brightness={bg_bright}:saturation=0.88[bgf];"
+        f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+        f"crop=270:480,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness={bg_bright}:saturation=0.88[bgf];"
         f"[fg]crop=w={crop_w}:h={src_h}:x='{crop_expr}':y=0,"
-        f"scale={target_w}:{fg_h}:flags=lanczos,{fg_grade}[fgf];"
+        f"scale={target_w}:{fg_h}:flags=bilinear,{fg_grade}[fgf];"
         f"[bgf][fgf]overlay=0:{fg_y}:shortest=1[composed]"
     )
 
     if beat.is_cliffhanger and cta_dur > 0.5:
-        # Hold the sharp cliffhanger frame gracefully during CTA phase so progressive blur never goes pitch black
         blur_t = round(main_dur, 3)
         cta_frames = max(60, int(round(cta_dur * fps)) + 30)
         ov_dir = os.path.join(temp_dir, "subscribe_ov")
         ov_pattern = _render_subscribe_bell_overlay_pngs(ov_dir, cta_frames, width=860, height=230, fps=fps)
 
-        # Blend crisp -> balanced gaussian forest/character blur from blur_t to blur_t+0.55 while looping/holding clear visual
         fc_cliff = (
             f"{base_vf};"
             f"[composed]tpad=stop_mode=clone:stop_duration={cta_dur + 1.0:.2f},split=2[sharp][to_blur];"
-            f"[to_blur]boxblur=24:5,eq=brightness=-0.06:saturation=0.85[blurred];"
+            f"[to_blur]scale=270:480:flags=fast_bilinear,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness=-0.06:saturation=0.85[blurred];"
             f"[sharp][blurred]blend=all_expr='if(lt(T,{blur_t}),A,if(lt(T,{blur_t + 0.55:.3f}),A*(1-(T-{blur_t})/{0.55})+B*((T-{blur_t})/{0.55}),B))'[blended];"
             f"[1:v]setpts=PTS-STARTPTS+{blur_t:.3f}/TB[subov];"
             f"[blended][subov]overlay=(W-w)/2:980:enable='gte(t,{blur_t})':eof_action=repeat,format=yuv420p[vout]"
         )
-        subprocess.run(
-            [
-                "ffmpeg", "-y",
-                "-i", raw_seg,
-                "-framerate", str(fps), "-i", ov_pattern,
-                "-filter_complex", fc_cliff,
-                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
-            ],
-            capture_output=True, check=True,
+        _run_enc(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-framerate", str(fps), "-i", ov_pattern, "-filter_complex", fc_cliff, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
+            [clip_out_path],
         )
     else:
         fc_std = f"{base_vf};[composed]format=yuv420p[vout]"
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_seg, "-filter_complex", fc_std,
-                "-map", "[vout]", "-t", f"{clip_dur:.3f}",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "18", clip_out_path,
-            ],
-            capture_output=True, check=True,
+        _run_enc(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-filter_complex", fc_std, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
+            [clip_out_path],
         )
-
-    try:
-        os.remove(raw_seg)
-    except OSError:
-        pass
 
 
 def _generate_recap_ass_subtitles(
@@ -1637,6 +1660,7 @@ def render_movie_recap_video(
     use_bgm = bool(music_track and music_track != "none" and os.path.exists(music_track) and bgm_volume > 0.005)
     escaped_ass = ass_path.replace("\\", "/").replace(":", "\\:")
 
+    v_fin_args = HardwareOptimizer.get_fast_h264_args(intermediate=False)
     if use_bgm:
         # Serious thriller BGM looped smoothly, ducked behind clear voiceover, fading out cleanly + burned ASS captions
         fade_out_st = max(1.0, total_vo_dur - 1.5)
@@ -1647,31 +1671,24 @@ def render_movie_recap_video(
             f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm];"
             f"[vo][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
         )
-        cmd_final = [
-            "ffmpeg", "-y",
-            "-i", stitched_vid,
-            "-i", master_vo_wav,
-            "-stream_loop", "-1", "-i", music_track,
-            "-filter_complex", fc_mix,
+        fin_prefix = [
+            "ffmpeg", "-y", "-i", stitched_vid, "-i", master_vo_wav,
+            "-stream_loop", "-1", "-i", music_track, "-filter_complex", fc_mix,
             "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p",
-            "-threads", "0", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-            final_out,
         ]
     else:
-        cmd_final = [
-            "ffmpeg", "-y",
-            "-i", stitched_vid,
-            "-i", master_vo_wav,
-            "-vf", f"ass='{escaped_ass}'",
-            "-af", "dynaudnorm=f=150:g=11,volume=1.3",
+        fin_prefix = [
+            "ffmpeg", "-y", "-i", stitched_vid, "-i", master_vo_wav,
+            "-vf", f"ass='{escaped_ass}'", "-af", "dynaudnorm=f=150:g=11,volume=1.3",
             "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p",
-            "-threads", "0", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-            final_out,
         ]
-
-    res_fin = subprocess.run(cmd_final, capture_output=True, text=True, check=False)
+    fin_tail = ["-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", final_out]
+    res_fin = subprocess.run([*fin_prefix, *v_fin_args, *fin_tail], capture_output=True, text=True, check=False)
+    if res_fin.returncode != 0:
+        res_fin = subprocess.run(
+            [*fin_prefix, "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p", "-threads", "0", *fin_tail],
+            capture_output=True, text=True, check=False,
+        )
     if res_fin.returncode != 0:
         raise RuntimeError(f"Final recap mux failed: {res_fin.stderr[-500:]}")
 

@@ -457,7 +457,7 @@ def _build_cinema_vf_expr(tw: int, th: int, focus_x: float, crop_info: Optional[
                 fg_h += 1
             return (
                 f"[0:v]{crop_info['expr']},setsar=1,split=2[bg][fg];"
-                f"[bg]scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},boxblur=24:4,eq=brightness=-0.22[bg_blur];"
+                f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=270:480,boxblur=6:2,scale={tw}:{th}:flags=bilinear,eq=brightness=-0.22[bg_blur];"
                 f"[fg]scale=-2:{fg_h}:force_original_aspect_ratio=increase,crop=min(iw\\,{tw}):{fg_h}:x='max(0,min(iw-ow,iw*{focus_x:.3f}-ow/2))':y=0[fg_fit];"
                 f"[bg_blur][fg_fit]overlay=(W-w)/2:(H-h)/2,fps=30"
             )
@@ -570,7 +570,7 @@ def index_trailer_shots(
     src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720)
     dur = max(4.0, total_frames / max(1.0, fps))
     if dur > 900.0:
-        eff_windows = max(num_windows, 100)
+        eff_windows = min(max(num_windows, 42), 48)
         usable_start = dur * 0.03
         usable_end = dur * 0.94
     else:
@@ -1541,7 +1541,7 @@ def render_movie_review_short(
                 [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-i", assembled, "-t", f"{max(10.0, target_cap - 0.2):.1f}",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                    "-c:v", "copy", "-c:a", "copy",
                     capped,
                 ],
                 check=True,

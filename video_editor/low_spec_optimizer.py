@@ -75,15 +75,64 @@ class HardwareOptimizer:
             "hardware_tier": "standard",
             "cores": cores,
             "ram_gb": round(ram_gb, 1),
-            "whisper_model": "small" if (cores >= 8 and ram_gb >= 12.0) else "base",
+            "whisper_model": "base",
             "compute_type": "int8",
-            "ffmpeg_preset": "veryfast",
-            "ffmpeg_crf": "19",
+            "ffmpeg_preset": "superfast",
+            "ffmpeg_crf": "20",
             "max_threads": threads,
             "max_download_height": 720 if ram_gb < 12.0 else 1080,
             "downscale_render": ram_gb < 12.0,
             "batch_size": 2,
         }
+
+    _HW_ENCODER_CACHE = None
+
+    @staticmethod
+    def detect_hw_h264_encoder() -> str:
+        """Probes once whether a fast GPU H.264 hardware encoder works cleanly on this PC."""
+        if HardwareOptimizer._HW_ENCODER_CACHE is not None:
+            return HardwareOptimizer._HW_ENCODER_CACHE
+        if sys.platform == "darwin":
+            cands = ("h264_videotoolbox",)
+        elif sys.platform.startswith("win"):
+            cands = ("h264_nvenc", "h264_qsv", "h264_amf")
+        else:
+            cands = ("h264_nvenc", "h264_qsv")
+        kw = {"creationflags": 0x08000000} if sys.platform.startswith("win") else {}
+        for enc in cands:
+            try:
+                res = subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "lavfi", "-t", "0.1", "-i", "color=c=black:s=128x128:r=30",
+                        "-c:v", enc, "-f", "null", os.devnull,
+                    ],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4.0, **kw,
+                )
+                if res.returncode == 0:
+                    HardwareOptimizer._HW_ENCODER_CACHE = enc
+                    return enc
+            except Exception:
+                continue
+        HardwareOptimizer._HW_ENCODER_CACHE = "libx264"
+        return "libx264"
+
+    @staticmethod
+    def get_fast_h264_args(intermediate: bool = False) -> list:
+        """Returns GPU-accelerated or ultrafast/superfast CPU libx264 flags tuned for Windows & macOS."""
+        prof = HardwareOptimizer.get_hardware_profile()
+        enc = HardwareOptimizer.detect_hw_h264_encoder()
+        if enc == "h264_nvenc":
+            return ["-c:v", "h264_nvenc", "-preset", "p1" if intermediate else "p3", "-cq", "21" if not intermediate else "19", "-pix_fmt", "yuv420p"]
+        if enc == "h264_qsv":
+            return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "21" if not intermediate else "19", "-pix_fmt", "yuv420p"]
+        if enc == "h264_amf":
+            return ["-c:v", "h264_amf", "-quality", "speed", "-pix_fmt", "yuv420p"]
+        if enc == "h264_videotoolbox":
+            return ["-c:v", "h264_videotoolbox", "-b:v", "5500k" if not intermediate else "7500k", "-maxrate", "8500k", "-pix_fmt", "yuv420p"]
+        preset = "ultrafast" if (intermediate or prof["hardware_tier"] == "low_spec") else prof.get("ffmpeg_preset", "superfast")
+        crf = "19" if intermediate else prof.get("ffmpeg_crf", "20")
+        return ["-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-threads", "0"]
 
     @staticmethod
     def apply_runtime_memory_caps() -> dict:

@@ -353,18 +353,18 @@ class StyleEngine:
 
         filter_complex_str = ";".join(filter_chains)
 
-        cmd.extend([
-            "-filter_complex", filter_complex_str,
-            "-map", current_v,
-            "-map", current_a,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-            "-c:a", "aac", "-b:a", "192k",
-            "-t", f"{duration:.2f}",
-            output_video
-        ])
+        base_cmd = cmd + ["-filter_complex", filter_complex_str, "-map", current_v, "-map", current_a]
+        from video_editor.low_spec_optimizer import HardwareOptimizer
+        v_args = HardwareOptimizer.get_fast_h264_args(intermediate=False)
+        tail_args = ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", f"{duration:.2f}", output_video]
+        cmd = base_cmd + [*v_args, *tail_args]
 
         logger.info(f"Rendering cinema-grade short: {output_video}...")
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode != 0 and any(g in v_args for g in ("h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox")):
+            logger.warning("Hardware encoder rejected filtergraph; retrying cleanly with libx264...")
+            cpu_cmd = base_cmd + ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p", "-threads", "0", *tail_args]
+            res = subprocess.run(cpu_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if res.returncode != 0:
             logger.error(f"Render failed: {res.stderr.decode('utf-8', errors='ignore')}")
             raise RuntimeError("FFmpeg production render failed")

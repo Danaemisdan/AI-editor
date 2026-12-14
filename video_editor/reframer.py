@@ -418,8 +418,8 @@ def build_reframe_filter(
     if reframe_mode == "fit_blur":
         return (
             f"split[bg][fg];"
-            f"[bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-            f"crop={target_w}:{target_h},boxblur=25:12,eq=brightness=-0.08[bg_b];"
+            f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop=270:480,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness=-0.08[bg_b];"
             f"[fg]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease[fg_f];"
             f"[bg_b][fg_f]overlay=(W-w)/2:(H-h)/2,setsar=1,fps={fps}"
         )

@@ -63,7 +63,7 @@ class AudioTranscriber:
             cmd.extend(["-t", f"{float(max_duration_sec):.2f}"])
         cmd.extend([
             "-vn", "-ac", "1", "-ar", "16000",
-            "-af", "highpass=f=80,lowpass=f=7500,loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-af", "highpass=f=80,lowpass=f=7500,volume=1.35",
             "-c:a", "pcm_s16le",
             output_wav
         ])
