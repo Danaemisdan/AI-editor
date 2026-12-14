@@ -46,21 +46,9 @@ def _get_yolo_person_detector():
 
 def get_video_dimensions(video_path: str) -> Tuple[int, int]:
     """Returns (width, height) of video file."""
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-select_streams", "v:0",
-        "-show_entries", "stream=width,height",
-        "-of", "csv=s=x:p=0",
-        video_path
-    ]
-    try:
-        res = subprocess.check_output(cmd).decode("utf-8").strip()
-        parts = res.split("x")
-        if len(parts) >= 2:
-            return int(parts[0]), int(parts[1])
-    except Exception:
-        pass
-    return (1080, 1920)
+    from video_editor.runtime_paths import probe_media
+    pm = probe_media(video_path)
+    return int(pm.get("width") or 1080), int(pm.get("height") or 1920)
 
 
 def _pick_best_detection(

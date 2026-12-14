@@ -27,39 +27,17 @@ class StyleEngine:
         self.target_height = int(cfg.get("target_height", 1920))
 
     def has_audio_stream(self, video_path: str) -> bool:
-        cmd = [
-            "ffprobe", "-v", "error", "-select_streams", "a",
-            "-show_entries", "stream=codec_type",
-            "-of", "csv=p=0", video_path
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        return "audio" in res.stdout.lower()
+        from video_editor.runtime_paths import probe_media
+        return bool(probe_media(video_path).get("has_audio"))
 
     def get_video_dimensions(self, video_path: str) -> tuple:
-        cmd = [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height",
-            "-of", "csv=s=x:p=0", video_path
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            parts = res.stdout.strip().split("x")
-            if len(parts) >= 2:
-                return int(parts[0]), int(parts[1])
-        except Exception:
-            pass
-        return (1080, 1920)
+        from video_editor.runtime_paths import probe_media
+        pm = probe_media(video_path)
+        return int(pm.get("width") or 1080), int(pm.get("height") or 1920)
 
     def get_video_duration(self, video_path: str) -> float:
-        cmd = [
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", video_path
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            return float(res.stdout.strip())
-        except Exception:
-            return 10.0
+        from video_editor.runtime_paths import probe_duration
+        return probe_duration(video_path, fallback=10.0)
 
     def detect_audio_level(self, video_path: str) -> tuple:
         """
@@ -67,7 +45,7 @@ class StyleEngine:
         Returns (mean_volume_db, max_volume_db).
         """
         try:
-            cmd = ["ffmpeg", "-i", video_path, "-af", "volumedetect", "-vn", "-sn", "-dn", "-f", "null", "/dev/null"]
+            cmd = ["ffmpeg", "-i", video_path, "-af", "volumedetect", "-vn", "-sn", "-dn", "-f", "null", os.devnull]
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             import re
             mean_match = re.search(r"mean_volume:\s*(-?[0-9.]+)\s*dB", proc.stderr)

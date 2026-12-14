@@ -115,15 +115,9 @@ STARTER_TROLL_ARCHETYPES: List[Dict[str, Any]] = [
 
 
 def _get_media_duration(path: str, fallback: float = 2.0) -> float:
-    try:
-        out = subprocess.check_output(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
-            stderr=subprocess.DEVNULL,
-        ).decode("utf-8").strip()
-        val = float(out)
-        return round(max(0.4, val), 2)
-    except Exception:
-        return fallback
+    from video_editor.runtime_paths import probe_duration
+    val = probe_duration(path, fallback=fallback)
+    return round(max(0.4, val), 2) if val > 0.0 else fallback
 
 
 def _render_starter_stinger_clip(spec: Dict[str, Any], out_path: str) -> str:

@@ -175,28 +175,17 @@ def get_media_info(path: str) -> Dict[str, Any]:
         except Exception:
             return {"duration": 3.0, "width": 1080, "height": 1920, "media_type": "image"}
 
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration:stream=width,height,duration",
-        "-of", "json", path
-    ]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        data = json.loads(res.stdout)
-        dur = float(data.get("format", {}).get("duration", 0) or 0)
-        streams = data.get("streams", [{}])
-        w = 1080
-        h = 1920
-        for s in streams:
-            if "width" in s and "height" in s:
-                w = int(s["width"])
-                h = int(s["height"])
-                break
-        info = {"duration": round(dur, 2), "width": w, "height": h, "media_type": "video"}
+    from video_editor.runtime_paths import probe_media
+    pm = probe_media(path, timeout_sec=15.0)
+    info = {
+        "duration": round(float(pm.get("duration") or 0.0), 2),
+        "width": int(pm.get("width") or 1080),
+        "height": int(pm.get("height") or 1920),
+        "media_type": "video",
+    }
+    if info["duration"] > 0.0:
         VIDEO_INFO_CACHE[path] = {"mtime": mtime, "info": info}
-        return info
-    except Exception:
-        return {"duration": 0.0, "width": 1080, "height": 1920, "media_type": "video"}
+    return info
 
 # ==========================================
 # ASSETS & MEDIA POOL ENDPOINTS (FOLDER-AWARE)
@@ -430,16 +419,24 @@ async def clip_youtube_endpoint(req: ClipYouTubeRequest):
     is_url = target.startswith("http://") or target.startswith("https://")
     query = target if is_url else f"ytsearch1:{target}"
 
-    cmd_dl = [
-        "yt-dlp",
-        "-f", "ba*+bv*/b",
-        "--download-sections", f"*{int(start_t)}-{int(end_t)}",
-        query,
-        "-o", f"{raw_prefix}.%(ext)s",
-        "--force-overwrites",
-        "--no-playlist"
-    ]
-    proc = await asyncio.to_thread(subprocess.run, cmd_dl, capture_output=True, text=True)
+    def _run_yt_dl():
+        import yt_dlp
+        opts = {
+            "format": "ba*+bv*/b",
+            "download_sections": yt_dlp.utils.download_range_func(None, [(float(start_t), float(end_t))]),
+            "outtmpl": f"{raw_prefix}.%(ext)s",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+        }
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([query])
+            return ""
+        except Exception as dl_e:
+            return str(dl_e)
+
+    dl_err = await asyncio.to_thread(_run_yt_dl)
 
     downloaded_file = None
     for f in os.listdir(TEMP_DIR):
@@ -448,7 +445,7 @@ async def clip_youtube_endpoint(req: ClipYouTubeRequest):
             break
 
     if not downloaded_file or not os.path.exists(downloaded_file):
-        raise HTTPException(status_code=500, detail=f"YouTube download failed: {proc.stderr[:200]}")
+        raise HTTPException(status_code=500, detail=f"YouTube download failed: {dl_err[:200]}")
 
     vf_effect = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=saturation=1.2:contrast=1.05,format=yuv420p"
     cmd_ffmpeg = [
@@ -594,7 +591,7 @@ async def upload_multiple_videos(
             continue
         file_path = os.path.join(TEMP_DIR, clean_fn)
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(f.file, buffer)
+            shutil.copyfileobj(f.file, buffer, length=4 * 1024 * 1024)
         info = get_media_info(file_path)
 
         eff_folder = target_folder

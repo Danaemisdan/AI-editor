@@ -395,10 +395,8 @@ def composite_person_over_background(
     out_frame_count = max(1, int(round(est_dur * fps)))
 
     # Probe audio presence on foreground video cleanly
-    has_audio = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "default=noprint_wrappers=1:nokey=1", foreground_video],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    ).stdout.strip() != ""
+    from video_editor.runtime_paths import probe_media
+    has_audio = bool(probe_media(foreground_video).get("has_audio"))
 
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",

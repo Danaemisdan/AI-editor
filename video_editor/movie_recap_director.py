@@ -75,29 +75,13 @@ class RecapBeat:
 
 
 def _ffprobe_info(path: str) -> Dict[str, Any]:
-    cmd = [
-        "ffprobe", "-v", "quiet", "-print_format", "json",
-        "-show_format", "-show_streams", path,
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0 or not res.stdout.strip():
-        return {}
-    try:
-        return json.loads(res.stdout)
-    except Exception:
-        return {}
+    from video_editor.runtime_paths import probe_media
+    return probe_media(path, timeout_sec=15.0)
 
 
 def _ffprobe_duration(path: str) -> float:
-    cmd = [
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", path,
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    try:
-        return max(0.0, float((res.stdout or "0").strip()))
-    except Exception:
-        return 0.0
+    from video_editor.runtime_paths import probe_duration
+    return probe_duration(path, fallback=0.0)
 
 
 def extract_subtitles_from_movie(

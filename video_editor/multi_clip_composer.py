@@ -24,28 +24,13 @@ class MultiClipComposer:
         self.fps = 30
 
     def has_audio_stream(self, video_path: str) -> bool:
-        cmd = [
-            "ffprobe", "-v", "error", "-select_streams", "a:0",
-            "-show_entries", "stream=codec_name",
-            "-of", "default=noprint_wrappers=1:nokey=1", video_path
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        return bool(res.stdout.strip())
+        from video_editor.runtime_paths import probe_media
+        return bool(probe_media(video_path).get("has_audio"))
 
     def get_clip_dimensions(self, video_path: str):
-        try:
-            cmd = [
-                "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=width,height",
-                "-of", "default=noprint_wrappers=1:nokey=1", video_path
-            ]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            lines = [l.strip() for l in res.stdout.strip().split("\n") if l.strip()]
-            if len(lines) >= 2:
-                return int(lines[0]), int(lines[1])
-        except Exception:
-            pass
-        return (1080, 1920)
+        from video_editor.runtime_paths import probe_media
+        pm = probe_media(video_path)
+        return int(pm.get("width") or 1080), int(pm.get("height") or 1920)
 
     def normalize_clip(
         self,
@@ -118,25 +103,8 @@ class MultiClipComposer:
         return output_clip
 
     def get_clip_duration(self, video_path: str) -> float:
-        try:
-            cmd = [
-                "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "format=duration:stream=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", video_path
-            ]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            for line in res.stdout.strip().split("\n"):
-                line = line.strip()
-                if line:
-                    try:
-                        val = float(line)
-                        if val > 0:
-                            return val
-                    except ValueError:
-                        pass
-        except Exception as e:
-            logger.warning(f"Failed to probe duration for {video_path}: {e}")
-        return 3.0
+        from video_editor.runtime_paths import probe_duration
+        return probe_duration(video_path, fallback=3.0)
 
     def stitch_clips(
         self,

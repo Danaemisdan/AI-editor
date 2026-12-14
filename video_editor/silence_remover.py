@@ -51,16 +51,9 @@ class SilenceRemover:
         return intervals
 
     def get_video_duration(self, input_video: str) -> float:
-        """Gets video duration in seconds via ffprobe."""
-        cmd = [
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", input_video
-        ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        try:
-            return float(res.stdout.strip())
-        except Exception:
-            return 0.0
+        """Gets video duration in seconds via ffprobe/ffmpeg/OpenCV."""
+        from video_editor.runtime_paths import probe_duration
+        return probe_duration(input_video, fallback=0.0)
 
     def compute_keep_segments(self, silences: List[Tuple[float, float]], total_duration: float) -> List[Tuple[float, float]]:
         """

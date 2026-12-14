@@ -51,8 +51,8 @@ jobs:
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -municode -mwindows scripts/win_launcher.c temp_win_icon.o -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           $relVer = ("${{ github.ref_name }}" -replace '^v','')
-          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.3" }
-          $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)))"
+          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.4" }
+          $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; from video_editor.runtime_paths import configure_bundled_ai_environment, ffmpeg_exe; configure_bundled_ai_environment('stage_win/CineCut-Studio/_internal'); open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)) + ' ff=' + str(ffmpeg_exe()))"
           Set-Content -Path "win_probe.py" -Value $probePy
           Start-Process -Wait -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--py", "win_probe.py"
           Remove-Item "win_probe.py" -ErrorAction SilentlyContinue

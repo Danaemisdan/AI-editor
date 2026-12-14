@@ -186,11 +186,8 @@ class AudioSeparator:
         """
         probe_wav = os.path.join(self.temp_dir, f"probe_src_{os.getpid()}.wav")
         try:
-            dur_res = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", media_path],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-            )
-            dur = float(dur_res.stdout.strip() or 20.0)
+            from video_editor.runtime_paths import probe_duration
+            dur = probe_duration(media_path, fallback=20.0)
             start_s = max(0.0, min(max(0.0, dur - probe_sec), dur * 0.25))
             subprocess.run([
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",

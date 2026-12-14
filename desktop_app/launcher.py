@@ -807,9 +807,23 @@ def main():
     _heal_boot_vault_if_corrupt(py_exe)
     try:
         import imageio_ffmpeg
-        ff_dir = os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
-        if ff_dir and os.path.isdir(ff_dir):
-            env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
+        ff_src = imageio_ffmpeg.get_ffmpeg_exe()
+        if ff_src and os.path.isfile(ff_src):
+            ff_dir = os.path.dirname(ff_src)
+            if ff_dir:
+                env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
+            bin_dir = os.path.join(ROOT, "assets", "bin")
+            try:
+                os.makedirs(bin_dir, exist_ok=True)
+                exe_name = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
+                dst_ff = os.path.join(bin_dir, exe_name)
+                if not os.path.isfile(dst_ff) or os.path.getsize(dst_ff) < 100000:
+                    shutil.copy2(ff_src, dst_ff)
+                    if not sys.platform.startswith("win"):
+                        os.chmod(dst_ff, 0o755)
+                env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+            except OSError:
+                pass
     except Exception:
         pass
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")

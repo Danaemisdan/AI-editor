@@ -215,14 +215,8 @@ def inspect_media_url(url_or_query: str) -> Dict[str, Any]:
 
 
 def _ffprobe_duration(path: str, fallback: float = 0.0) -> float:
-    try:
-        out = subprocess.check_output(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
-            stderr=subprocess.DEVNULL,
-        ).decode("utf-8").strip()
-        return round(float(out), 2)
-    except Exception:
-        return fallback
+    from video_editor.runtime_paths import probe_duration
+    return probe_duration(path, fallback=fallback)
 
 
 def download_media_from_url(
