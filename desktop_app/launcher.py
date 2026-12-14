@@ -658,9 +658,17 @@ def check_and_apply_auto_update() -> bool:
             except Exception as exc:
                 print(f"[CineCut Auto-Update] Patch check skipped: {exc}")
 
-        if patch_asset and remote_sha and remote_sha != local_sha:
+        def _same_sha(a: str, b: str) -> bool:
+            sa, sb = (a or "").strip().lower(), (b or "").strip().lower()
+            if not sa or not sb:
+                return False
+            n = min(len(sa), len(sb), 12)
+            return n >= 7 and sa[:n] == sb[:n]
+
+        if patch_asset and remote_sha and not _same_sha(remote_sha, local_sha):
             try:
                 _apply_archive_update(patch_asset, cfg, cfg_path, "commit_sha", remote_sha)
+                os.environ["CINECUT_APP_COMMIT_SHA"] = str(remote_sha)
                 return True
             except Exception as exc:
                 print(f"[CineCut Auto-Update] Patch apply failed: {exc}")

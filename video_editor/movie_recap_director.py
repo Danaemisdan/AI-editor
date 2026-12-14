@@ -229,7 +229,12 @@ def find_movie_title_card_ocr(
             continue
 
         h, w = frame.shape[:2]
-        res = reader.readtext(frame, detail=1)
+        ocr_frame = frame
+        if w > 640:
+            scale = 640.0 / float(w)
+            ocr_frame = cv2.resize(frame, (640, max(120, int(h * scale))), interpolation=cv2.INTER_AREA)
+        oh, ow = ocr_frame.shape[:2]
+        res = reader.readtext(ocr_frame, detail=1)
         if not res:
             continue
         texts = [r[1].strip() for r in res if r[1].strip()]
@@ -242,8 +247,8 @@ def find_movie_title_card_ocr(
             if target_clean == t_clean or (len(target_clean) >= 4 and target_clean in t_clean and len(t_clean) <= len(target_clean) + 2):
                 xs = [p[0] for p in box]
                 ys = [p[1] for p in box]
-                area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, w * h))
-                cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, w))
+                area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, ow * oh))
+                cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, ow))
                 center_bonus = 1.0 - abs(cx_norm - 0.5) * 1.2
                 # Big standalone centered title gets huge score vs tiny inline subtitles
                 score = area_ratio * 10.0 + center_bonus * 0.6 + float(conf) * 0.4 + (0.5 if len(texts) <= 2 else 0.0)
@@ -297,29 +302,29 @@ def find_movie_title_card_ocr(
 
 
 def _llm_chat_generate(llm_director: Any, system_msg: str, user_msg: str, max_tokens: int = 140) -> str:
-    """Formats messages cleanly using tokenizer chat template when supported by local MLX LLM."""
-    if llm_director is None or not getattr(llm_director, "has_llm", False):
+    """Formats messages cleanly using cross-platform CineCut 3B (MLX on macOS / GGUF on Windows/Linux)."""
+    if llm_director is None:
         return ""
-    import mlx_lm
-    tok = llm_director.tokenizer
-    prompt = f"{system_msg}\n\n{user_msg}"
-    if hasattr(tok, "apply_chat_template"):
-        try:
-            prompt = tok.apply_chat_template(
-                [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
-                tokenize=False,
-                add_generation_prompt=True,
-            )
-        except Exception:
-            pass
-    raw = mlx_lm.generate(llm_director.model, tok, prompt=prompt, max_tokens=max_tokens, verbose=False)
+    if hasattr(llm_director, "generate_chat"):
+        raw = llm_director.generate_chat(system_msg, user_msg, max_tokens=max_tokens)
+    elif getattr(llm_director, "ensure_loaded", None) and llm_director.ensure_loaded():
+        prompt = (
+            "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
+            f"{system_msg}\n<|eot_id|><|start_header_id|>user<|end_header_id|>\n"
+            f"{user_msg}\n<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
+        )
+        raw = llm_director._generate_raw(prompt, max_tokens=max_tokens)
+    else:
+        return ""
+    if not raw:
+        return ""
     cleaned = re.sub(r"^(?:Here is[^:\n]*:|Translation:|Summary:)\s*", "", raw.strip(), flags=re.IGNORECASE).strip()
     return cleaned.strip('"').strip("'")
 
 
 def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_name: str) -> str:
     """Uses local LLMDirector to translate/adapt an English recap beat into crisp Telugu."""
-    if llm_director is None or not getattr(llm_director, "has_llm", False):
+    if llm_director is None:
         return english_line
     try:
         cleaned = _llm_chat_generate(
@@ -504,7 +509,7 @@ def generate_recap_beat_plan_from_cues(
         snippet_text = " | ".join(c[2] for c in sub_cues[:10])[:420]
         mid_cue = sub_cues[len(sub_cues) // 2]
         eng_summary = f"Tension rises sharply as they confront the danger: {mid_cue[2]}"
-        if llm_director is not None and getattr(llm_director, "has_llm", False):
+        if llm_director is not None and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False)):
             out = _llm_chat_generate(
                 llm_director,
                 system_msg=f"Summarize this movie scene of '{movie_name}' ({release_year} {industry}) in 1 tense third-person English recap sentence (max 20 words, serious thriller tone, no quotes).",
@@ -625,7 +630,7 @@ def generate_recap_beat_plan_from_announcer(
         elif cues:
             # Translate spoken line into concise plot keywords when LLM is loaded for accurate SRT window match
             eng_q = txt
-            if llm_director is not None and getattr(llm_director, "has_llm", False) and not all(ord(ch) < 128 for ch in txt):
+            if llm_director is not None and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False)) and not all(ord(ch) < 128 for ch in txt):
                 tr_out = _llm_chat_generate(
                     llm_director,
                     system_msg=f"Translate this movie narration about '{movie_name}' ({release_year} {industry}) to short English plot keywords (max 15 words).",

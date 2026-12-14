@@ -375,7 +375,7 @@ def _generate_variation_hooks(
     lang_code, lang_instr = llm_director._language_directive(language, script_style)
     base_topic = (topic_prompt or "Inspiring visual story").strip()
 
-    if getattr(llm_director, "has_llm", False):
+    if llm_director is not None and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False)):
         try:
             prompt = (
                 "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"

@@ -97,11 +97,17 @@ os.makedirs(DATA_DIR, exist_ok=True)
 async def on_server_startup():
     def _warm_local_ai():
         try:
-            llm_director.ensure_loaded()
+            from video_editor.low_spec_optimizer import HardwareOptimizer
+            hw = HardwareOptimizer.get_hardware_profile()
+            HardwareOptimizer.apply_runtime_memory_caps()
+            if float(hw.get("ram_gb") or 8.0) >= 11.5:
+                llm_director.ensure_loaded()
         except Exception as e:
             logger.warning(f"Deferred local LLM warmup note: {e}")
 
     def auto_boot_tunnel():
+        if os.environ.get("CINECUT_BUYER_APP") == "1":
+            return
         try:
             lan_ip = get_lan_ip()
             logger.info(f"Auto-starting Cloudflare Tunnel on server startup for lan_ip={lan_ip}...")
@@ -109,7 +115,8 @@ async def on_server_startup():
         except Exception as e:
             logger.warning(f"Error auto-starting tunnel: {e}")
     threading.Thread(target=_warm_local_ai, daemon=True).start()
-    threading.Thread(target=auto_boot_tunnel, daemon=True).start()
+    if os.environ.get("CINECUT_BUYER_APP") != "1":
+        threading.Thread(target=auto_boot_tunnel, daemon=True).start()
 
 fleet_activity_logs: List[Dict[str, Any]] = []
 _activity_log_lock = asyncio.Lock()
@@ -2810,8 +2817,19 @@ async def api_app_update_status(force: int = 0):
             return r_sha, r_ver
         remote_sha, remote_ver = await asyncio.to_thread(_fetch_gh)
 
-    sha_diff = bool(remote_sha and remote_sha != local_sha)
-    ver_diff = bool(not remote_sha and remote_ver and local_ver and remote_ver != local_ver)
+    def _same_sha(a: str, b: str) -> bool:
+        sa, sb = (a or "").strip().lower(), (b or "").strip().lower()
+        if not sa or not sb:
+            return False
+        n = min(len(sa), len(sb), 12)
+        return n >= 7 and sa[:n] == sb[:n]
+
+    def _ver_tuple(v: str):
+        nums = [int(x) for x in str(v or "0").lstrip("v").split(".") if x.isdigit()]
+        return tuple(nums[:4] or [0])
+
+    sha_diff = bool(remote_sha and not _same_sha(remote_sha, local_sha))
+    ver_diff = bool(not remote_sha and remote_ver and local_ver and _ver_tuple(remote_ver) > _ver_tuple(local_ver))
     real_desktop = bool(
         os.environ.get("CINECUT_BUYER_APP") == "1"
         or (os.path.exists(os.path.abspath("engine_core.bin")) and not os.path.exists(os.path.abspath(".git")))

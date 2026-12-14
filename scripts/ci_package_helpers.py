@@ -73,16 +73,22 @@ def copy_win_runtime(dst_dir: str) -> None:
                     shutil.copy2(sd, dd)
                 except OSError:
                     pass
-    # Keep setuptools/pkg_resources/torch/testing/skimage/data intact; only prune pip & C++ headers
+    # Keep setuptools/pkg_resources/torch/testing/skimage/data intact; prune only tests/cache/headers so MSIX & Setup stay compact
     sp = os.path.join(dst_dir, "Lib", "site-packages")
     for prune in (
         "pip",
         "torch/include",
+        "torch/test",
         "matplotlib/mpl-data/sample_data",
     ):
         pp = os.path.join(sp, *prune.split("/"))
         if os.path.exists(pp):
             shutil.rmtree(pp, ignore_errors=True)
+    for base, dirs, files in os.walk(sp):
+        for dn in list(dirs):
+            if dn == "__pycache__":
+                shutil.rmtree(os.path.join(base, dn), ignore_errors=True)
+                dirs.remove(dn)
 
 
 def make_win_zip(src_stage_dir: str, out_zip: str) -> None:
@@ -114,6 +120,8 @@ OutputBaseFilename=CineCut-Studio-Windows-Setup
 SetupIconFile=assets\\icons\\AppIcon.ico
 UninstallDisplayIcon={{app}}\\CineCut Studio.exe
 PrivilegesRequired=lowest
+CloseApplications=force
+RestartApplications=no
 Compression=lzma2/normal
 SolidCompression=yes
 [Files]
@@ -123,6 +131,20 @@ Name: "{{group}}\\CineCut Studio"; Filename: "{{app}}\\CineCut Studio.exe"; Icon
 Name: "{{autodesktop}}\\CineCut Studio"; Filename: "{{app}}\\CineCut Studio.exe"; IconFilename: "{{app}}\\_internal\\assets\\icons\\AppIcon.ico"
 [Run]
 Filename: "{{app}}\\CineCut Studio.exe"; Description: "Launch CineCut Studio"; Flags: nowait postinstall skipifsilent
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  AppDir: String;
+  PsCmd: String;
+begin
+  Result := '';
+  AppDir := ExpandConstant('{{app}}');
+  StringChangeEx(AppDir, '''', '''''', True);
+  PsCmd := '-NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith(''' + AppDir + ''', [System.StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"';
+  Exec('powershell.exe', PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(600);
+end;
 """
     with open(out_iss, "w", encoding="utf-8") as fp:
         fp.write(txt)

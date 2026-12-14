@@ -850,9 +850,12 @@ def _classify_beats_for_trailer_and_trolls(
         mode = "elevate_emotion"
 
     llm_decisions: Dict[int, Dict[str, Any]] = {}
-    if getattr(llm_director, "has_llm", False) and body_beats and any(b["text"] for b in body_beats):
+    has_ready_llm = bool(
+        llm_director is not None
+        and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
+    )
+    if has_ready_llm and body_beats and any(b["text"] for b in body_beats):
         try:
-            import mlx_lm
             beats_menu = "\n".join(f"{i}: \"{b['text'][:100]}\"" for i, b in enumerate(body_beats[:28]))
             prompt = (
                 "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
@@ -868,7 +871,7 @@ def _classify_beats_for_trailer_and_trolls(
                 f"Movie: {movie_name} | Language: {language}\nLines:\n{beats_menu}\n"
                 "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
             )
-            raw = mlx_lm.generate(llm_director.model, llm_director.tokenizer, prompt=prompt, max_tokens=1500, verbose=False)
+            raw = llm_director._generate_raw(prompt, max_tokens=1200)
             m = re.search(r"\{.*\}", raw, re.DOTALL)
             if m:
                 parsed = json.loads(m.group(0))

@@ -99,7 +99,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Stage GitHub Release Assets (<2 GiB GitHub Limit)
+        run: |
+          mkdir -p release_files
+          find artifacts -type f -exec ls -lh {} +
+          for f in $(find artifacts -type f); do
+            sz=$(stat -c%s "$f")
+            if [ "$sz" -lt 2140000000 ]; then
+              cp "$f" "release_files/$(basename "$f")"
+            else
+              echo "Skipping $f ($sz bytes >= 2 GiB GitHub release limit)"
+            fi
+          done
       - name: Publish Installers to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
+          files: release_files/*

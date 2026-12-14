@@ -83,16 +83,28 @@ class LLMDirector:
 
         try:
             from llama_cpp import Llama
+            from .low_spec_optimizer import HardwareOptimizer
             gguf_path = self._find_local_gguf()
             if not gguf_path or not os.path.isfile(gguf_path):
                 raise FileNotFoundError("Bundled Llama-3.2-3B GGUF not found in assets/models/llama_3b_gguf")
-            logger.info(f"Initializing local Llama-3.2-3B-Instruct GGUF ({gguf_path})...")
-            self.gguf_model = Llama(model_path=gguf_path, n_ctx=4096, n_threads=max(2, (os.cpu_count() or 4) // 2), verbose=False)
+            hw = HardwareOptimizer.get_hardware_profile()
+            n_ctx = 2048 if hw.get("hardware_tier") == "low_spec" else 3072
+            n_threads = max(2, int(hw.get("max_threads") or 4))
+            logger.info(f"Initializing local CineCut 3B GGUF (ctx={n_ctx}, threads={n_threads}): {gguf_path}")
+            self.gguf_model = Llama(
+                model_path=gguf_path,
+                n_ctx=n_ctx,
+                n_batch=512,
+                n_threads=n_threads,
+                n_gpu_layers=(-1 if sys.platform == "darwin" else 0),
+                use_mmap=True,
+                verbose=False,
+            )
             self.backend = "llama_cpp"
             LLMDirector._SHARED_BACKEND = "llama_cpp"
             LLMDirector._SHARED_MODEL = self.gguf_model
             self.has_llm = True
-            logger.info("Local Llama-3.2-3B-Instruct (GGUF) ready.")
+            logger.info("Local CineCut 3B (GGUF) ready.")
         except Exception as e:
             logger.warning(f"Could not load local 3B LLM ({e}). Falling back to zero-shot local NLP.")
             self.has_llm = False
@@ -111,6 +123,26 @@ class LLMDirector:
             choices = out.get("choices") or []
             return str(choices[0].get("text") or "") if choices else ""
         return ""
+
+    def generate_chat(self, system_msg: str, user_msg: str, max_tokens: int = 240) -> str:
+        """Cross-platform chat generation using native MLX chat template or Llama-3 GGUF tags."""
+        if not self.ensure_loaded():
+            return ""
+        prompt = (
+            "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
+            f"{system_msg}\n<|eot_id|><|start_header_id|>user<|end_header_id|>\n"
+            f"{user_msg}\n<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
+        )
+        if self.backend == "mlx" and self.tokenizer is not None and hasattr(self.tokenizer, "apply_chat_template"):
+            try:
+                prompt = self.tokenizer.apply_chat_template(
+                    [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            except Exception:
+                pass
+        return self._generate_raw(prompt, max_tokens=max_tokens)
 
     @staticmethod
     def _language_directive(language: Optional[str], script_style: str = "native") -> tuple[str, str]:
@@ -207,7 +239,7 @@ class LLMDirector:
         is_slum_art = "slum" in full_text.lower()
         default_tags = ["#streetart", "#slumart", "#viral", "#shorts"] if is_slum_art else lang_defaults["hashtags"]
 
-        if self.has_llm:
+        if self.ensure_loaded():
             try:
                 transcript_block = "\n".join([f"[{s['start']:.1f}s - {s['end']:.1f}s] {s['text']}" for s in segments[:15]])
                 
@@ -260,7 +292,7 @@ Video Transcript / Audio Content:
         step = 2.5
         count = max(2, min(8, int(duration_sec // step)))
 
-        if self.has_llm:
+        if self.ensure_loaded():
             try:
                 prompt = f"""<|begin_of_text|><|start_header_id|>system<|end_header_id|>
 You are an expert short-form viral video editor for TikTok and Reels.
@@ -479,7 +511,7 @@ Video duration: {duration_sec}s. Context: {context}.
         hashtags = list(lang_defaults["hashtags"])
 
         clip_names = [c["filename"] for c in expanded_pool[:8]]
-        if self.has_llm:
+        if self.ensure_loaded():
             try:
                 prompt = f"""<|begin_of_text|><|start_header_id|>system<|end_header_id|>
 You are an expert multilingual short-form video director for TikTok, Reels, and YouTube Shorts.
@@ -706,7 +738,7 @@ Direct a {target_dur:.0f}s {effective_mood} edit in language '{lang_code}' using
             brand_tag = ""
             raw_lines: List[str] = []
 
-            if getattr(self, "has_llm", False):
+            if self.ensure_loaded():
                 try:
                     n_lines = len(clip_spans)
                     clips_desc = "\n".join(
@@ -858,7 +890,7 @@ Direct a {target_dur:.0f}s {effective_mood} edit in language '{lang_code}' using
 
         available_pool = [f for f in preferred_pool if f in local_mp3s] or local_mp3s or ["cinematic_ambient.mp3"]
 
-        if getattr(self, "has_llm", False) and len(available_pool) > 1:
+        if len(available_pool) > 1 and self.ensure_loaded():
             try:
                 menu = "\n".join(
                     f"- {fn}: {catalog_by_file.get(fn, {}).get('genre', 'MUSIC')} — {catalog_by_file.get(fn, {}).get('description', fn)}"
@@ -914,7 +946,7 @@ Direct a {target_dur:.0f}s {effective_mood} edit in language '{lang_code}' using
         clean_title_guess = clean_stem.replace("_unedited", "").replace("_", " ").title()
         snippet = " ".join((transcript or hook_text or "").split())[:650]
 
-        if getattr(self, "has_llm", False):
+        if self.ensure_loaded():
             try:
                 llama_prompt = (
                     "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
@@ -1148,7 +1180,7 @@ Direct a {target_dur:.0f}s {effective_mood} edit in language '{lang_code}' using
             caption_text = f"{beats[0]['text']} {default_tags[0]}"
             hashtags = list(default_tags)
 
-            if self.has_llm:
+            if self.ensure_loaded():
                 try:
                     beats_summary = "\n".join(
                         f"[{b['id']}] ({b['duration']:.1f}s, {b['start']:.1f}s-{b['end']:.1f}s): {b['text']}"
@@ -1365,7 +1397,7 @@ Story beats from {fname} ({src_dur:.1f}s):
 
         results = []
 
-        if self.has_llm:
+        if self.ensure_loaded():
             try:
                 prompt = f"""<|begin_of_text|><|start_header_id|>system<|end_header_id|>
 You are a viral social media director generating high-converting short messages for {platform.upper()} (WhatsApp DMs, Instagram Reels, TikTok).
@@ -1442,7 +1474,7 @@ Generate {count} viral variants for topic: {topic}.
 
         cleaned_text = text.strip()
 
-        if self.has_llm:
+        if self.ensure_loaded():
             try:
                 prompt = f"""<|begin_of_text|><|start_header_id|>system<|end_header_id|>
 You are an authentic person texting a friend on {platform.upper()}.

@@ -66,6 +66,8 @@ if _R not in sys.path:
 import boot_vault
 boot_vault.install_encrypted_import_hook(os.path.join(_R, "engine_core.bin"))
 import main_entry
+from main_entry import *
+main = main_entry.main
 if __name__ == "__main__":
     main_entry.main()
 '''
