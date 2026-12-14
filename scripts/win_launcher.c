@@ -66,6 +66,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
         }
     }
 
+    // Prepend python_embed & DLLs to PATH so bundled VC++/Python/WebView2 DLLs always resolve cleanly
+    wchar_t cur_path[16384] = L"";
+    GetEnvironmentVariableW(L"PATH", cur_path, 16384);
+    wchar_t new_path[24576];
+    _snwprintf(new_path, 24576, L"%ls\\python_embed;%ls\\python_embed\\DLLs;%ls", internal_dir, internal_dir, cur_path);
+    SetEnvironmentVariableW(L"PATH", new_path);
+
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -74,7 +81,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
 
     DWORD cflags = has_ready_env ? CREATE_NO_WINDOW : 0;
     if (!CreateProcessW(NULL, py_cmd, NULL, NULL, FALSE, cflags, NULL, internal_dir, &si, &pi)) {
-        MessageBoxW(NULL, L"Failed to launch CineCut Studio runtime.", L"CineCut Studio", MB_ICONERROR | MB_OK);
+        wchar_t err_msg[512];
+        _snwprintf(err_msg, 512, L"Failed to launch CineCut Studio runtime (WinError %lu).", GetLastError());
+        MessageBoxW(NULL, err_msg, L"CineCut Studio", MB_ICONERROR | MB_OK);
         return 1;
     }
     CloseHandle(pi.hProcess);

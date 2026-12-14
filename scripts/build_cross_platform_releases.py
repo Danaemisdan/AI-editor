@@ -263,6 +263,7 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app_dir], check=True)
     if os.path.exists(ent_p):
         os.remove(ent_p)
+    return sign_id
 
 
 def build_all_releases(mac_only: bool = False) -> None:
@@ -271,6 +272,18 @@ def build_all_releases(mac_only: bool = False) -> None:
 
     stage = os.path.abspath(os.path.join("temp", "release_stage_one"))
     _prepare_stage(stage)
+    try:
+        import json as _json
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        cfg_p = os.path.join(stage, "desktop_app", "config.json")
+        if os.path.isfile(cfg_p):
+            cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
+            cfg_d["commit_sha"] = sha
+            cfg_d["version"] = "1.0.2"
+            with open(cfg_p, "w", encoding="utf-8") as cfp:
+                _json.dump(cfg_d, cfp, indent=2)
+    except Exception:
+        pass
     if os.path.exists(DIST_PROTECTED):
         shutil.rmtree(DIST_PROTECTED, ignore_errors=True)
 
@@ -318,7 +331,7 @@ def build_all_releases(mac_only: bool = False) -> None:
     # 3. macOS ZIP + DMG: Pure native `CineCut Studio.app` (signed with Developer ID + auto-notarized if keychain profile ready)
     mlx_extra = [(p, f"assets/models/llama_3b_mlx/{fn}") for p, fn in _resolve_mlx_files()]
     mac_app = os.path.abspath(os.path.join("temp", "CineCut Studio.app"))
-    _build_macos_app_bundle(stage, mac_app, mlx_extra)
+    sign_id = _build_macos_app_bundle(stage, mac_app, mlx_extra)
     mac_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.zip")
     mac_dmg = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.dmg")
     if os.path.exists(mac_dmg):

@@ -62,6 +62,17 @@ def copy_win_runtime(dst_dir: str) -> None:
             shutil.copytree(s, d, dirs_exist_ok=True, ignore=skip_tree)
         elif os.path.isfile(s):
             shutil.copy2(s, d)
+    # Ensure VC++ runtime DLLs sit alongside pythonw.exe so fresh Windows 10/11 PCs never hit DLL load failures
+    if sys.platform.startswith("win"):
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "concrt140.dll", "vcomp140.dll"):
+            sd = os.path.join(sys32, dll)
+            dd = os.path.join(dst_dir, dll)
+            if os.path.isfile(sd) and not os.path.exists(dd):
+                try:
+                    shutil.copy2(sd, dd)
+                except OSError:
+                    pass
     # Strip heavy dev-only & unused dataset dirs inside site-packages to keep Setup.exe well below 2 GiB
     sp = os.path.join(dst_dir, "Lib", "site-packages")
     for prune in (
