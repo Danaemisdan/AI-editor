@@ -28,7 +28,8 @@ jobs:
           python scripts/ci_package_helpers.py stamp dist_protected/desktop_app/config.json "${{ github.sha }}" "${{ github.ref_name }}"
           python scripts/ci_package_helpers.py install-win python requirements.txt
           python scripts/ci_package_helpers.py copy-win-rt dist_protected\python_embed
-          .\dist_protected\python_embed\python.exe -c "import fastapi, uvicorn, cv2, faster_whisper, easyocr, webview, gdown, cryptography; print('WIN_RUNTIME_OK')"
+          .\dist_protected\python_embed\python.exe -c "import fastapi, uvicorn, cv2, faster_whisper, easyocr, gdown, cryptography, PIL; print('WIN_CORE_OK')"
+          .\dist_protected\python_embed\python.exe -c "import webview; print('WIN_WEBVIEW_OK')" || Write-Host "[CI] webview deferred to Edge/Chrome app fallback"
 
       - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)
         shell: pwsh

@@ -51,7 +51,7 @@ def copy_win_runtime(dst_dir: str) -> None:
     os.makedirs(dst_dir, exist_ok=True)
     skip_top = {"Doc", "include", "libs", "tcl", "Tools"}
     skip_tree = shutil.ignore_patterns(
-        "__pycache__", "*.pdb", "test", "tests", "ensurepip", "idlelib", "turtledemo", "pydoc_data",
+        "__pycache__", "*.pdb", "ensurepip", "idlelib", "turtledemo", "pydoc_data",
     )
     for fn in os.listdir(src_root):
         s = os.path.join(src_root, fn)
@@ -73,12 +73,12 @@ def copy_win_runtime(dst_dir: str) -> None:
                     shutil.copy2(sd, dd)
                 except OSError:
                     pass
-    # Strip heavy dev-only & unused dataset dirs inside site-packages to keep Setup.exe well below 2 GiB
+    # Keep setuptools/pkg_resources/torch/testing/skimage/data intact; only prune pip & C++ headers
     sp = os.path.join(dst_dir, "Lib", "site-packages")
     for prune in (
-        "pip", "setuptools", "wheel",
-        "torch/include", "torch/test", "torch/share", "torch/testing", "torch/csrc",
-        "skimage/data", "matplotlib/mpl-data/sample_data",
+        "pip",
+        "torch/include",
+        "matplotlib/mpl-data/sample_data",
     ):
         pp = os.path.join(sp, *prune.split("/"))
         if os.path.exists(pp):
