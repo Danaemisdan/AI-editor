@@ -50,18 +50,22 @@ jobs:
           if (-not $gcc) { choco install mingw -y }
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -municode -mwindows scripts/win_launcher.c temp_win_icon.o -o "stage_win\CineCut-Studio\CineCut Studio.exe"
-          & "stage_win\CineCut-Studio\CineCut Studio.exe" --py -c "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)))"
-          Start-Sleep -Seconds 3
+          $relVer = ("${{ github.ref_name }}" -replace '^v','')
+          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.3" }
+          $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)))"
+          Set-Content -Path "win_probe.py" -Value $probePy
+          Start-Process -Wait -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--py", "win_probe.py"
+          Remove-Item "win_probe.py" -ErrorAction SilentlyContinue
           if (-not (Test-Path "win_inproc_ok.txt")) { throw "CineCut Studio.exe in-process boot check failed" }
           Get-Content win_inproc_ok.txt
           Remove-Item win_inproc_ok.txt
           New-Item -ItemType Directory -Force -Path dist\releases | Out-Null
           choco install innosetup -y
-          python scripts/ci_package_helpers.py inno-iss cinecut_win.iss 1.0.2
+          python scripts/ci_package_helpers.py inno-iss cinecut_win.iss $relVer
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" cinecut_win.iss
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\x64\\" } | Select-Object -First 1
           if ($makeappx) {
-            python scripts/ci_package_helpers.py msix-stage stage_msix stage_win\CineCut-Studio public\apple-touch-icon.png 1.0.2
+            python scripts/ci_package_helpers.py msix-stage stage_msix stage_win\CineCut-Studio public\apple-touch-icon.png $relVer
             & $makeappx.FullName pack /o /d stage_msix /p "dist\releases\CineCut-Studio-Windows.msix"
           } else {
             Write-Host "[CI] MakeAppx.exe not present on runner image; skipped .msix"
