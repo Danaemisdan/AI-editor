@@ -317,6 +317,9 @@ def get_template_studio_html() -> str:
             <button type="button" class="side-btn active" id="navCreate" onclick="goView('create')">
               <span>Create Video</span>
             </button>
+            <button type="button" class="side-btn" id="navSaved" onclick="goView('saved')">
+              <span>Saved Works</span>
+            </button>
             <button type="button" class="side-btn" id="navStore" onclick="goView('store')">
               <span>Template Store</span>
             </button>
@@ -669,6 +672,28 @@ def get_template_studio_html() -> str:
           </main>
         </div>
 
+        <!-- VIEW 1B: SAVED WORKS & EXPORT FOLDER -->
+        <div class="view-pane" id="viewSaved">
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:18px;">
+            <div>
+              <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Saved Works</h2>
+              <p style="font-size:13px; color:var(--muted); margin-top:2px;">Every rendered video is automatically saved to your local folder below.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" onclick="changeExportFolder()">Change Save Folder</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="openSavedFolder('', '')">Open Save Folder</button>
+            </div>
+          </div>
+          <div class="card" style="padding:14px 18px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+            <div>
+              <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:var(--dim);">Current Save Location</div>
+              <div id="savedFolderBanner" style="font-size:13px; font-family:monospace; color:var(--green); margin-top:4px; word-break:break-all;">Loading folder path...</div>
+            </div>
+            <button type="button" class="btn btn-sm" onclick="loadSavedWorks()">Refresh</button>
+          </div>
+          <div id="savedWorksGrid" class="store-grid"></div>
+        </div>
+
         <!-- VIEW 2: IN-APP TEMPLATE STORE -->
         <div class="view-pane" id="viewStore">
           <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:14px; flex-wrap:wrap; margin-bottom:18px;">
@@ -759,9 +784,13 @@ def get_template_studio_html() -> str:
                   <button type="button" class="btn btn-sm" onclick="checkMandatoryUpdate(true)">Check Now</button>
                 </div>
               </div>
-              <div style="display:flex; justify-content:space-between;">
-                <span style="color:var(--muted);">Exports Directory</span>
-                <code>output/</code>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span style="color:var(--muted);">Saved Works Folder</span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <code id="setExportDirText" style="word-break:break-all;">Downloads/CineCut Studio</code>
+                  <button type="button" class="btn btn-sm" onclick="changeExportFolder()">Change Folder</button>
+                  <button type="button" class="btn btn-sm" onclick="openSavedFolder('', '')">Open Folder</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1041,6 +1070,7 @@ def get_template_studio_html() -> str:
       try {
         const res = await fetch('/api/app/update-status' + (manualCheck ? '?force=1' : ''));
         const data = await res.json();
+        window._isDesktopApp = !!(data && data.can_restart);
         const stTxt = document.getElementById('setUpdateStatusText');
         if (data.update_available) {
           const modal = document.getElementById('mandatoryUpdateModal');
@@ -1120,12 +1150,13 @@ def get_template_studio_html() -> str:
     }
 
     function goView(view) {
-      const map = { create: 'viewCreate', store: 'viewStore', account: 'viewAccount', settings: 'viewSettings' };
-      const navMap = { create: 'navCreate', store: 'navStore', account: 'navAccount', settings: 'navSettings' };
+      const map = { create: 'viewCreate', saved: 'viewSaved', store: 'viewStore', account: 'viewAccount', settings: 'viewSettings' };
+      const navMap = { create: 'navCreate', saved: 'navSaved', store: 'navStore', account: 'navAccount', settings: 'navSettings' };
       Object.entries(map).forEach(([k, id]) => {
         document.getElementById(id).classList.toggle('active', k === view);
         document.getElementById(navMap[k]).classList.toggle('active', k === view);
       });
+      if (view === 'saved') loadSavedWorks();
       if (view === 'store' && !storeCatalog.length) loadStoreCatalog();
       if (view === 'account') renderAccountPanel();
       if (view === 'settings') loadSettingsInfo();
@@ -1138,7 +1169,7 @@ def get_template_studio_html() -> str:
         document.getElementById('licOwnerBadge').textContent = licInfo.account_name || licInfo.license_key;
       }
       renderAccountPanel();
-      await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog(), checkAllPermissions(false)]);
+      await Promise.all([loadClips(), loadTemplates(), loadStoreCatalog(), loadSavedWorks(), checkAllPermissions(false)]);
       initDropzone();
       bindAutoPreviewControls();
       scheduleAutoPreview(true);
@@ -1250,11 +1281,112 @@ def get_template_studio_html() -> str:
 
     async function loadSettingsInfo() {
       try {
-        const res = await fetch('/api/app/latest');
-        const data = await res.json();
+        const [appRes, savesRes] = await Promise.all([fetch('/api/app/latest'), fetch('/api/studio/saves')]);
+        const data = await appRes.json();
+        const savesData = await savesRes.json();
         if (data.version) document.getElementById('setAppVersion').textContent = data.version;
+        if (savesData.export_dir) {
+          const el = document.getElementById('setExportDirText');
+          if (el) el.textContent = savesData.export_dir;
+        }
       } catch (_) {}
       await checkAllPermissions(false);
+    }
+
+    async function loadSavedWorks() {
+      try {
+        const res = await fetch('/api/studio/saves');
+        const data = await res.json();
+        const banner = document.getElementById('savedFolderBanner');
+        const setEl = document.getElementById('setExportDirText');
+        if (banner && data.export_dir) banner.textContent = data.export_dir;
+        if (setEl && data.export_dir) setEl.textContent = data.export_dir;
+        const grid = document.getElementById('savedWorksGrid');
+        if (!grid) return;
+        const works = data.works || [];
+        if (!works.length) {
+          grid.innerHTML = `<div class="card" style="grid-column:1/-1; color:var(--muted); font-size:13px;">No saved renders yet. Your exported videos will automatically appear here and inside <code>${data.export_dir || 'Downloads/CineCut Studio'}</code>.</div>`;
+          return;
+        }
+        grid.innerHTML = works.map((w, idx) => `
+          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+              <strong style="font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${w.title || w.filename}</strong>
+              <span class="badge">${w.duration || 0}s &bull; ${w.size_mb || 0} MB</span>
+            </div>
+            <div style="font-size:11.5px; color:var(--dim);">${w.template_name || 'Studio Render'}</div>
+            <video controls preload="metadata" src="${w.video_url}" style="width:100%; max-height:220px; border-radius:7px; background:#000;"></video>
+            <div style="font-size:11px; color:var(--green); background:var(--bg); border:1px solid var(--border); padding:6px 8px; border-radius:6px; word-break:break-all; font-family:monospace;">
+              Saved at: ${w.saved_path}
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveOutputToPC('${(w.filename || '').replace(/'/g, "\\'")}', '${(w.download_url || '').replace(/'/g, "\\'")}', true, 'savedMsg_${idx}')">Save Copy As...</button>
+              <button type="button" class="btn btn-sm" onclick="openSavedFolder('${(w.saved_path || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${(w.filename || '').replace(/'/g, "\\'")}')">Open Folder</button>
+            </div>
+            <div id="savedMsg_${idx}" style="font-size:11.5px; color:var(--green);"></div>
+          </div>
+        `).join('');
+      } catch (_) {}
+    }
+
+    async function changeExportFolder() {
+      try {
+        const res = await fetch('/api/studio/saves/export-dir', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pick: true })
+        });
+        const data = await res.json();
+        if (data.status === 'success' && data.export_dir) {
+          const banner = document.getElementById('savedFolderBanner');
+          const setEl = document.getElementById('setExportDirText');
+          if (banner) banner.textContent = data.export_dir;
+          if (setEl) setEl.textContent = data.export_dir;
+          showToast('Save folder updated to: ' + data.export_dir);
+        }
+      } catch (_) {}
+    }
+
+    async function openSavedFolder(savedPath, filename) {
+      try {
+        const res = await fetch('/api/studio/saves/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: savedPath || '', filename: filename || '' })
+        });
+        const data = await res.json();
+        if (res.ok) showToast('Opened: ' + (data.opened || 'Save Folder'));
+      } catch (_) {}
+    }
+
+    async function saveOutputToPC(filename, downloadUrl, chooseFolder, msgElId) {
+      const msgEl = msgElId ? document.getElementById(msgElId) : null;
+      try {
+        const res = await fetch('/api/studio/saves/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename, choose_folder: !!chooseFolder })
+        });
+        const data = await res.json();
+        if (data.status === 'cancelled') return;
+        if (res.ok && data.saved_path) {
+          if (msgEl) msgEl.textContent = 'Saved to: ' + data.saved_path;
+          showToast('Video saved to: ' + data.saved_path);
+          loadSavedWorks();
+          if (!window._isDesktopApp && !chooseFolder && downloadUrl) {
+            const a = document.createElement('a');
+            a.href = downloadUrl;
+            a.download = filename || 'CineCut-Output.mp4';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          return;
+        }
+      } catch (_) {}
+      if (downloadUrl) {
+        window.open(downloadUrl, '_blank');
+      }
     }
 
     function initDropzone() {
@@ -1839,6 +1971,12 @@ def get_template_studio_html() -> str:
       box.innerHTML = vars.map((v, i) => {
         const vidId = `outVid_${job.job_id || 'x'}_${i}`;
         if (v.status === 'completed') {
+          const safeFile = (v.output_video || '').replace(/'/g, "\\'");
+          const safeUrl = (v.download_url || '').replace(/'/g, "\\'");
+          const safePath = (v.saved_path || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+          const savedNotice = v.saved_path
+            ? `<div style="font-size:11.5px; color:var(--green); background:var(--surface); border:1px solid var(--border); padding:7px 9px; border-radius:6px; margin-bottom:8px; word-break:break-all; font-family:monospace;">Saved to: ${v.saved_path}</div>`
+            : '';
           return `
             <div class="out-card">
               <div style="font-size:12.5px; font-weight:600; color:var(--green);">Rendered (${Math.round(v.duration || 0)}s)</div>
@@ -1849,7 +1987,13 @@ def get_template_studio_html() -> str:
                 <button type="button" class="btn btn-sm" onclick="seekOutputVideo('${vidId}', 10)">+10s &raquo;</button>
                 <button type="button" class="btn btn-sm" onclick="cycleOutputSpeed('${vidId}', this)">1x</button>
               </div>
-              <a class="btn btn-primary btn-sm" href="${v.download_url}" download>Download MP4</a>
+              ${savedNotice}
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveOutputToPC('${safeFile}', '${safeUrl}', false, 'dlStatus_${i}')">Download MP4</button>
+                <button type="button" class="btn btn-sm" onclick="saveOutputToPC('${safeFile}', '${safeUrl}', true, 'dlStatus_${i}')">Save As...</button>
+                <button type="button" class="btn btn-sm" onclick="openSavedFolder('${safePath}', '${safeFile}')">Open Folder</button>
+              </div>
+              <div id="dlStatus_${i}" style="font-size:11.5px; color:var(--green); margin-top:6px;"></div>
             </div>
           `;
         }
@@ -1858,6 +2002,7 @@ def get_template_studio_html() -> str:
         }
         return `<div class="out-card" style="color:var(--red);">Render Failed: ${v.error || job.error || 'Unknown error'}</div>`;
       }).join('');
+      loadSavedWorks();
     }
 
     bootWithSplash();

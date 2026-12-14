@@ -1906,18 +1906,24 @@ async def serve_media(file_name: str):
 
 @app.api_route("/api/editor/download/{file_name}", methods=["GET", "HEAD"])
 async def download_rendered_video(file_name: str):
-    file_path = os.path.join(MEDIA_DIR, file_name)
+    clean_name = os.path.basename(file_name)
+    file_path = os.path.join(MEDIA_DIR, clean_name)
     if not os.path.exists(file_path):
-        file_path = os.path.join(TEMP_DIR, file_name)
+        file_path = os.path.join(TEMP_DIR, clean_name)
+    if not os.path.exists(file_path):
+        from .template_studio import get_export_dir
+        exp_cand = os.path.join(get_export_dir(), clean_name)
+        if os.path.exists(exp_cand):
+            file_path = exp_cand
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found on server")
-    ext = os.path.splitext(file_name)[1].lower()
+    ext = os.path.splitext(clean_name)[1].lower()
     media_type = "video/mp4" if ext in (".mp4", ".mov", ".webm", ".mkv") else "image/png"
     return FileResponse(
         file_path,
         media_type=media_type,
-        filename=file_name,
-        headers={"Content-Disposition": f'attachment; filename="{file_name}"'}
+        filename=clean_name,
+        headers={"Content-Disposition": f'attachment; filename="{clean_name}"'}
     )
 
 @app.get("/media/thumb/{file_name}")
@@ -3367,6 +3373,113 @@ async def api_list_studio_jobs():
     from .template_studio import STUDIO_JOBS
     jobs = sorted(STUDIO_JOBS.values(), key=lambda j: j.get("created_at", 0), reverse=True)[:12]
     return {"status": "success", "jobs": jobs}
+
+
+def _pick_native_folder_dialog(initial_dir: str) -> str:
+    """Opens native OS folder picker safely without extra dependencies."""
+    try:
+        if sys.platform == "darwin":
+            safe_init = initial_dir.replace('"', '\\"')
+            res = subprocess.run(
+                ["osascript", "-e", f'POSIX path of (choose folder with prompt "Choose CineCut Studio Save Folder" default location POSIX file "{safe_init}")'],
+                capture_output=True, text=True, timeout=60,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+        elif sys.platform.startswith("win"):
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$f.Description = 'Choose CineCut Studio Save Folder'; "
+                f"$f.SelectedPath = '{initial_dir.replace(chr(39), chr(39)*2)}'; "
+                "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+            )
+            res = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, timeout=60, creationflags=0x08000000,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+@app.get("/api/studio/saves")
+async def api_list_saved_works():
+    from .template_studio import get_export_dir, list_saved_works
+    return {"status": "success", "export_dir": get_export_dir(), "works": list_saved_works()}
+
+
+@app.post("/api/studio/saves/export-dir")
+async def api_set_export_dir(request: Request):
+    from .template_studio import get_export_dir, set_export_dir
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    cur = get_export_dir()
+    if (body or {}).get("pick"):
+        chosen = await asyncio.to_thread(_pick_native_folder_dialog, cur)
+        if not chosen:
+            return {"status": "cancelled", "export_dir": cur}
+        return {"status": "success", "export_dir": set_export_dir(chosen)}
+    new_dir = str((body or {}).get("export_dir") or "").strip()
+    if not new_dir:
+        raise HTTPException(status_code=400, detail="export_dir is required")
+    return {"status": "success", "export_dir": set_export_dir(new_dir)}
+
+
+@app.post("/api/studio/saves/download")
+async def api_save_rendered_output(request: Request):
+    from .template_studio import export_and_register_saved_work, get_export_dir
+    body = await request.json()
+    fn = os.path.basename(str((body or {}).get("filename") or "").strip())
+    if not fn:
+        raise HTTPException(status_code=400, detail="filename is required")
+    src = os.path.join(MEDIA_DIR, fn)
+    if not os.path.exists(src):
+        src = os.path.join(get_export_dir(), fn)
+    if not os.path.exists(src):
+        src = os.path.join(TEMP_DIR, fn)
+    if not os.path.exists(src):
+        raise HTTPException(status_code=404, detail="Rendered file not found")
+    dest_dir = get_export_dir()
+    if (body or {}).get("choose_folder"):
+        picked = await asyncio.to_thread(_pick_native_folder_dialog, dest_dir)
+        if not picked:
+            return {"status": "cancelled", "saved_path": os.path.join(dest_dir, fn), "export_dir": dest_dir}
+        dest_dir = picked
+    rec = export_and_register_saved_work(
+        src,
+        title=str((body or {}).get("title") or fn),
+        template_name=str((body or {}).get("template_name") or "Studio Render"),
+        dest_dir_override=dest_dir,
+    )
+    return {"status": "success", **rec}
+
+
+@app.post("/api/studio/saves/open-folder")
+async def api_open_saved_folder(request: Request):
+    from .template_studio import get_export_dir
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    target_path = str((body or {}).get("path") or "").strip()
+    fn = os.path.basename(str((body or {}).get("filename") or "").strip())
+    export_dir = get_export_dir()
+    cand_file = target_path if (target_path and os.path.isfile(target_path)) else (os.path.join(export_dir, fn) if fn and os.path.isfile(os.path.join(export_dir, fn)) else (os.path.join(MEDIA_DIR, fn) if fn and os.path.isfile(os.path.join(MEDIA_DIR, fn)) else ""))
+    folder = os.path.dirname(cand_file) if cand_file else export_dir
+    os.makedirs(folder, exist_ok=True)
+    try:
+        if sys.platform == "darwin":
+            cmd = ["open", "-R", cand_file] if cand_file else ["open", folder]
+            subprocess.Popen(cmd)
+        elif sys.platform.startswith("win"):
+            if cand_file:
+                subprocess.Popen(["explorer.exe", f"/select,{os.path.abspath(cand_file)}"])
+            else:
+                subprocess.Popen(["explorer.exe", os.path.abspath(folder)])
+        else:
+            subprocess.Popen(["xdg-open", folder])
+        return {"status": "success", "opened": cand_file or folder}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not open folder: {exc}")
 
 
 @app.get("/trolls/{filename}")

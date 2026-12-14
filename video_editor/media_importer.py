@@ -375,6 +375,8 @@ def download_media_from_url(
                     _emit(23, "Download complete, finalizing stream...")
 
             _emit(5, f"Resolving media stream (max {max_height}p)...")
+            from video_editor.runtime_paths import ffmpeg_exe
+            ff_bin = ffmpeg_exe()
             base_opts: Dict[str, Any] = {
                 "quiet": True,
                 "no_warnings": True,
@@ -382,6 +384,7 @@ def download_media_from_url(
                 "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/b[height<={max_height}][ext=mp4]/bv*[height<={max_height}]+ba/b",
                 "merge_output_format": "mp4",
                 "outtmpl": f"{raw_tmp}.%(ext)s",
+                "ffmpeg_location": ff_bin,
                 "writesubtitles": bool(fetch_subtitles),
                 "writeautomaticsub": False,
                 "subtitleslangs": ["en", "te"] if fetch_subtitles else [],

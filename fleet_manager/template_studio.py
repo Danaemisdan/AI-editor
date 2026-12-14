@@ -118,6 +118,109 @@ UNLOCKABLE_TEMPLATES: Dict[str, Dict[str, Any]] = {
 # Active in-memory batch jobs & live pause/cancel control states
 STUDIO_JOBS: Dict[str, Dict[str, Any]] = {}
 STUDIO_JOB_CONTROLS: Dict[str, str] = {}
+STUDIO_SETTINGS_FILE = os.path.abspath(os.path.join("data", "studio_settings.json"))
+SAVED_WORKS_FILE = os.path.abspath(os.path.join("data", "saved_works.json"))
+
+
+def default_export_dir() -> str:
+    return os.path.abspath(os.path.join(os.path.expanduser("~"), "Downloads", "CineCut Studio"))
+
+
+def get_export_dir() -> str:
+    try:
+        if os.path.exists(STUDIO_SETTINGS_FILE):
+            cfg = json.load(open(STUDIO_SETTINGS_FILE, "r", encoding="utf-8")) or {}
+            cand = str(cfg.get("export_dir") or "").strip()
+            if cand:
+                os.makedirs(cand, exist_ok=True)
+                return os.path.abspath(cand)
+    except Exception:
+        pass
+    d = default_export_dir()
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def set_export_dir(new_dir: str) -> str:
+    clean = os.path.abspath(os.path.expanduser((new_dir or "").strip() or default_export_dir()))
+    os.makedirs(clean, exist_ok=True)
+    os.makedirs(os.path.dirname(STUDIO_SETTINGS_FILE), exist_ok=True)
+    cfg = {}
+    if os.path.exists(STUDIO_SETTINGS_FILE):
+        try:
+            cfg = json.load(open(STUDIO_SETTINGS_FILE, "r", encoding="utf-8")) or {}
+        except Exception:
+            cfg = {}
+    cfg["export_dir"] = clean
+    with open(STUDIO_SETTINGS_FILE, "w", encoding="utf-8") as fp:
+        json.dump(cfg, fp, indent=2)
+    return clean
+
+
+def _load_saved_works_raw() -> List[Dict[str, Any]]:
+    if not os.path.exists(SAVED_WORKS_FILE):
+        return []
+    try:
+        items = json.load(open(SAVED_WORKS_FILE, "r", encoding="utf-8"))
+        return items if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def list_saved_works() -> List[Dict[str, Any]]:
+    out = []
+    for item in _load_saved_works_raw():
+        sp = str(item.get("saved_path") or "")
+        fn = str(item.get("filename") or "")
+        fallback_p = os.path.join("output", fn) if fn else ""
+        real_p = sp if (sp and os.path.isfile(sp)) else (fallback_p if (fallback_p and os.path.isfile(fallback_p)) else "")
+        if real_p:
+            rec = dict(item)
+            rec["saved_path"] = os.path.abspath(real_p)
+            rec["size_mb"] = round(os.path.getsize(real_p) / (1024 * 1024), 2)
+            out.append(rec)
+    return out
+
+
+def export_and_register_saved_work(
+    src_video_path: str,
+    title: str = "",
+    template_name: str = "",
+    duration: float = 0.0,
+    dest_dir_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Copies completed render into user-visible export folder and records Saved Works entry."""
+    import shutil
+    import time
+
+    src_abs = os.path.abspath(src_video_path)
+    fn = os.path.basename(src_abs)
+    export_dir = os.path.abspath(dest_dir_override) if dest_dir_override else get_export_dir()
+    os.makedirs(export_dir, exist_ok=True)
+    dst_path = os.path.join(export_dir, fn)
+    if os.path.isfile(src_abs) and os.path.abspath(dst_path) != src_abs:
+        shutil.copy2(src_abs, dst_path)
+    elif not os.path.isfile(dst_path):
+        dst_path = src_abs
+
+    entry = {
+        "filename": fn,
+        "title": (title or fn)[:90],
+        "template_name": template_name or "Studio Render",
+        "duration": round(float(duration or 0.0), 1),
+        "size_mb": round(os.path.getsize(dst_path) / (1024 * 1024), 2) if os.path.isfile(dst_path) else 0.0,
+        "saved_path": os.path.abspath(dst_path),
+        "export_dir": export_dir,
+        "video_url": f"/media/{fn}",
+        "download_url": f"/api/editor/download/{fn}",
+        "created_at": int(time.time()),
+    }
+    items = [x for x in _load_saved_works_raw() if str(x.get("filename")) != fn]
+    items.insert(0, entry)
+    os.makedirs(os.path.dirname(SAVED_WORKS_FILE), exist_ok=True)
+    with open(SAVED_WORKS_FILE, "w", encoding="utf-8") as fp:
+        json.dump(items[:100], fp, indent=2)
+    return entry
 
 
 def set_studio_job_control(job_id: str, action: str) -> str:
@@ -711,11 +814,19 @@ async def run_batch_variation_job(
                 if _ctrl_poll() == "cancelled":
                     raise RuntimeError("Render cancelled by user.")
                 rendered_file = os.path.basename(mr_res["video_path"])
+                saved_rec = export_and_register_saved_work(
+                    mr_res["video_path"],
+                    title=mr_res.get("hook_text") or vcfg.get("movie_name") or vcfg["headline"],
+                    template_name=vcfg.get("label") or "Movie Review + Trolls",
+                    duration=mr_res.get("duration", 60.0),
+                )
                 var_rec.update({
                     "status": "completed",
                     "output_video": rendered_file,
                     "video_url": f"/media/{rendered_file}",
                     "download_url": f"/api/editor/download/{rendered_file}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
                     "hook_text": mr_res.get("hook_text") or vcfg["headline"],
                     "caption": mr_res.get("caption") or vcfg["social_caption"],
                     "hashtags": mr_res.get("hashtags") or vcfg["hashtags"],
@@ -793,11 +904,19 @@ async def run_batch_variation_job(
                     control_cb=_ctrl_poll,
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
+                saved_rec = export_and_register_saved_work(
+                    rc_res["output_path"],
+                    title=f"{vcfg.get('movie_name') or 'Movie'} — Part 1 Recap",
+                    template_name="Movie Recap",
+                    duration=rc_res.get("duration", 260.0),
+                )
                 var_rec.update({
                     "status": "completed",
                     "output_video": rendered_file,
                     "video_url": f"/media/{rendered_file}",
                     "download_url": f"/api/editor/download/{rendered_file}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
                     "hook_text": f"{vcfg.get('movie_name') or 'Movie'} — Part 1 Recap",
                     "caption": vcfg["social_caption"],
                     "hashtags": vcfg["hashtags"],
@@ -1012,11 +1131,19 @@ async def run_batch_variation_job(
 
             rendered_file = os.path.basename(res["video_path"])
             rendered_dur = editor.style_engine.get_video_duration(res["video_path"])
+            saved_rec = export_and_register_saved_work(
+                res["video_path"],
+                title=vcfg["headline"] or res.get("hook_text", "") or rendered_file,
+                template_name=vcfg.get("label") or "Studio Video",
+                duration=round(rendered_dur, 1),
+            )
             var_rec.update({
                 "status": "completed",
                 "output_video": rendered_file,
                 "video_url": f"/media/{rendered_file}",
                 "download_url": f"/api/editor/download/{rendered_file}",
+                "saved_path": saved_rec["saved_path"],
+                "export_dir": saved_rec["export_dir"],
                 "hook_text": vcfg["headline"] or res.get("hook_text", ""),
                 "caption": vcfg["social_caption"] or res.get("caption", ""),
                 "hashtags": res.get("hashtags") or vcfg["hashtags"],

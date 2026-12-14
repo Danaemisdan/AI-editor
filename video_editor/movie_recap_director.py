@@ -490,6 +490,7 @@ def generate_recap_beat_plan_from_cues(
     yunet = _get_yunet_detector() if cap is not None else None
     yolo = _get_yolo_person_detector() if cap is not None else None
 
+    prev_story = ""
     for idx in range(num_beats - 2):
         w0 = start_t + idx * step
         w1 = w0 + step
@@ -497,18 +498,30 @@ def generate_recap_beat_plan_from_cues(
         if not sub_cues:
             continue
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec)
-        snippet_text = " | ".join(c[2] for c in sub_cues[:10])[:420]
-        mid_cue = sub_cues[len(sub_cues) // 2]
-        eng_summary = f"Tension rises sharply as they confront the danger: {mid_cue[2]}"
+        scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
+        snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:480]
+        mid_cue = scene_cues[len(scene_cues) // 2]
+        shot_hint = (
+            "two characters conversing in frame"
+            if auto_mode == "two_speaker_cut"
+            else ("focused character in motion" if auto_mode == "track_pan" else "wide story moment")
+        )
+        eng_summary = f"In this {shot_hint}, events turn around: {mid_cue[2]}"
         if llm_director is not None and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False)):
+            prev_ctx = f"Previous beat: {prev_story}\n" if prev_story else ""
             out = _llm_chat_generate(
                 llm_director,
-                system_msg=f"Summarize this movie scene of '{movie_name}' ({release_year} {industry}) in 1 tense third-person English recap sentence (max 20 words, serious thriller tone, no quotes).",
-                user_msg=snippet_text,
-                max_tokens=70,
+                system_msg=(
+                    f"You are narrating an accurate chronological recap of '{movie_name}' ({release_year} {industry}). "
+                    f"Based ONLY on the dialogue from this exact scene ({shot_hint}), write 1 natural third-person narrative sentence "
+                    "(max 20 words) explaining what happens next in the story. Never invent events not supported by the dialogue."
+                ),
+                user_msg=f"{prev_ctx}Current scene dialogue:\n{snippet_text}",
+                max_tokens=75,
             )
             if out:
                 eng_summary = out.splitlines()[0].strip()
+        prev_story = eng_summary
         nar = _translate_or_clean_telugu_llm(llm_director, eng_summary, movie_name) if language == "te" else eng_summary
         is_last = idx == (num_beats - 3)
         beats.append(RecapBeat(
@@ -862,42 +875,51 @@ def _analyze_clip_subjects(
     """
     steps = max(4, min(20, int(dur * 2.5)))
     sample_ts = np.linspace(t0 + 0.15, t0 + max(0.3, dur - 0.15), steps)
-    centers_x: List[float] = []
+    raw_xs: List[Optional[float]] = []
+    sal_xs: List[float] = []
     two_speaker_pairs: List[Tuple[float, float]] = []
     prev_cx: Optional[float] = None
+    prev_gray = None
 
     for ts in sample_ts:
         cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
         ret, fr = cap.read()
         if not ret or fr is None:
-            centers_x.append(centers_x[-1] if centers_x else 0.5)
+            raw_xs.append(None)
             continue
 
         h, w = fr.shape[:2]
-        frame_area = float(max(1, w * h))
+        if w > 640:
+            sc = 640.0 / float(w)
+            det_w, det_h = 640, max(64, int(round(h * sc)))
+            det_fr = cv2.resize(fr, (det_w, det_h), interpolation=cv2.INTER_AREA)
+        else:
+            det_w, det_h = w, h
+            det_fr = fr
+        det_area = float(max(1, det_w * det_h))
         cands: List[Tuple[float, float, float]] = []
 
         if yunet is not None:
             try:
-                yunet.setInputSize((w, h))
-                _, faces = yunet.detect(fr)
+                yunet.setInputSize((det_w, det_h))
+                _, faces = yunet.detect(det_fr)
                 if faces is not None:
                     for f in faces:
                         fx, fy, fw, fh, conf = float(f[0]), float(f[1]), float(f[2]), float(f[3]), float(f[14])
-                        cands.append(((fx + fw * 0.5) / w, max(1e-5, (fw * fh) / frame_area), conf))
+                        cands.append(((fx + fw * 0.5) / det_w, max(1e-5, (fw * fh) / det_area), conf))
             except Exception:
                 pass
 
         if not cands and yolo is not None:
             try:
-                preds = yolo.predict(fr, classes=[0], conf=0.30, imgsz=384, verbose=False)
+                preds = yolo.predict(det_fr, classes=[0], conf=0.30, imgsz=384, verbose=False)
                 if preds and preds[0].boxes is not None and len(preds[0].boxes) > 0:
                     xyxy = preds[0].boxes.xyxy.cpu().numpy()
                     confs = preds[0].boxes.conf.cpu().numpy()
                     for box, c in zip(xyxy, confs):
                         bw = max(1.0, float(box[2] - box[0]))
                         bh = max(1.0, float(box[3] - box[1]))
-                        cands.append((((float(box[0]) + float(box[2])) * 0.5) / w, (bw * bh) / frame_area, float(c)))
+                        cands.append((((float(box[0]) + float(box[2])) * 0.5) / det_w, (bw * bh) / det_area, float(c)))
             except Exception:
                 pass
 
@@ -908,18 +930,41 @@ def _analyze_clip_subjects(
                 two_speaker_pairs.append((lx, rx))
 
         best = _pick_best_detection(cands, prev_cx) if cands else None
+        gray_det = cv2.cvtColor(det_fr, cv2.COLOR_BGR2GRAY)
         if best is not None:
-            prev_cx = float(best)
-            centers_x.append(prev_cx)
+            prev_cx = max(0.08, min(0.92, float(best)))
+            raw_xs.append(prev_cx)
         else:
-            centers_x.append(centers_x[-1] if centers_x else 0.5)
+            raw_xs.append(None)
+            lap = np.abs(cv2.Laplacian(gray_det, cv2.CV_32F))
+            sharp_m = cv2.GaussianBlur(lap, (21, 21), 0)
+            mot_m = (
+                cv2.GaussianBlur(cv2.absdiff(gray_det, prev_gray).astype(np.float32), (21, 21), 0)
+                if (prev_gray is not None and prev_gray.shape == gray_det.shape)
+                else np.zeros_like(sharp_m)
+            )
+            comb = (sharp_m / (sharp_m.max() + 1e-5)) * 0.55 + (mot_m / (mot_m.max() + 1e-5)) * 0.45
+            proj = comb.sum(axis=0)
+            tot_p = float(proj.sum())
+            if tot_p > 0.0:
+                sal_cx = (0.5 * float(np.argmax(proj)) + 0.5 * float(np.sum(np.arange(det_w) * proj) / tot_p)) / float(det_w)
+                sal_xs.append(max(0.10, min(0.90, sal_cx)))
+        prev_gray = gray_det
 
-    # Smooth EMA on primary subject trajectory
-    smooth_x = []
-    cur = centers_x[0]
-    for cx in centers_x:
-        cur = 0.62 * cur + 0.38 * cx
-        smooth_x.append(cur)
+    # Zero-lag forward+backward smoothing anchored strictly on verified detections or visual motion saliency
+    valid_idxs = [i for i, v in enumerate(raw_xs) if v is not None]
+    sal_anchor = float(np.median(sal_xs)) if sal_xs else 0.5
+    filled = [
+        (raw_xs[i] if raw_xs[i] is not None else (raw_xs[min(valid_idxs, key=lambda vi: abs(vi - i))] if valid_idxs else sal_anchor))
+        for i in range(len(raw_xs))
+    ] or [sal_anchor]
+    fwd = list(filled)
+    bwd = list(filled)
+    for k in range(1, len(filled)):
+        fwd[k] = 0.65 * fwd[k] + 0.35 * fwd[k - 1]
+    for k in range(len(filled) - 2, -1, -1):
+        bwd[k] = 0.65 * bwd[k] + 0.35 * bwd[k + 1]
+    smooth_x = [round(max(0.08, min(0.92, 0.5 * (f + b))), 4) for f, b in zip(fwd, bwd)]
 
     span_x = (max(smooth_x) - min(smooth_x)) if smooth_x else 0.0
     speaker_a = float(np.median([p[0] for p in two_speaker_pairs])) if two_speaker_pairs else None
@@ -1193,11 +1238,9 @@ def _render_single_recap_clip(
             f"{x_mid}+({x1}-{x_mid})*min(1,(t-{t_mid})/{max(0.3, clip_dur - t_mid):.3f}))"
         )
     else:
-        # Subtle slow pan between 25% and 75% focus or steady centered focus
+        # Hold dead-on the detected focal center (do not pull frame off-center on steady shots)
         x_base = _crop_x_for_focus(med_x, crop_w, src_w)
-        drift = 16 if med_x < 0.5 else -16
-        x_end = max(0, min(src_w - crop_w, x_base + drift))
-        crop_expr = f"{x_base}+({x_end}-{x_base})*min(1,t/{max(0.5, clip_dur):.3f})"
+        crop_expr = str(x_base)
 
     # Gentle shadow recovery on dim night/interior shots without washing bright daylight
     fg_grade = "eq=brightness=0.05:gamma=1.14:contrast=1.06" if avg_luma < 56.0 else "null"

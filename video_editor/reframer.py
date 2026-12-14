@@ -21,7 +21,7 @@ def _get_yunet_detector():
         return None
     try:
         import cv2
-        _CACHED_YUNET = cv2.FaceDetectorYN.create(_YUNET_MODEL_PATH, "", (320, 320), 0.42, 0.3, 50)
+        _CACHED_YUNET = cv2.FaceDetectorYN.create(_YUNET_MODEL_PATH, "", (320, 320), 0.36, 0.3, 50)
         return _CACHED_YUNET
     except Exception as e:
         logger.debug(f"YuNet load skipped: {e}")
@@ -117,7 +117,7 @@ def detect_subject_trajectory(
         yolo = _get_yolo_person_detector()
 
         raw_points: List[Tuple[float, Optional[float], bool]] = []  # (t_rel, cx_or_None, is_scene_cut)
-        saliency_fallback: List[float] = []
+        saliency_points: List[Tuple[float, Optional[float], bool]] = []
         prev_hist = None
         prev_gray = None
         prev_tracked_x: Optional[float] = None
@@ -215,7 +215,8 @@ def detect_subject_trajectory(
                 except Exception:
                     pass
 
-            # 3. Sharpness + skin + motion fallback cached in case zero humans appear in whole clip
+            # 3. Sharpness + motion saliency cached cleanly so non-face action shots also track subject movement per-shot
+            sal_cx: Optional[float] = None
             if detected_cx is None:
                 lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F))
                 mask_border = np.ones_like(lap)
@@ -224,18 +225,19 @@ def detect_subject_trajectory(
                 motion_map = np.zeros_like(sharp_map)
                 if prev_gray is not None and prev_gray.shape == gray.shape:
                     motion_map = cv2.GaussianBlur(cv2.absdiff(gray, prev_gray).astype(np.float32) * mask_border, (25, 25), 0)
-                combined = (sharp_map / (sharp_map.max() + 1e-5)) * 0.65 + (motion_map / (motion_map.max() + 1e-5)) * 0.35
+                combined = (sharp_map / (sharp_map.max() + 1e-5)) * 0.55 + (motion_map / (motion_map.max() + 1e-5)) * 0.45
                 proj = combined.sum(axis=0)
                 tot = proj.sum()
                 if tot > 0:
                     w_x = float(np.sum(np.arange(w) * proj) / tot)
                     p_x = float(np.argmax(proj))
-                    saliency_fallback.append((0.5 * p_x + 0.5 * w_x) / w)
+                    sal_cx = round(max(0.08, min(0.92, (0.5 * p_x + 0.5 * w_x) / w)), 3)
             else:
                 prev_tracked_x = detected_cx
 
             prev_gray = gray
             raw_points.append((t_rel, detected_cx, is_cut))
+            saliency_points.append((t_rel, sal_cx, is_cut))
 
         cap.release()
 
@@ -245,31 +247,44 @@ def detect_subject_trajectory(
             if raw_points[0][1] is None or abs(raw_points[0][1] - raw_points[1][1]) >= 0.12:
                 raw_points[0] = (raw_points[0][0], raw_points[1][1], raw_points[0][2])
 
-        # Interpolate gaps cleanly & smooth trajectories inside continuous shots
-        valid_indices = [idx for idx, (_, cx, _) in enumerate(raw_points) if cx is not None]
-        if not valid_indices:
-            base_x = float(np.median(saliency_fallback)) if saliency_fallback else 0.5
-            base_x = round(max(0.08, min(0.92, base_x)), 3)
-            return [(0.0, base_x)]
+        # Split strictly by scene cuts so coordinates never bleed across cuts, and apply zero-lag smoothing inside each shot
+        any_valid = [idx for idx, (_, cx, _) in enumerate(raw_points) if cx is not None]
+        active_points = raw_points if any_valid else saliency_points
 
-        filled: List[Tuple[float, float, bool]] = []
-        for idx, (t_rel, cx, is_cut) in enumerate(raw_points):
-            if cx is None:
-                # Hold nearest human anchor (prefer previous inside same shot)
-                nearest_idx = min(valid_indices, key=lambda vi: abs(vi - idx))
-                cx = float(raw_points[nearest_idx][1])
-            cx = max(0.08, min(0.92, float(cx)))
-            filled.append((t_rel, cx, is_cut))
+        shot_groups: List[List[Tuple[float, Optional[float]]]] = []
+        for t_rel, cx, is_cut in active_points:
+            if not shot_groups or is_cut:
+                shot_groups.append([])
+            shot_groups[-1].append((t_rel, cx))
 
-        # Temporal EMA within continuous shots (reset cleanly on scene cuts)
         smoothed: List[Tuple[float, float]] = []
-        ema_x: Optional[float] = None
-        for t_rel, cx, is_cut in filled:
-            if ema_x is None or is_cut:
-                ema_x = cx
-            else:
-                ema_x = 0.55 * cx + 0.45 * ema_x
-            smoothed.append((t_rel, round(max(0.08, min(0.92, ema_x)), 3)))
+        fallback_anchor = 0.5
+        for shot in shot_groups:
+            valid_in_shot = [idx for idx, (_, cx) in enumerate(shot) if cx is not None]
+            if not valid_in_shot:
+                # Hold nearest prior anchor cleanly only if shot lacks detections; avoid future bleeding across cuts
+                shot_anchor = smoothed[-1][1] if smoothed else fallback_anchor
+                for t_rel, _ in shot:
+                    smoothed.append((t_rel, shot_anchor))
+                continue
+
+            filled_shot: List[float] = []
+            for idx, (_, cx) in enumerate(shot):
+                if cx is None:
+                    nearest_idx = min(valid_in_shot, key=lambda vi: abs(vi - idx))
+                    cx = float(shot[nearest_idx][1])
+                filled_shot.append(max(0.08, min(0.92, float(cx))))
+
+            # Zero-phase forward + backward EMA inside continuous shot (zero tracking lag!)
+            fwd = list(filled_shot)
+            bwd = list(filled_shot)
+            for k in range(1, len(filled_shot)):
+                fwd[k] = 0.65 * fwd[k] + 0.35 * fwd[k - 1]
+            for k in range(len(filled_shot) - 2, -1, -1):
+                bwd[k] = 0.65 * bwd[k] + 0.35 * bwd[k + 1]
+            for (t_rel, _), f_val, b_val in zip(shot, fwd, bwd):
+                centered = 0.5 * (f_val + b_val)
+                smoothed.append((t_rel, round(max(0.08, min(0.92, centered)), 3)))
 
         return smoothed
 
@@ -438,7 +453,7 @@ def build_reframe_filter(
     # Use dynamic piecewise-linear trajectory when person/camera shifts across clip
     if reframe_mode == "smart_auto" and target_trajectory and len(target_trajectory) >= 2:
         xs = [x for _, x in target_trajectory]
-        if max(xs) - min(xs) >= 0.045:
+        if max(xs) - min(xs) >= 0.032:
             x_expr = _build_piecewise_x_expr(target_trajectory, in_w, eff_crop_w)
             return (
                 f"crop={eff_crop_w}:{eff_crop_h}:{x_expr}:{y_off},"
