@@ -301,6 +301,19 @@ def ensure_deps() -> str:
     active_py = vpy if os.path.exists(vpy) else (vpy_console if os.path.exists(vpy_console) else py_exe)
     pip_py = vpy_console if os.path.exists(vpy_console) else py_exe
 
+    host_bin = (os.environ.get("CINECUT_HOST_BINARY") or "").strip()
+    if host_bin and os.path.isfile(host_bin):
+        try:
+            import fastapi  # noqa: F401
+            import cv2  # noqa: F401
+            import imageio_ffmpeg  # noqa: F401
+            import gdown  # noqa: F401
+            import requests  # noqa: F401
+            import cryptography  # noqa: F401
+            return host_bin
+        except ImportError:
+            pass
+
     if "python_embed" in os.path.abspath(py_exe).lower():
         return py_exe
 
@@ -315,7 +328,8 @@ def ensure_deps() -> str:
             return py_exe
         except ImportError:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack (this takes a few minutes once)...")
-            subprocess.check_call([sys.executable, "-m", "venv", venv_dir])
+            py_builder = shutil.which("python3") or sys.executable
+            subprocess.check_call([py_builder, "-m", "venv", venv_dir])
             pip_py = os.path.join(venv_dir, "Scripts", "python.exe") if os.name == "nt" else os.path.join(venv_dir, "bin", "python")
             active_py = vpy if os.path.exists(vpy) else pip_py
             subprocess.check_call([pip_py, "-m", "pip", "install", "--upgrade", "pip"])
@@ -323,7 +337,7 @@ def ensure_deps() -> str:
             os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
             with open(req_hash_file, "w", encoding="utf-8") as fp:
                 fp.write(cur_req_hash)
-            return active_py
+            return host_bin if (host_bin and os.path.isfile(host_bin)) else active_py
 
     if cur_req_hash and os.path.exists(venv_dir):
         prev_hash = open(req_hash_file, "r", encoding="utf-8").read().strip() if os.path.exists(req_hash_file) else ""
@@ -333,7 +347,7 @@ def ensure_deps() -> str:
             os.makedirs(os.path.dirname(req_hash_file), exist_ok=True)
             with open(req_hash_file, "w", encoding="utf-8") as fp:
                 fp.write(cur_req_hash)
-    return active_py
+    return host_bin if (host_bin and os.path.isfile(host_bin)) else active_py
 
 
 def wait_health(url: str, timeout: float = 120.0, proc: "subprocess.Popen | None" = None) -> bool:
@@ -722,7 +736,7 @@ def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
         return
     # Missing boot_vault.py (e.g. upgraded from legacy boot_vault.pyc build): pull boot_vault.py cleanly from sealed-patch-latest
     if os.path.exists(bv_pyc):
-        probe = subprocess.run([py_exe, "-c", "import boot_vault"], cwd=ROOT, capture_output=True)
+        probe = subprocess.run(_python_cmd(py_exe, "-c", "import boot_vault"), cwd=ROOT, capture_output=True)
         if probe.returncode == 0:
             return
         try:
@@ -739,14 +753,22 @@ def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
         print(f"[CineCut Self-Heal] Could not restore boot_vault.py: {exc}")
 
 
+def _python_cmd(py_exe: str, *args: str) -> list:
+    """Runs Python scripts through the branded CineCut Studio host binary when embedded (--py), keeping OS identity cleanly branded."""
+    host_bin = (os.environ.get("CINECUT_HOST_BINARY") or "").strip()
+    if host_bin and os.path.isfile(host_bin) and os.path.abspath(py_exe).lower() == os.path.abspath(host_bin).lower():
+        return [host_bin, "--py", *args]
+    return [py_exe, *args]
+
+
 def _relaunch_self(py_exe: str, extra_args: list) -> None:
     """Safely relaunches launcher across macOS, Linux, and Windows (avoiding Windows execv space-splitting bugs)."""
     script_p = os.path.join(ROOT, "desktop_app", "launcher.py")
-    cmd = [py_exe, script_p, *extra_args]
+    cmd = _python_cmd(py_exe, script_p, *extra_args)
     if os.name == "nt":
         subprocess.Popen(cmd, cwd=ROOT, creationflags=0x08000000)
         os._exit(0)
-    os.execv(py_exe, cmd)
+    os.execv(cmd[0], cmd)
 
 
 def main():
@@ -757,7 +779,8 @@ def main():
         if "--update-only" in sys.argv:
             return
         if updated:
-            _relaunch_self(sys.executable, ["--skip-update"])
+            host_or_py = (os.environ.get("CINECUT_HOST_BINARY") or sys.executable).strip() or sys.executable
+            _relaunch_self(host_or_py, ["--skip-update"])
     elif "--update-only" in sys.argv:
         return
     hw = get_machine_fingerprint()
@@ -778,7 +801,8 @@ def main():
 
     port = free_port()
     py_exe = ensure_deps()
-    if os.path.abspath(py_exe).lower() != os.path.abspath(sys.executable).lower() and "--reexec" not in sys.argv:
+    host_cur = (os.environ.get("CINECUT_HOST_BINARY") or sys.executable).strip() or sys.executable
+    if os.path.abspath(py_exe).lower() != os.path.abspath(host_cur).lower() and "--reexec" not in sys.argv:
         _relaunch_self(py_exe, ["--skip-update", "--reexec"])
     _heal_boot_vault_if_corrupt(py_exe)
     try:
@@ -795,7 +819,7 @@ def main():
     kw = {"cwd": ROOT, "env": env, "stdout": log_fp, "stderr": subprocess.STDOUT}
     if os.name == "nt":
         kw["creationflags"] = 0x08000000
-    srv = subprocess.Popen([py_exe, "main.py", "web", "--port", str(port)], **kw)
+    srv = subprocess.Popen(_python_cmd(py_exe, "main.py", "web", "--host", "127.0.0.1", "--port", str(port)), **kw)
     relaunch_flag = [False]
     marker_file = os.path.join(ROOT, "data", ".relaunch_requested")
     try:

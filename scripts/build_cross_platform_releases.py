@@ -219,11 +219,14 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1.0.2</string>
+  <key>CFBundleShortVersionString</key><string>1.0.2</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>CineCut Studio needs Downloads access to save rendered videos and import clips you select.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>CineCut Studio needs Documents access when you select videos from Documents.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>CineCut Studio needs Desktop access when you select clips from your Desktop.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSUIElement</key><false/>
 </dict>
