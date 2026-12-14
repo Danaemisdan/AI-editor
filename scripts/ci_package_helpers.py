@@ -7,10 +7,12 @@ import sys
 import zipfile
 
 
-def stamp_commit(config_path: str, sha: str) -> None:
+def stamp_commit(config_path: str, sha: str, version: str = "") -> None:
     if os.path.exists(config_path):
         data = json.load(open(config_path, "r", encoding="utf-8"))
         data["commit_sha"] = sha.strip()
+        if version and version.strip():
+            data["version"] = version.strip().lstrip("v")
         with open(config_path, "w", encoding="utf-8") as fp:
             json.dump(data, fp, indent=2)
 
@@ -202,7 +204,7 @@ def write_linux_launcher(out_sh: str) -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1]
     if cmd == "stamp":
-        stamp_commit(sys.argv[2], sys.argv[3])
+        stamp_commit(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "")
     elif cmd == "install-win":
         install_win_embed_deps(sys.argv[2], sys.argv[3])
     elif cmd == "copy-win-rt":

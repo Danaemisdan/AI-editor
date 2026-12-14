@@ -96,7 +96,8 @@ def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
     if not os.path.exists(dst):
         try:
             if sys.platform.startswith("win"):
-                res = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "creationflags": 0x08000000}
+                res = subprocess.run(["cmd", "/c", "mklink", "/J", dst, src], **kw)
                 if res.returncode != 0 or not os.path.exists(dst):
                     if copy_fallback:
                         shutil.copytree(src, dst, dirs_exist_ok=True)
@@ -200,6 +201,18 @@ def _prepare_writable_workspace() -> str:
 
 ROOT = _prepare_writable_workspace()
 
+# Under Windows pythonw.exe, sys.stdout/sys.stderr are None and crash libraries that write/flush streams
+if sys.stdout is None or sys.stderr is None:
+    try:
+        os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+        _boot_fp = open(os.path.join(ROOT, "logs", "launcher_boot.log"), "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _boot_fp
+        if sys.stderr is None:
+            sys.stderr = _boot_fp
+    except OSError:
+        pass
+
 
 def get_machine_fingerprint() -> dict:
     machine_id = ""
@@ -288,6 +301,9 @@ def ensure_deps() -> str:
     active_py = vpy if os.path.exists(vpy) else (vpy_console if os.path.exists(vpy_console) else py_exe)
     pip_py = vpy_console if os.path.exists(vpy_console) else py_exe
 
+    if "python_embed" in os.path.abspath(py_exe).lower():
+        return py_exe
+
     if not os.path.exists(venv_dir) and os.path.exists(req_file):
         try:
             import fastapi  # noqa: F401
@@ -296,7 +312,6 @@ def ensure_deps() -> str:
             import gdown  # noqa: F401
             import requests  # noqa: F401
             import cryptography  # noqa: F401
-            import webview  # noqa: F401
             return py_exe
         except ImportError:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack (this takes a few minutes once)...")
@@ -321,7 +336,7 @@ def ensure_deps() -> str:
     return active_py
 
 
-def wait_health(url: str, timeout: float = 55.0, proc: "subprocess.Popen | None" = None) -> bool:
+def wait_health(url: str, timeout: float = 120.0, proc: "subprocess.Popen | None" = None) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         if proc is not None and proc.poll() is not None:
@@ -452,10 +467,21 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str,
                 pass
         icon_ico = os.path.join(ROOT, "assets", "icons", "AppIcon.ico")
         icon_png = os.path.join(ROOT, "public", "apple-touch-icon.png")
-        app_icon = icon_ico if (sys.platform.startswith("win") and os.path.exists(icon_ico)) else (icon_png if os.path.exists(icon_png) else None)
-        webview.start(_boot, win, private_mode=False, icon=app_icon)
+        wv_cache = os.path.join(ROOT, "data", "webview_cache")
+        os.makedirs(wv_cache, exist_ok=True)
+        start_kw = {"private_mode": False, "storage_path": wv_cache}
+        if not sys.platform.startswith("win"):
+            app_icon = icon_png if os.path.exists(icon_png) else None
+            if app_icon:
+                start_kw["icon"] = app_icon
+        webview.start(_boot, win, **start_kw)
         return True
-    except Exception:
+    except Exception as exc:
+        try:
+            with open(os.path.join(ROOT, "logs", "window_err.log"), "w", encoding="utf-8") as wf:
+                wf.write(f"Native WebView fallback ({type(exc).__name__}): {exc}\n")
+        except OSError:
+            pass
         return False
 
 

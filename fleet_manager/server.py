@@ -71,7 +71,7 @@ app.add_middleware(
 
 registry = DeviceRegistry()
 tunnel_manager = TunnelManager(local_port=8001)
-llm_director = LLMDirector()
+llm_director = LLMDirector(defer_load=True)
 MEDIA_DIR = os.path.abspath("output")
 TEMP_DIR = os.path.abspath("temp")
 STYLES_DIR = os.path.abspath("styles")
@@ -96,6 +96,12 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 @app.on_event("startup")
 async def on_server_startup():
+    def _warm_local_ai():
+        try:
+            llm_director.ensure_loaded()
+        except Exception as e:
+            logger.warning(f"Deferred local LLM warmup note: {e}")
+
     def auto_boot_tunnel():
         try:
             lan_ip = get_lan_ip()
@@ -103,6 +109,7 @@ async def on_server_startup():
             tunnel_manager.start_tunnel(lan_ip=lan_ip)
         except Exception as e:
             logger.warning(f"Error auto-starting tunnel: {e}")
+    threading.Thread(target=_warm_local_ai, daemon=True).start()
     threading.Thread(target=auto_boot_tunnel, daemon=True).start()
 
 fleet_activity_logs: List[Dict[str, Any]] = []

@@ -9,8 +9,8 @@ import os
 import re
 import json
 import logging
+import threading
 from typing import Dict, Any, List, Optional
-from video_editor.visual_analyzer import VisualFrameAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -18,14 +18,26 @@ class LLMDirector:
     _SHARED_BACKEND = None
     _SHARED_MODEL = None
     _SHARED_TOKENIZER = None
+    _LOAD_LOCK = threading.Lock()
 
-    def __init__(self):
+    def __init__(self, defer_load: bool = False):
         self.backend = None
         self.model = None
         self.tokenizer = None
         self.gguf_model = None
         self.has_llm = False
-        self._load_local_model()
+        self._load_attempted = False
+        if not defer_load:
+            self._load_local_model()
+
+    def ensure_loaded(self) -> bool:
+        """Thread-safe lazy loader so desktop UI boots instantly before 3B weights load."""
+        if self._load_attempted and self.has_llm:
+            return True
+        with LLMDirector._LOAD_LOCK:
+            if not self._load_attempted:
+                self._load_local_model()
+        return bool(self.has_llm)
 
     def _find_local_gguf(self) -> Optional[str]:
         """Resolves bundled cross-platform GGUF 3B weights or local HF cache snapshot."""
@@ -43,6 +55,7 @@ class LLMDirector:
         return None
 
     def _load_local_model(self):
+        self._load_attempted = True
         if LLMDirector._SHARED_MODEL is not None:
             self.backend = LLMDirector._SHARED_BACKEND
             if self.backend == "mlx":
@@ -86,6 +99,8 @@ class LLMDirector:
 
     def _generate_raw(self, prompt: str, max_tokens: int = 240) -> str:
         """Unified local LLM inference across MLX (macOS) and llama-cpp GGUF (Windows/Linux)."""
+        if not self._load_attempted:
+            self.ensure_loaded()
         if not getattr(self, "has_llm", False):
             return ""
         if self.backend == "mlx" and self.model is not None and self.tokenizer is not None:

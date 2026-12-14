@@ -25,9 +25,10 @@ jobs:
           python build_protected.py
           mkdir dist_protected\desktop_app -Force
           Copy-Item desktop_app\* dist_protected\desktop_app\ -Force
-          python scripts/ci_package_helpers.py stamp dist_protected/desktop_app/config.json "${{ github.sha }}"
+          python scripts/ci_package_helpers.py stamp dist_protected/desktop_app/config.json "${{ github.sha }}" "${{ github.ref_name }}"
           python scripts/ci_package_helpers.py install-win python requirements.txt
           python scripts/ci_package_helpers.py copy-win-rt dist_protected\python_embed
+          .\dist_protected\python_embed\python.exe -c "import fastapi, uvicorn, cv2, faster_whisper, easyocr, webview, gdown, cryptography; print('WIN_RUNTIME_OK')"
 
       - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)
         shell: pwsh
