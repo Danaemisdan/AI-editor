@@ -39,11 +39,18 @@ _EASYOCR_READER = None
 
 
 def _get_ocr_reader():
-    """Lazy-load shared EasyOCR reader for credit/title detection."""
+    """Lazy-load shared EasyOCR reader for credit/title detection with writable user_network dir."""
     global _EASYOCR_READER
     if _EASYOCR_READER is None:
         import easyocr
-        _EASYOCR_READER = easyocr.Reader(["en", "ko"], gpu=False, verbose=False)
+        user_net = os.path.abspath(os.path.join("temp", "easyocr_user_net"))
+        os.makedirs(user_net, exist_ok=True)
+        model_dir = os.path.abspath(os.path.join("assets", "models", "easyocr", "model"))
+        kw = {"gpu": False, "verbose": False, "user_network_directory": user_net}
+        if os.path.isdir(model_dir) and any(fn.endswith(".pth") for fn in os.listdir(model_dir)):
+            kw["model_storage_directory"] = model_dir
+            kw["download_enabled"] = False
+        _EASYOCR_READER = easyocr.Reader(["en", "ko"], **kw)
     return _EASYOCR_READER
 
 
