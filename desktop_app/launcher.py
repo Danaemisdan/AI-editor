@@ -855,8 +855,71 @@ def _heal_boot_vault_if_corrupt(py_exe: str) -> None:
         print(f"[CineCut Self-Heal] Could not restore boot_vault.py: {exc}")
 
 
+_GUI_LOCK_SOCK = None
+
+
+def _acquire_gui_instance_lock() -> bool:
+    """Guarantees only one CineCut Studio GUI launcher window runs per user session."""
+    global _GUI_LOCK_SOCK
+    if "--update-only" in sys.argv:
+        return True
+    lock_port_file = os.path.join(ROOT, "data", ".gui_lock_port")
+    wait_until = time.time() + (3.0 if ("--skip-update" in sys.argv or "--reexec" in sys.argv) else 0.0)
+    while True:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            # Try fixed local control port derived cleanly from user workspace path (released automatically by OS on exit/crash)
+            base_port = 49152 + (int(hashlib.sha256(ROOT.encode("utf-8")).hexdigest()[:4], 16) % 10000)
+            s.bind(("127.0.0.1", base_port))
+            s.listen(1)
+            _GUI_LOCK_SOCK = s
+            try:
+                os.makedirs(os.path.dirname(lock_port_file), exist_ok=True)
+                with open(lock_port_file, "w", encoding="utf-8") as fp:
+                    fp.write(str(base_port))
+            except OSError:
+                pass
+            return True
+        except OSError:
+            try:
+                s.close()
+            except Exception:
+                pass
+            if time.time() < wait_until:
+                time.sleep(0.15)
+                continue
+            return False
+
+
+def _release_gui_instance_lock() -> None:
+    global _GUI_LOCK_SOCK
+    if _GUI_LOCK_SOCK is not None:
+        try:
+            _GUI_LOCK_SOCK.close()
+        except Exception:
+            pass
+        _GUI_LOCK_SOCK = None
+
+
+def _win_embed_python() -> str:
+    if not sys.platform.startswith("win"):
+        return ""
+    for base in (os.environ.get("CINECUT_BUNDLE_RESOURCES", ""), BUNDLE_ROOT, ROOT):
+        if not base:
+            continue
+        for exe in ("pythonw.exe", "python.exe"):
+            cand = os.path.join(base, "python_embed", exe)
+            if os.path.isfile(cand):
+                return cand
+    return ""
+
+
 def _python_cmd(py_exe: str, *args: str) -> list:
-    """Runs Python scripts through the branded CineCut Studio host binary when embedded (--py), keeping OS identity cleanly branded."""
+    """Runs child Python scripts cleanly (using pythonw.exe on Windows so child sys.executable never re-launches GUI host)."""
+    if sys.platform.startswith("win"):
+        wp = _win_embed_python()
+        if wp and args and args[0] != os.path.join(ROOT, "desktop_app", "launcher.py"):
+            return [wp, *args]
     host_bin = (os.environ.get("CINECUT_HOST_BINARY") or "").strip()
     if host_bin and os.path.isfile(host_bin) and os.path.abspath(py_exe).lower() == os.path.abspath(host_bin).lower():
         return [host_bin, "--py", *args]
@@ -865,7 +928,16 @@ def _python_cmd(py_exe: str, *args: str) -> list:
 
 def _relaunch_self(py_exe: str, extra_args: list) -> None:
     """Safely relaunches launcher across macOS, Linux, and Windows (avoiding Windows execv space-splitting bugs)."""
+    _release_gui_instance_lock()
     script_p = os.path.join(ROOT, "desktop_app", "launcher.py")
+    host_bin = (os.environ.get("CINECUT_HOST_BINARY") or "").strip()
+    if host_bin and os.path.isfile(host_bin):
+        if os.name == "nt":
+            cmd = [host_bin, *extra_args]
+            subprocess.Popen(cmd, cwd=ROOT, creationflags=0x08000000)
+            os._exit(0)
+        cmd = [host_bin, "--py", script_p, *extra_args]
+        os.execv(cmd[0], cmd)
     cmd = _python_cmd(py_exe, script_p, *extra_args)
     if os.name == "nt":
         subprocess.Popen(cmd, cwd=ROOT, creationflags=0x08000000)
@@ -875,6 +947,9 @@ def _relaunch_self(py_exe: str, extra_args: list) -> None:
 
 def main():
     os.chdir(ROOT)
+    if not _acquire_gui_instance_lock():
+        print("[CineCut] Another CineCut Studio window is already running; skipping duplicate launch.")
+        return
     ensure_os_permissions()
     if "--skip-update" not in sys.argv:
         updated = check_and_apply_auto_update()

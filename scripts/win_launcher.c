@@ -104,9 +104,44 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     int wargc = 0;
     wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
     int py_passthrough = (wargv && wargc > 1 && wcscmp(wargv[1], L"--py") == 0);
+    int is_launcher_flag = (
+        wargc > 1 && (
+            wcscmp(wargv[1], L"--skip-update") == 0 ||
+            wcscmp(wargv[1], L"--update-only") == 0 ||
+            wcscmp(wargv[1], L"--no-gui") == 0 ||
+            wcscmp(wargv[1], L"--reexec") == 0
+        )
+    );
+    int is_raw_python = (!py_passthrough && wargc > 1 && !is_launcher_flag);
+    int is_launcher_mode = (!py_passthrough && !is_raw_python);
+    int is_update_only = 0;
+    int is_reexec_wait = 0;
+    for (int i = 1; i < wargc; i++) {
+        if (wcscmp(wargv[i], L"--update-only") == 0) is_update_only = 1;
+        if (wcscmp(wargv[i], L"--skip-update") == 0 || wcscmp(wargv[i], L"--reexec") == 0) is_reexec_wait = 1;
+    }
 
-    if (!py_passthrough) {
+    HANDLE hSingleMutex = NULL;
+    if (is_launcher_mode && !is_update_only) {
+        hSingleMutex = CreateMutexW(NULL, FALSE, L"Local\\CineCutStudioGuiInstance");
+        if (hSingleMutex != NULL) {
+            DWORD wait_ms = is_reexec_wait ? 3000 : 0;
+            DWORD wr = WaitForSingleObject(hSingleMutex, wait_ms);
+            if (wr == WAIT_TIMEOUT) {
+                HWND existing = FindWindowW(NULL, L"CineCut Studio");
+                if (existing) {
+                    ShowWindow(existing, SW_RESTORE);
+                    SetForegroundWindow(existing);
+                }
+                CloseHandle(hSingleMutex);
+                return 0;
+            }
+        }
+    }
+
+    if (is_launcher_mode) {
         if (!SetCurrentDirectoryW(internal_dir)) {
+            if (hSingleMutex) { ReleaseMutex(hSingleMutex); CloseHandle(hSingleMutex); }
             MessageBoxW(NULL, L"Could not locate CineCut Studio internal runtime (_internal).", L"CineCut Studio", MB_ICONERROR | MB_OK);
             return 1;
         }
@@ -115,7 +150,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     SetEnvironmentVariableW(L"CINECUT_HOST_BINARY", full_exe);
     SetEnvironmentVariableW(L"CINECUT_BUNDLE_RESOURCES", internal_dir);
 
-    OleInitialize(NULL);
+    if (is_launcher_mode) {
+        OleInitialize(NULL);
+    }
 
     // Prepend python_embed, DLLs, and bundled native extension DLLs to PATH cleanly
     wchar_t embed_dir[MAX_PATH];
@@ -158,6 +195,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
                     args[0] = full_exe;
                     for (int i = 2; i < wargc; i++) args[i - 1] = wargv[i];
                     return py_main(n, args);
+                } else if (is_raw_python) {
+                    wchar_t **args = (wchar_t **)calloc((size_t)(wargc + 1), sizeof(wchar_t *));
+                    args[0] = full_exe;
+                    for (int i = 1; i < wargc; i++) args[i] = wargv[i];
+                    return py_main(wargc, args);
                 } else {
                     int n = wargc + 1;
                     wchar_t **args = (wchar_t **)calloc((size_t)(n + 1), sizeof(wchar_t *));
@@ -165,6 +207,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
                     args[1] = L"desktop_app\\launcher.py";
                     for (int i = 1; i < wargc; i++) args[i + 1] = wargv[i];
                     int rc = py_main(n, args);
+                    if (hSingleMutex) { ReleaseMutex(hSingleMutex); CloseHandle(hSingleMutex); hSingleMutex = NULL; }
                     if (rc == 0) return 0;
                     wchar_t logbuf[256];
                     _snwprintf(logbuf, 256, L"In-process Py_Main returned rc=%d; attempting pythonw fallback.", rc);
@@ -181,11 +224,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     }
 
     // Fallback to external Python binary when running outside full bundled package
-    wchar_t py_cmd[MAX_PATH * 3];
+    wchar_t py_cmd[MAX_PATH * 4];
     wchar_t embed_py[MAX_PATH];
     wchar_t venv_py[MAX_PATH];
     wchar_t local_venv_py[MAX_PATH];
     wchar_t local_app[MAX_PATH];
+    wchar_t selected_py[MAX_PATH + 8] = L"";
     int has_ready_env = 0;
 
     _snwprintf(embed_py, MAX_PATH, L"%ls\\python_embed\\pythonw.exe", internal_dir);
@@ -196,20 +240,20 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     }
 
     if (file_exists_w(embed_py)) {
-        _snwprintf(py_cmd, MAX_PATH * 3, L"\"%ls\" desktop_app\\launcher.py", embed_py);
+        _snwprintf(selected_py, MAX_PATH + 8, L"\"%ls\"", embed_py);
         has_ready_env = 1;
     } else if (local_venv_py[0] && file_exists_w(local_venv_py)) {
-        _snwprintf(py_cmd, MAX_PATH * 3, L"\"%ls\" desktop_app\\launcher.py", local_venv_py);
+        _snwprintf(selected_py, MAX_PATH + 8, L"\"%ls\"", local_venv_py);
         has_ready_env = 1;
     } else if (file_exists_w(venv_py)) {
-        _snwprintf(py_cmd, MAX_PATH * 3, L"\"%ls\" desktop_app\\launcher.py", venv_py);
+        _snwprintf(selected_py, MAX_PATH + 8, L"\"%ls\"", venv_py);
         has_ready_env = 1;
     } else {
         wchar_t buf[MAX_PATH];
         if (SearchPathW(NULL, L"py.exe", NULL, MAX_PATH, buf, NULL) > 0) {
-            _snwprintf(py_cmd, MAX_PATH * 3, L"\"%ls\" -3 desktop_app\\launcher.py", buf);
+            _snwprintf(selected_py, MAX_PATH + 8, L"\"%ls\" -3", buf);
         } else if (SearchPathW(NULL, L"python.exe", NULL, MAX_PATH, buf, NULL) > 0) {
-            _snwprintf(py_cmd, MAX_PATH * 3, L"\"%ls\" desktop_app\\launcher.py", buf);
+            _snwprintf(selected_py, MAX_PATH + 8, L"\"%ls\"", buf);
         } else {
             int ans = MessageBoxW(
                 NULL,
@@ -224,6 +268,25 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
         }
     }
 
+    if (is_launcher_mode) {
+        _snwprintf(py_cmd, MAX_PATH * 4, L"%ls desktop_app\\launcher.py", selected_py);
+        for (int i = 1; i < wargc; i++) {
+            size_t cur_len = wcslen(py_cmd);
+            if (cur_len + wcslen(wargv[i]) + 4 < MAX_PATH * 4) {
+                _snwprintf(py_cmd + cur_len, MAX_PATH * 4 - cur_len, L" \"%ls\"", wargv[i]);
+            }
+        }
+    } else {
+        _snwprintf(py_cmd, MAX_PATH * 4, L"%ls", selected_py);
+        int start_i = py_passthrough ? 2 : 1;
+        for (int i = start_i; i < wargc; i++) {
+            size_t cur_len = wcslen(py_cmd);
+            if (cur_len + wcslen(wargv[i]) + 4 < MAX_PATH * 4) {
+                _snwprintf(py_cmd + cur_len, MAX_PATH * 4 - cur_len, L" \"%ls\"", wargv[i]);
+            }
+        }
+    }
+
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -231,14 +294,22 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     ZeroMemory(&pi, sizeof(pi));
 
     DWORD cflags = has_ready_env ? CREATE_NO_WINDOW : 0;
-    if (!CreateProcessW(NULL, py_cmd, NULL, NULL, FALSE, cflags, NULL, py_passthrough ? NULL : internal_dir, &si, &pi)) {
+    if (!CreateProcessW(NULL, py_cmd, NULL, NULL, FALSE, cflags, NULL, is_launcher_mode ? internal_dir : NULL, &si, &pi)) {
         wchar_t err_msg[512];
         _snwprintf(err_msg, 512, L"Failed to launch CineCut Studio runtime (WinError %lu).", GetLastError());
         log_host_msg_w(err_msg);
-        MessageBoxW(NULL, err_msg, L"CineCut Studio", MB_ICONERROR | MB_OK);
+        if (is_launcher_mode) MessageBoxW(NULL, err_msg, L"CineCut Studio", MB_ICONERROR | MB_OK);
         return 1;
     }
-    if (!py_passthrough) {
+    if (!is_launcher_mode || is_update_only) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD ec = 0;
+        GetExitCodeProcess(pi.hProcess, &ec);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        return (int)ec;
+    }
+    if (is_launcher_mode) {
         DWORD wr = WaitForSingleObject(pi.hProcess, 2500);
         if (wr == WAIT_OBJECT_0) {
             DWORD ec = 0;
