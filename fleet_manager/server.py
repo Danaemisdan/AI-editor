@@ -13,6 +13,7 @@ Apple iMovie-Grade NLE Timeline Studio with Local AI Co-Pilot:
 """
 
 import os
+import sys
 import time
 from datetime import datetime
 import uuid
@@ -83,27 +84,46 @@ DATA_DIR = os.path.abspath("data")
 STATIC_DIR = os.path.abspath("fleet_manager/static")
 APK_PATH = os.path.abspath("dist/SlumArtFleetAgent.apk")
 
-os.makedirs(MEDIA_DIR, exist_ok=True)
-os.makedirs(TEMP_DIR, exist_ok=True)
-os.makedirs(STYLES_DIR, exist_ok=True)
-os.makedirs(MUSIC_DIR, exist_ok=True)
-os.makedirs(SOUNDS_DIR, exist_ok=True)
-os.makedirs(WATERMARK_DIR, exist_ok=True)
-os.makedirs(THUMBS_DIR, exist_ok=True)
-os.makedirs(DIST_DIR, exist_ok=True)
-os.makedirs(DATA_DIR, exist_ok=True)
+def _safe_makedirs(path: str) -> None:
+    """Safely ensures writable directory even if legacy symlinks or Windows NTFS junctions exist at target."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        try:
+            st = os.lstat(path)
+            if not (getattr(st, "st_reparse_tag", 0) or (getattr(st, "st_file_attributes", 0) & 0x400)):
+                return
+        except OSError:
+            return
+    # If path is a symlink or Windows NTFS junction, remove pointer cleanly without touching target files
+    try:
+        if os.path.islink(path):
+            os.unlink(path)
+        elif os.path.lexists(path):
+            if sys.platform.startswith("win"):
+                subprocess.run(["cmd", "/c", "rmdir", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+            elif os.path.isfile(path):
+                os.remove(path)
+    except OSError:
+        pass
+    try:
+        os.makedirs(path, exist_ok=True)
+    except FileExistsError:
+        # Handle live NTFS junctions where os.makedirs raises WinError 183 despite target existing
+        if os.path.isdir(path):
+            return
+        raise
+
+
+for _d in (MEDIA_DIR, TEMP_DIR, STYLES_DIR, MUSIC_DIR, SOUNDS_DIR, WATERMARK_DIR, THUMBS_DIR, DIST_DIR, DATA_DIR):
+    _safe_makedirs(_d)
 
 @app.on_event("startup")
 async def on_server_startup():
     def _warm_local_ai():
         try:
             from video_editor.low_spec_optimizer import HardwareOptimizer
-            hw = HardwareOptimizer.get_hardware_profile()
             HardwareOptimizer.apply_runtime_memory_caps()
-            if float(hw.get("ram_gb") or 8.0) >= 11.5:
-                llm_director.ensure_loaded()
         except Exception as e:
-            logger.warning(f"Deferred local LLM warmup note: {e}")
+            logger.warning(f"Deferred local AI optimization note: {e}")
 
     def auto_boot_tunnel():
         if os.environ.get("CINECUT_BUYER_APP") == "1":

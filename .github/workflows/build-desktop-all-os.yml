@@ -51,7 +51,7 @@ jobs:
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -Wall -municode -mwindows scripts/win_launcher.c temp_win_icon.o -lole32 -lshell32 -luser32 -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           $relVer = ("${{ github.ref_name }}" -replace '^v','')
-          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.7" }
+          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.8" }
           $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; assert 'ctranslate2' not in sys.modules, 'eager ctranslate2 import'; from video_editor.runtime_paths import configure_bundled_ai_environment, ffmpeg_exe; configure_bundled_ai_environment('stage_win/CineCut-Studio/_internal'); open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)) + ' ff=' + str(ffmpeg_exe()))"
           Set-Content -Path "win_probe.py" -Value $probePy
           Start-Process -Wait -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--py", "win_probe.py"
@@ -61,8 +61,26 @@ jobs:
           Remove-Item win_inproc_ok.txt
           $pLaunch = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--skip-update", "--update-only"
           if ($pLaunch.ExitCode -ne 0) { throw "CineCut Studio.exe launcher smoke test failed with ExitCode $($pLaunch.ExitCode)" }
-          $pRaw = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "-c", "open('win_raw_ok.txt','w').write('ok')"
-          if ($pRaw.ExitCode -ne 0 -or -not (Test-Path "win_raw_ok.txt")) { throw "CineCut Studio.exe raw -c passthrough test failed" }
+          $ud = Join-Path $env:LOCALAPPDATA "CineCut Studio"
+          $jStyle = Join-Path $ud "styles"
+          if ((Test-Path $jStyle) -and ((Get-Item $jStyle -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "styles directory must not be a reparse point/junction" }
+          $udProbe = @"
+import os, sys
+out_p = os.path.abspath('win_ud_ok.txt')
+ud = os.path.expandvars(r'%LOCALAPPDATA%\CineCut Studio')
+os.chdir(ud)
+sys.path.insert(0, ud)
+import main, fleet_manager.server as s
+open(out_p, 'w').write('WIN_UD_BOOT_OK routes=' + str(len(s.app.routes)))
+"@
+          Set-Content -Path "win_ud_probe.py" -Value $udProbe
+          $pRaw = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "win_ud_probe.py"
+          Remove-Item "win_ud_probe.py" -ErrorAction SilentlyContinue
+          if ($pRaw.ExitCode -ne 0 -or -not (Test-Path "win_ud_ok.txt")) { throw "Workspace server boot check in LOCALAPPDATA failed" }
+          Get-Content win_ud_ok.txt
+          Remove-Item "win_ud_ok.txt" -ErrorAction SilentlyContinue
+          $pRaw2 = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "-c", "open('win_raw_ok.txt','w').write('ok')"
+          if ($pRaw2.ExitCode -ne 0 -or -not (Test-Path "win_raw_ok.txt")) { throw "CineCut Studio.exe raw -c passthrough test failed" }
           Remove-Item "win_raw_ok.txt" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path dist\releases | Out-Null
           choco install innosetup -y

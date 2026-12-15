@@ -110,21 +110,63 @@ def _find_bundle_resources(ud: str) -> str:
     return ""
 
 
-def _remove_broken_reparse_or_link(dst: str) -> None:
+def _is_reparse_or_symlink(p: str) -> bool:
+    if os.path.islink(p):
+        return True
+    if sys.platform.startswith("win") and os.path.lexists(p):
+        try:
+            st = os.lstat(p)
+            return bool(getattr(st, "st_reparse_tag", 0) or (getattr(st, "st_file_attributes", 0) & 0x400))
+        except OSError:
+            return False
+    return False
+
+
+def _remove_reparse_or_link(dst: str) -> None:
     try:
-        if os.path.islink(dst):
-            if not os.path.exists(dst):
-                os.unlink(dst)
+        if not os.path.lexists(dst):
             return
-        if sys.platform.startswith("win") and os.path.lexists(dst) and not os.path.exists(dst):
+        if os.path.islink(dst):
+            os.unlink(dst)
+            return
+        if sys.platform.startswith("win") and _is_reparse_or_symlink(dst):
             subprocess.run(["cmd", "/c", "rmdir", dst], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+            if os.path.lexists(dst):
+                os.rmdir(dst)
     except OSError:
         pass
 
 
+def _copy_dir_tree_safe(src_dir: str, dst_dir: str) -> None:
+    """Materializes a real writable directory and copies bundled files into it (never NTFS junctions)."""
+    if _is_reparse_or_symlink(dst_dir):
+        _remove_reparse_or_link(dst_dir)
+    if os.path.isfile(dst_dir):
+        try:
+            os.remove(dst_dir)
+        except OSError:
+            pass
+    os.makedirs(dst_dir, exist_ok=True)
+    if not src_dir or not os.path.isdir(src_dir):
+        return
+    for root_d, _, fns in os.walk(src_dir):
+        rel_d = os.path.relpath(root_d, src_dir)
+        tgt_d = dst_dir if rel_d == "." else os.path.join(dst_dir, rel_d)
+        os.makedirs(tgt_d, exist_ok=True)
+        for fn in fns:
+            sf = os.path.join(root_d, fn)
+            df = os.path.join(tgt_d, fn)
+            if not os.path.exists(df):
+                try:
+                    shutil.copy2(sf, df)
+                except OSError:
+                    pass
+
+
 def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
     if not src or not os.path.exists(src):
-        _remove_broken_reparse_or_link(dst)
+        if not os.path.exists(dst):
+            _remove_reparse_or_link(dst)
         return
     if os.path.islink(dst):
         try:
@@ -133,16 +175,8 @@ def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
         except OSError:
             pass
     elif sys.platform.startswith("win") and os.path.lexists(dst):
-        # Clean broken NTFS junction left over from an uninstalled/moved version
-        if not os.path.exists(dst):
-            _remove_broken_reparse_or_link(dst)
-        else:
-            try:
-                st = os.lstat(dst)
-                if getattr(st, "st_reparse_tag", 0):
-                    subprocess.run(["cmd", "/c", "rmdir", dst], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
-            except OSError:
-                pass
+        if _is_reparse_or_symlink(dst):
+            _remove_reparse_or_link(dst)
     if not os.path.exists(dst):
         try:
             if sys.platform.startswith("win"):
@@ -175,59 +209,31 @@ def _prepare_writable_workspace() -> str:
         ud = _user_data_dir() if os.path.basename(BUNDLE_ROOT) in ("Resources", "_internal", ".runtime") else BUNDLE_ROOT
 
     os.makedirs(ud, exist_ok=True)
-    for sub in ("data", "logs", "temp", "output", "desktop_app"):
-        os.makedirs(os.path.join(ud, sub), exist_ok=True)
+    for sub in ("data", "logs", "temp", "output", "desktop_app", "dist"):
+        sub_p = os.path.join(ud, sub)
+        if _is_reparse_or_symlink(sub_p):
+            _remove_reparse_or_link(sub_p)
+        os.makedirs(sub_p, exist_ok=True)
 
     bundle_res = _find_bundle_resources(ud)
 
-    # Keep assets/ a REAL writable directory so os.makedirs('assets/music') NEVER fails on dangling/RO symlinks,
-    # while symlinking heavy subdirs (models/, trolls/, sounds/, fonts/, icons/) cleanly from the live bundle.
+    # Keep assets/, styles/, and public/ as REAL writable directories (never NTFS junctions) so os.makedirs NEVER hits WinError 183
     ud_assets = os.path.join(ud, "assets")
-    if os.path.islink(ud_assets):
-        try:
-            os.unlink(ud_assets)
-        except OSError:
-            pass
+    if _is_reparse_or_symlink(ud_assets):
+        _remove_reparse_or_link(ud_assets)
     os.makedirs(ud_assets, exist_ok=True)
     for wr_sub in ("music", "trolls", "sounds", "watermarks", "fonts", "icons"):
         wr_dst = os.path.join(ud_assets, wr_sub)
-        if os.path.islink(wr_dst) and not os.path.exists(wr_dst):
-            try:
-                os.unlink(wr_dst)
-            except OSError:
-                pass
         src_sub = os.path.join(bundle_res, "assets", wr_sub) if bundle_res else ""
-        if src_sub and os.path.isdir(src_sub):
-            os.makedirs(wr_dst, exist_ok=True)
-            # Populate lightweight bundled files into writable subdir if not already present
-            for root_d, _, fns in os.walk(src_sub):
-                rel_d = os.path.relpath(root_d, src_sub)
-                tgt_d = wr_dst if rel_d == "." else os.path.join(wr_dst, rel_d)
-                os.makedirs(tgt_d, exist_ok=True)
-                for fn in fns:
-                    sf = os.path.join(root_d, fn)
-                    df = os.path.join(tgt_d, fn)
-                    if not os.path.exists(df):
-                        try:
-                            shutil.copy2(sf, df)
-                        except OSError:
-                            pass
-        else:
-            os.makedirs(wr_dst, exist_ok=True)
+        _copy_dir_tree_safe(src_sub, wr_dst)
 
     if bundle_res:
         _link_or_copy_dir(os.path.join(bundle_res, "assets", "models"), os.path.join(ud_assets, "models"), copy_fallback=False)
-        for link_name in ("public", "styles"):
-            _link_or_copy_dir(os.path.join(bundle_res, link_name), os.path.join(ud, link_name), copy_fallback=True)
+        for dir_name in ("public", "styles"):
+            _copy_dir_tree_safe(os.path.join(bundle_res, dir_name), os.path.join(ud, dir_name))
     else:
-        for link_name in ("public", "styles"):
-            p = os.path.join(ud, link_name)
-            if os.path.islink(p) and not os.path.exists(p):
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
-            os.makedirs(p, exist_ok=True)
+        for dir_name in ("public", "styles"):
+            _copy_dir_tree_safe("", os.path.join(ud, dir_name))
 
     if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
         return ud
