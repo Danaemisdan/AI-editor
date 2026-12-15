@@ -199,7 +199,24 @@ def _prepare_writable_workspace() -> str:
     return ud
 
 
-ROOT = _prepare_writable_workspace()
+def _init_root_safe() -> str:
+    """Prepares writable app workspace cleanly without silent pre-main aborts under Windows GUI host."""
+    try:
+        return _prepare_writable_workspace()
+    except BaseException as exc:
+        import traceback
+        ud = _user_data_dir()
+        try:
+            os.makedirs(os.path.join(ud, "logs"), exist_ok=True)
+            with open(os.path.join(ud, "logs", "crash.log"), "w", encoding="utf-8") as cf:
+                cf.write(traceback.format_exc())
+        except OSError:
+            pass
+        _notify_crash_dialog(f"Failed to initialize CineCut Studio workspace:\n{exc}\n\nLogs: {os.path.join(ud, 'logs')}")
+        raise
+
+
+ROOT = _init_root_safe()
 
 # Under Windows pythonw.exe, sys.stdout/sys.stderr are None and crash libraries that write/flush streams
 if sys.stdout is None or sys.stderr is None:
@@ -304,14 +321,10 @@ def ensure_deps() -> str:
     host_bin = (os.environ.get("CINECUT_HOST_BINARY") or "").strip()
     if host_bin and os.path.isfile(host_bin):
         try:
-            import fastapi  # noqa: F401
-            import cv2  # noqa: F401
-            import imageio_ffmpeg  # noqa: F401
-            import gdown  # noqa: F401
-            import requests  # noqa: F401
-            import cryptography  # noqa: F401
-            return host_bin
-        except ImportError:
+            import importlib.util
+            if all(importlib.util.find_spec(m) is not None for m in ("fastapi", "cv2", "imageio_ffmpeg", "gdown", "requests", "cryptography")):
+                return host_bin
+        except Exception:
             pass
 
     if "python_embed" in os.path.abspath(py_exe).lower():
@@ -319,14 +332,12 @@ def ensure_deps() -> str:
 
     if not os.path.exists(venv_dir) and os.path.exists(req_file):
         try:
-            import fastapi  # noqa: F401
-            import cv2  # noqa: F401
-            import imageio_ffmpeg  # noqa: F401
-            import gdown  # noqa: F401
-            import requests  # noqa: F401
-            import cryptography  # noqa: F401
-            return py_exe
-        except ImportError:
+            import importlib.util
+            if all(importlib.util.find_spec(m) is not None for m in ("fastapi", "cv2", "imageio_ffmpeg", "gdown", "requests", "cryptography")):
+                return py_exe
+        except Exception:
+            pass
+        if True:
             print("[CineCut] First-time setup: creating isolated .venv and installing bundled AI stack (this takes a few minutes once)...")
             py_builder = shutil.which("python3") or sys.executable
             subprocess.check_call([py_builder, "-m", "venv", venv_dir])
@@ -390,11 +401,16 @@ def open_app_window(target_url: str) -> None:
     elif sys.platform.startswith("win"):
         pf = os.environ.get("ProgramFiles", r"C:\Program Files")
         pfx = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        la = os.environ.get("LOCALAPPDATA", "")
         candidates = [
             os.path.join(pf, r"Google\Chrome\Application\chrome.exe"),
+            os.path.join(la, r"Google\Chrome\Application\chrome.exe") if la else "",
             os.path.join(pfx, r"Microsoft\Edge\Application\msedge.exe"),
             os.path.join(pf, r"Microsoft\Edge\Application\msedge.exe"),
+            os.path.join(pf, r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.join(la, r"BraveSoftware\Brave-Browser\Application\brave.exe") if la else "",
         ]
+        candidates = [c for c in candidates if c]
     else:
         for b in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
             found = shutil.which(b)
@@ -417,8 +433,40 @@ def open_app_window(target_url: str) -> None:
     webbrowser.open(target_url)
 
 
+def _has_edge_webview2_runtime() -> bool:
+    """Checks Windows Registry so older PCs lacking WebView2 Runtime cleanly use isolated app-window fallback."""
+    if not sys.platform.startswith("win"):
+        return True
+    try:
+        import winreg
+        guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        keys = (
+            (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{guid}"),
+            (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{guid}"),
+            (winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\EdgeUpdate\Clients\{guid}"),
+        )
+        for root_key, subkey in keys:
+            try:
+                with winreg.OpenKey(root_key, subkey) as k:
+                    pv, _ = winreg.QueryValueEx(k, "pv")
+                    if pv and str(pv).strip() and str(pv).strip() != "0.0.0.0":
+                        return True
+            except OSError:
+                continue
+        return False
+    except Exception:
+        return True
+
+
 def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str, relaunch_flag: list) -> bool:
     """Opens CineCut Studio inside a true standalone native OS WebView window (no Chrome or extensions)."""
+    if sys.platform.startswith("win") and not _has_edge_webview2_runtime():
+        try:
+            with open(os.path.join(ROOT, "logs", "window_err.log"), "w", encoding="utf-8") as wf:
+                wf.write("Microsoft Edge WebView2 Runtime not detected; using standalone Edge/Chrome app window.\n")
+        except OSError:
+            pass
+        return False
     target_url = f"http://127.0.0.1:{port}/studio"
     health_url = f"http://127.0.0.1:{port}/api/health"
     marker_file = os.path.join(ROOT, "data", ".relaunch_requested")
@@ -484,13 +532,15 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str,
         wv_cache = os.path.join(ROOT, "data", "webview_cache")
         os.makedirs(wv_cache, exist_ok=True)
         start_kw = {"private_mode": False, "storage_path": wv_cache}
-        if not sys.platform.startswith("win"):
+        if sys.platform.startswith("win"):
+            start_kw["gui"] = "edgechromium"
+        else:
             app_icon = icon_png if os.path.exists(icon_png) else None
             if app_icon:
                 start_kw["icon"] = app_icon
         webview.start(_boot, win, **start_kw)
         return True
-    except Exception as exc:
+    except BaseException as exc:
         try:
             with open(os.path.join(ROOT, "logs", "window_err.log"), "w", encoding="utf-8") as wf:
                 wf.write(f"Native WebView fallback ({type(exc).__name__}): {exc}\n")
@@ -889,7 +939,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception as exc:
+    except KeyboardInterrupt:
+        pass
+    except BaseException as exc:
+        if isinstance(exc, SystemExit) and exc.code in (0, None):
+            sys.exit(0)
         import traceback
         try:
             os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)

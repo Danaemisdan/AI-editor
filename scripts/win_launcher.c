@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <stdio.h>
@@ -6,6 +7,25 @@
 #include <wchar.h>
 
 typedef int (*py_main_fn)(int argc, wchar_t **argv);
+
+static void log_host_msg_w(const wchar_t *msg) {
+    wchar_t local_app[MAX_PATH];
+    if (SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local_app) != S_OK) return;
+    wchar_t dir[MAX_PATH];
+    _snwprintf(dir, MAX_PATH, L"%ls\\CineCut Studio\\logs", local_app);
+    CreateDirectoryW(local_app, NULL);
+    wchar_t app_root[MAX_PATH];
+    _snwprintf(app_root, MAX_PATH, L"%ls\\CineCut Studio", local_app);
+    CreateDirectoryW(app_root, NULL);
+    CreateDirectoryW(dir, NULL);
+    wchar_t path[MAX_PATH];
+    _snwprintf(path, MAX_PATH, L"%ls\\win_host.log", dir);
+    FILE *fp = _wfopen(path, L"a+, ccs=UTF-8");
+    if (fp) {
+        fwprintf(fp, L"%ls\n", msg);
+        fclose(fp);
+    }
+}
 
 static int file_exists_w(const wchar_t *p) {
     DWORD a = GetFileAttributesW(p);
@@ -69,25 +89,39 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     SetEnvironmentVariableW(L"CINECUT_HOST_BINARY", full_exe);
     SetEnvironmentVariableW(L"CINECUT_BUNDLE_RESOURCES", internal_dir);
 
-    // Prepend python_embed & DLLs to PATH so bundled VC++/Python/WebView2 DLLs always resolve cleanly
+    OleInitialize(NULL);
+
+    // Prepend python_embed, DLLs, and bundled native extension DLLs to PATH cleanly
     wchar_t embed_dir[MAX_PATH];
     _snwprintf(embed_dir, MAX_PATH, L"%ls\\python_embed", internal_dir);
-    wchar_t path_prefix[MAX_PATH * 3];
-    _snwprintf(path_prefix, MAX_PATH * 3, L"%ls;%ls\\DLLs", embed_dir, embed_dir);
+    wchar_t path_prefix[MAX_PATH * 6];
+    _snwprintf(
+        path_prefix,
+        MAX_PATH * 6,
+        L"%ls;%ls\\DLLs;%ls\\Lib\\site-packages\\torch\\lib;%ls\\Lib\\site-packages\\cv2;%ls\\Lib\\site-packages\\ctranslate2",
+        embed_dir, embed_dir, embed_dir, embed_dir, embed_dir
+    );
     prepend_env_w(L"PATH", path_prefix, L';');
 
-    // Run bundled python3XX.dll IN-PROCESS inside CineCut Studio.exe (Task Manager & OS dialogs always show "CineCut Studio", never "pythonw.exe")
+    // Run bundled python3XX.dll IN-PROCESS inside CineCut Studio.exe (keeps process identity branded),
+    // with resilient LoadLibraryExW + clean fallback to pythonw.exe and visible error diagnostics on failure.
     wchar_t py_dll[MAX_PATH];
     if (find_embed_py_dll(embed_dir, py_dll, MAX_PATH)) {
         SetDllDirectoryW(embed_dir);
         SetEnvironmentVariableW(L"PYTHONHOME", embed_dir);
-        wchar_t pp_prefix[MAX_PATH * 4];
+        wchar_t pp_prefix[MAX_PATH * 5];
         wchar_t cwd_buf[MAX_PATH] = L"";
         GetCurrentDirectoryW(MAX_PATH, cwd_buf);
-        _snwprintf(pp_prefix, MAX_PATH * 4, L"%ls;%ls;%ls\\Lib;%ls\\Lib\\site-packages", cwd_buf[0] ? cwd_buf : internal_dir, internal_dir, embed_dir, embed_dir);
+        _snwprintf(
+            pp_prefix,
+            MAX_PATH * 5,
+            L"%ls;%ls;%ls\\DLLs;%ls\\Lib;%ls\\Lib\\site-packages",
+            cwd_buf[0] ? cwd_buf : internal_dir, internal_dir, embed_dir, embed_dir, embed_dir
+        );
         prepend_env_w(L"PYTHONPATH", pp_prefix, L';');
 
-        HMODULE hPy = LoadLibraryW(py_dll);
+        HMODULE hPy = LoadLibraryExW(py_dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!hPy) hPy = LoadLibraryW(py_dll);
         if (hPy) {
             py_main_fn py_main = (py_main_fn)GetProcAddress(hPy, "Py_Main");
             if (py_main) {
@@ -103,9 +137,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
                     args[0] = full_exe;
                     args[1] = L"desktop_app\\launcher.py";
                     for (int i = 1; i < wargc; i++) args[i + 1] = wargv[i];
-                    return py_main(n, args);
+                    int rc = py_main(n, args);
+                    if (rc == 0) return 0;
+                    wchar_t logbuf[256];
+                    _snwprintf(logbuf, 256, L"In-process Py_Main returned rc=%d; attempting pythonw fallback.", rc);
+                    log_host_msg_w(logbuf);
                 }
+            } else {
+                log_host_msg_w(L"GetProcAddress(Py_Main) returned NULL; attempting pythonw fallback.");
             }
+        } else {
+            wchar_t logbuf[256];
+            _snwprintf(logbuf, 256, L"LoadLibraryExW(%ls) failed (WinError %lu); attempting pythonw fallback.", py_dll, GetLastError());
+            log_host_msg_w(logbuf);
         }
     }
 
@@ -160,11 +204,40 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR lpCmd, int nShow) {
     ZeroMemory(&pi, sizeof(pi));
 
     DWORD cflags = has_ready_env ? CREATE_NO_WINDOW : 0;
-    if (!CreateProcessW(NULL, py_cmd, NULL, NULL, FALSE, cflags, NULL, internal_dir, &si, &pi)) {
+    if (!CreateProcessW(NULL, py_cmd, NULL, NULL, FALSE, cflags, NULL, py_passthrough ? NULL : internal_dir, &si, &pi)) {
         wchar_t err_msg[512];
         _snwprintf(err_msg, 512, L"Failed to launch CineCut Studio runtime (WinError %lu).", GetLastError());
+        log_host_msg_w(err_msg);
         MessageBoxW(NULL, err_msg, L"CineCut Studio", MB_ICONERROR | MB_OK);
         return 1;
+    }
+    if (!py_passthrough) {
+        DWORD wr = WaitForSingleObject(pi.hProcess, 2500);
+        if (wr == WAIT_OBJECT_0) {
+            DWORD ec = 0;
+            GetExitCodeProcess(pi.hProcess, &ec);
+            if (ec != 0) {
+                wchar_t err_msg[768];
+                const wchar_t *hint = L"Check %LOCALAPPDATA%\\CineCut Studio\\logs for details.";
+                if (ec == 0xC0000135 || ec == 0xC0000142) {
+                    hint = L"A Windows system runtime DLL (Microsoft Visual C++ 2015-2022 x64 Redistributable or Windows Update UCRT) may be missing on this PC.";
+                } else if (ec == 0xC000001D) {
+                    hint = L"This PC's processor does not support an instruction required by a bundled native library (0xC000001D).";
+                }
+                _snwprintf(
+                    err_msg,
+                    768,
+                    L"CineCut Studio exited unexpectedly during startup (Code 0x%08lX).\n\n%ls",
+                    (unsigned long)ec,
+                    hint
+                );
+                log_host_msg_w(err_msg);
+                MessageBoxW(NULL, err_msg, L"CineCut Studio", MB_ICONERROR | MB_OK);
+                CloseHandle(pi.hProcess);
+                CloseHandle(pi.hThread);
+                return (int)ec;
+            }
+        }
     }
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);

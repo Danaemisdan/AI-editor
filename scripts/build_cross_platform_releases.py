@@ -176,7 +176,7 @@ def _build_windows_exe(out_exe: str) -> None:
     rc_dir = os.path.abspath("scripts")
     subprocess.run(["x86_64-w64-mingw32-windres", f"--include-dir={rc_dir}", "scripts/win_icon.rc", "-O", "coff", "-o", res_o], check=True)
     subprocess.run(
-        ["x86_64-w64-mingw32-gcc", "-O2", "-municode", "-mwindows", "scripts/win_launcher.c", res_o, "-o", out_exe],
+        ["x86_64-w64-mingw32-gcc", "-O2", "-Wall", "-municode", "-mwindows", "scripts/win_launcher.c", res_o, "-lole32", "-lshell32", "-luser32", "-o", out_exe],
         check=True,
     )
     if os.path.exists(res_o):
@@ -219,8 +219,8 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.4</string>
-  <key>CFBundleShortVersionString</key><string>1.0.4</string>
+  <key>CFBundleVersion</key><string>1.0.5</string>
+  <key>CFBundleShortVersionString</key><string>1.0.5</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -282,7 +282,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         if os.path.isfile(cfg_p):
             cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
             cfg_d["commit_sha"] = sha
-            cfg_d["version"] = "1.0.4"
+            cfg_d["version"] = "1.0.5"
             with open(cfg_p, "w", encoding="utf-8") as cfp:
                 _json.dump(cfg_d, cfp, indent=2)
     except Exception:

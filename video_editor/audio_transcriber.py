@@ -8,12 +8,11 @@ import os
 import subprocess
 import logging
 from typing import List, Dict, Any, Optional
-from faster_whisper import WhisperModel
 
 from .low_spec_optimizer import HardwareOptimizer
 
 logger = logging.getLogger(__name__)
-_WHISPER_MODEL_CACHE: Dict[tuple, WhisperModel] = {}
+_WHISPER_MODEL_CACHE: Dict[tuple, Any] = {}
 
 
 class AudioTranscriber:
@@ -42,6 +41,7 @@ class AudioTranscriber:
                     if snaps:
                         model_arg = os.path.join(cand, snaps[-1])
             logger.info(f"Loading faster-whisper '{model_arg}' (quantized: {self.compute_type}, threads: {self.cpu_threads})...")
+            from faster_whisper import WhisperModel
             self.model = WhisperModel(
                 model_arg,
                 device=device,
