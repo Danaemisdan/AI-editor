@@ -64,15 +64,7 @@ jobs:
           $ud = Join-Path $env:LOCALAPPDATA "CineCut Studio"
           $jStyle = Join-Path $ud "styles"
           if ((Test-Path $jStyle) -and ((Get-Item $jStyle -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "styles directory must not be a reparse point/junction" }
-          $udProbe = @"
-import os, sys
-out_p = os.path.abspath('win_ud_ok.txt')
-ud = os.path.expandvars(r'%LOCALAPPDATA%\CineCut Studio')
-os.chdir(ud)
-sys.path.insert(0, ud)
-import main, fleet_manager.server as s
-open(out_p, 'w').write('WIN_UD_BOOT_OK routes=' + str(len(s.app.routes)))
-"@
+          $udProbe = "import os, sys; out_p = os.path.abspath('win_ud_ok.txt'); ud = os.path.expandvars(r'%LOCALAPPDATA%\CineCut Studio'); os.chdir(ud); sys.path.insert(0, ud); import main, fleet_manager.server as s; open(out_p, 'w').write('WIN_UD_BOOT_OK routes=' + str(len(s.app.routes)))"
           Set-Content -Path "win_ud_probe.py" -Value $udProbe
           $pRaw = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "win_ud_probe.py"
           Remove-Item "win_ud_probe.py" -ErrorAction SilentlyContinue
