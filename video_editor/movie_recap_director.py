@@ -31,6 +31,7 @@ from video_editor.reframer import (
     _get_yunet_detector,
     _pick_best_detection,
 )
+from video_editor.runtime_paths import run_ffmpeg
 from video_editor.subtitle_generator import SubtitleGenerator
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,7 @@ def extract_subtitles_from_movie(
                 chosen_idx = sub_streams[0].get("index")
 
         if chosen_idx is not None:
-            subprocess.run(
+            run_ffmpeg(
                 ["ffmpeg", "-y", "-i", video_path, "-map", f"0:{chosen_idx}", out_srt_path],
                 capture_output=True, check=False,
             )
@@ -781,7 +782,7 @@ async def _tts_single_sentence_async(
 
 def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
     """Trims leading/trailing dead air cleanly so scene cuts snap tightly to narration."""
-    subprocess.run(
+    run_ffmpeg(
         [
             "ffmpeg", "-y", "-i", raw_mp3,
             "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.04,"
@@ -791,7 +792,7 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
         capture_output=True, check=False,
     )
     if not os.path.exists(clean_wav) or _ffprobe_duration(clean_wav) < 0.35:
-        subprocess.run(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "2", clean_wav], capture_output=True, check=False)
+        run_ffmpeg(["ffmpeg", "-y", "-i", raw_mp3, "-ar", "44100", "-ac", "2", clean_wav], capture_output=True, check=False)
     return _ffprobe_duration(clean_wav)
 
 
@@ -1228,9 +1229,9 @@ def _render_single_recap_clip(
     cpu_fallback = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p", "-threads", "0"]
 
     def _run_enc(cmd_base: list, cmd_tail: list) -> None:
-        r = subprocess.run([*cmd_base, *enc_args, *cmd_tail], capture_output=True)
+        r = run_ffmpeg([*cmd_base, *enc_args, *cmd_tail], capture_output=True)
         if r.returncode != 0:
-            subprocess.run([*cmd_base, *cpu_fallback, *cmd_tail], capture_output=True, check=True)
+            run_ffmpeg([*cmd_base, *cpu_fallback, *cmd_tail], capture_output=True, check=True)
 
     fg_h = 1152 if not beat.is_title_card else int(round(target_w * (src_h / float(max(1, src_w)))))
     fg_h = (fg_h // 2) * 2
@@ -1523,7 +1524,7 @@ def render_movie_recap_video(
             llm_director=llm_director,
             video_path=movie_video_path,
         )
-        subprocess.run(
+        run_ffmpeg(
             [
                 "ffmpeg", "-y", "-i", announcer_media_path,
                 "-vn", "-t", f"{total_vo_dur:.3f}",
@@ -1564,7 +1565,7 @@ def render_movie_recap_video(
             for i, b in enumerate(beats):
                 pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
                 slot_dur = b.audio_dur + 0.14
-                subprocess.run(
+                run_ffmpeg(
                     [
                         "ffmpeg", "-y", "-i", b.audio_path,
                         "-af", f"apad=whole_dur={slot_dur:.3f}",
@@ -1577,7 +1578,7 @@ def render_movie_recap_video(
                 if b.is_cliffhanger and b.cta_audio_path and b.cta_audio_dur > 0:
                     cta_pad = os.path.join(temp_dir, f"vo_cta_slot_{i:02d}.wav")
                     cta_slot_dur = b.cta_audio_dur + 0.45
-                    subprocess.run(
+                    run_ffmpeg(
                         [
                             "ffmpeg", "-y", "-i", b.cta_audio_path,
                             "-af", f"apad=whole_dur={cta_slot_dur:.3f}",
@@ -1588,7 +1589,7 @@ def render_movie_recap_video(
                     af.write(f"file '{os.path.abspath(cta_pad)}'\n")
                     padded_wavs.append(cta_pad)
 
-        subprocess.run(
+        run_ffmpeg(
             ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_audio_txt, "-c", "copy", master_vo_wav],
             capture_output=True, check=True,
         )
@@ -1627,7 +1628,7 @@ def render_movie_recap_video(
     stitched_vid = os.path.join(temp_dir, "stitched_no_sub.mp4")
     if progress_cb:
         progress_cb(82, "Stitching dynamic scene timeline & mixing thriller score...")
-    subprocess.run(
+    run_ffmpeg(
         ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", vid_concat_txt, "-c", "copy", stitched_vid],
         capture_output=True, check=True,
     )
@@ -1658,39 +1659,68 @@ def render_movie_recap_video(
         progress_cb(90, "Burning Telugu subtitles & mastering audio...")
 
     use_bgm = bool(music_track and music_track != "none" and os.path.exists(music_track) and bgm_volume > 0.005)
-    escaped_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+    stitched_abs = os.path.abspath(stitched_vid)
+    master_vo_abs = os.path.abspath(master_vo_wav)
+    final_abs = os.path.abspath(final_out)
+    music_abs = os.path.abspath(music_track) if use_bgm else ""
+    ass_name = os.path.basename(ass_path)
+    mux_dur = _ffprobe_duration(stitched_abs) or float(total_vo_dur or 0.0)
 
     v_fin_args = HardwareOptimizer.get_fast_h264_args(intermediate=False)
     if use_bgm:
         # Serious thriller BGM looped smoothly, ducked behind clear voiceover, fading out cleanly + burned ASS captions
-        fade_out_st = max(1.0, total_vo_dur - 1.5)
+        fade_out_st = max(1.0, (mux_dur or total_vo_dur) - 1.5)
         fc_mix = (
-            f"[0:v]ass='{escaped_ass}'[vout];"
+            f"[0:v]ass='{ass_name}'[vout];"
             f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11,volume=1.35[vo];"
             f"[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={bgm_volume:.3f},"
             f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm];"
             f"[vo][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
         )
         fin_prefix = [
-            "ffmpeg", "-y", "-i", stitched_vid, "-i", master_vo_wav,
-            "-stream_loop", "-1", "-i", music_track, "-filter_complex", fc_mix,
+            "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
+            "-stream_loop", "-1", "-i", music_abs, "-filter_complex", fc_mix,
             "-map", "[vout]", "-map", "[aout]",
         ]
     else:
         fin_prefix = [
-            "ffmpeg", "-y", "-i", stitched_vid, "-i", master_vo_wav,
-            "-vf", f"ass='{escaped_ass}'", "-af", "dynaudnorm=f=150:g=11,volume=1.3",
+            "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
+            "-vf", f"ass='{ass_name}'", "-af", "dynaudnorm=f=150:g=11,volume=1.3",
             "-map", "0:v:0", "-map", "1:a:0",
         ]
-    fin_tail = ["-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", final_out]
-    res_fin = subprocess.run([*fin_prefix, *v_fin_args, *fin_tail], capture_output=True, text=True, check=False)
+    fin_tail = ["-c:a", "aac", "-b:a", "192k"]
+    if mux_dur > 0.5:
+        fin_tail.extend(["-t", f"{mux_dur + 0.10:.3f}"])
+    fin_tail.extend(["-shortest", "-movflags", "+faststart", final_abs])
+
+    res_fin = run_ffmpeg([*fin_prefix, *v_fin_args, *fin_tail], capture_output=True, text=True, cwd=temp_dir, check=False)
     if res_fin.returncode != 0:
-        res_fin = subprocess.run(
+        res_fin = run_ffmpeg(
             [*fin_prefix, "-c:v", "libx264", "-preset", eff_preset, "-crf", eff_crf, "-pix_fmt", "yuv420p", "-threads", "0", *fin_tail],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, cwd=temp_dir, check=False,
         )
     if res_fin.returncode != 0:
-        raise RuntimeError(f"Final recap mux failed: {res_fin.stderr[-500:]}")
+        # Resilient CPU fallback without BGM amix or complex audio filter in case BGM/libass hit an edge case
+        res_fin = run_ffmpeg(
+            [
+                "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
+                "-vf", f"ass='{ass_name}'", "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", eff_crf, "-pix_fmt", "yuv420p", "-threads", "0",
+                *fin_tail,
+            ],
+            capture_output=True, text=True, cwd=temp_dir, check=False,
+        )
+    if res_fin.returncode != 0:
+        res_fin = run_ffmpeg(
+            [
+                "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", final_abs,
+            ],
+            capture_output=True, text=True, cwd=temp_dir, check=False,
+        )
+    if res_fin.returncode != 0:
+        raise RuntimeError(f"Final recap mux failed: {(res_fin.stderr or '')[-500:]}")
 
     final_dur = _ffprobe_duration(final_out)
     elapsed = round(time.time() - t0_wall, 1)

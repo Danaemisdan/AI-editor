@@ -22,6 +22,7 @@ import numpy as np
 from .background_remover import composite_person_over_background
 from .multi_clip_composer import MultiClipComposer
 from .reframer import build_reframe_filter
+from .runtime_paths import run_ffmpeg
 from .title_credits_renderer import render_end_credits_mp4, render_title_card_mp4
 from .troll_library import match_troll_for_beat, resolve_troll_video_path
 
@@ -342,7 +343,7 @@ def acquire_movie_footage(
     if downloaded.lower().endswith(".mp4") and src_dur > 240.0:
         # Fast stream copy for full movies (>4 min) so 2-hour features finish in ~2s instead of re-encoding
         try:
-            subprocess.run(
+            run_ffmpeg(
                 ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", downloaded, "-c", "copy", "-movflags", "+faststart", cached_mp4],
                 check=True,
             )
@@ -351,7 +352,7 @@ def acquire_movie_footage(
             remux_ok = False
 
     if not remux_ok:
-        subprocess.run(
+        run_ffmpeg(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-i", downloaded,
@@ -426,7 +427,7 @@ def _detect_letterbox_crop(video_path: str, probe_t: float = 1.0) -> Optional[Di
             return None
         dur = tot / max(1.0, fps)
         t_pos = min(max(0.2, probe_t), max(0.2, dur * 0.4))
-        out = subprocess.run(
+        out = run_ffmpeg(
             ["ffmpeg", "-y", "-ss", f"{t_pos:.2f}", "-t", "1.2", "-i", video_path, "-vf", "cropdetect=24:16:0", "-f", "null", "-"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
@@ -1162,7 +1163,7 @@ def render_movie_review_short(
         def trim_review(s_t: float, e_t: float, out_p: str) -> str:
             dur_tr = max(0.5, e_t - s_t)
             fade_out_st = max(0.08, dur_tr - 0.06)
-            subprocess.run(
+            run_ffmpeg(
                 [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-ss", f"{s_t:.2f}", "-t", f"{dur_tr:.2f}",
@@ -1246,7 +1247,7 @@ def render_movie_review_short(
                 tr_hk = os.path.join(temp_dir, f"temp_{run_tag}_hook_tr.mp4")
                 comp_hk = os.path.join(temp_dir, f"temp_{run_tag}_hook_comp.mp4")
                 hk_vf = _build_cinema_vf_expr(tw, th, h_fx, trailer_crop)
-                subprocess.run(
+                run_ffmpeg(
                     [
                         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                         "-ss", f"{h_shot['start']:.2f}", "-t", f"{h_dur:.2f}",
@@ -1257,7 +1258,7 @@ def render_movie_review_short(
                     ],
                     check=True,
                 )
-                subprocess.run(
+                run_ffmpeg(
                     [
                         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                         "-i", tr_hk, "-i", raw_hook,
@@ -1390,7 +1391,7 @@ def render_movie_review_short(
                                 f"[0:v]{(trailer_crop['expr'] + ',') if trailer_crop else ''}scale={tw}:{th}:force_original_aspect_ratio=increase,"
                                 f"crop={tw}:{th}:x='max(0,min(iw-ow,iw*{focus_x:.3f}-ow/2))':y='(ih-oh)/2',setsar=1,fps=30"
                             )
-                            subprocess.run(
+                            run_ffmpeg(
                                 [
                                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                                     "-ss", f"{sh['start']:.2f}", "-t", f"{sub_d + xf_pad:.2f}",
@@ -1424,7 +1425,7 @@ def render_movie_review_short(
                                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p",
                                 tr_seg,
                             ])
-                            res_xf = subprocess.run(cmd_xf, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            res_xf = run_ffmpeg(cmd_xf, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                             if res_xf.returncode != 0:
                                 tr_seg = sub_files[0]
                             else:
@@ -1451,7 +1452,7 @@ def render_movie_review_short(
                                 mode = "trailer_cutaway"
 
                         if mode == "trailer_cutaway":
-                            subprocess.run(
+                            run_ffmpeg(
                                 [
                                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                                     "-i", tr_seg, "-i", rev_seg,
@@ -1503,7 +1504,7 @@ def render_movie_review_short(
                                     "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                                     troll_cut,
                                 ]
-                                subprocess.run(cmd_troll, check=True)
+                                run_ffmpeg(cmd_troll, check=True)
                                 temps_to_clean.append(troll_cut)
                                 troll_sfx_cues.append({"id": troll.get("sfx") or "vine_boom", "time": round(running_time, 2), "gain": 0.25})
                                 timeline_pieces.append((troll_cut, {"reframe_mode": "center_crop", "zoom_level": 1.0, "already_normalized": True, "transition_out": {"type": "cut", "duration": 0.0}}))
@@ -1537,7 +1538,7 @@ def render_movie_review_short(
         # Enforce crisp hard ceiling <= target_cap
         if _ffprobe_duration(assembled, running_time) > target_cap:
             capped = os.path.join(temp_dir, f"temp_{run_tag}_cap.mp4")
-            subprocess.run(
+            run_ffmpeg(
                 [
                     "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                     "-i", assembled, "-t", f"{max(10.0, target_cap - 0.2):.1f}",

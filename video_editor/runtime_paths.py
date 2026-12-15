@@ -66,6 +66,26 @@ def ffprobe_exe() -> str:
     return shutil.which("ffprobe") or ""
 
 
+def run_ffmpeg(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:
+    """
+    Runs FFmpeg reliably across Windows/macOS/Linux without console/Ctrl signal 15 crashes:
+    always passes `-nostdin`, `stdin=DEVNULL`, Windows `CREATE_NO_WINDOW`, and UTF-8 decoding.
+    """
+    args = list(cmd)
+    if args and os.path.basename(args[0]).lower() in ("ffmpeg", "ffmpeg.exe"):
+        args[0] = ffmpeg_exe()
+    if "-nostdin" not in args:
+        args.insert(1, "-nostdin")
+    if "stdin" not in kwargs:
+        kwargs["stdin"] = subprocess.DEVNULL
+    if sys.platform.startswith("win") and "creationflags" not in kwargs:
+        kwargs["creationflags"] = 0x08000000
+    if kwargs.get("text"):
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "replace")
+    return subprocess.run(args, **kwargs)
+
+
 def _parse_ffmpeg_stderr(stderr_txt: str) -> Dict[str, Any]:
     dur = 0.0
     m_dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_txt or "")

@@ -12,6 +12,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Tuple, Dict, Any, Optional
 from video_editor.reframer import build_reframe_filter, detect_subject_target_x, detect_subject_trajectory
+from video_editor.runtime_paths import run_ffmpeg
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ class MultiClipComposer:
                 output_clip
             ])
 
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = run_ffmpeg(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if res.returncode != 0:
             logger.error(f"Failed to normalize clip {input_clip}: {res.stderr.decode('utf-8', errors='ignore')}")
             raise RuntimeError(f"Clip normalization failed: {input_clip}")
@@ -211,7 +212,7 @@ class MultiClipComposer:
                     "-c", "copy",
                     output_stitched_path,
                 ]
-                res_c = subprocess.run(cmd_c, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                res_c = run_ffmpeg(cmd_c, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 if res_c.returncode != 0:
                     # Fallback safe re-encode concat if stream timebases or profiles ever differ slightly
                     logger.warning("Fast concat copy retry with encode: %s", res_c.stderr.decode("utf-8", errors="ignore")[:240])
@@ -223,7 +224,7 @@ class MultiClipComposer:
                         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                         output_stitched_path,
                     ]
-                    res_e = subprocess.run(cmd_e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    res_e = run_ffmpeg(cmd_e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     if res_e.returncode != 0:
                         logger.error(f"Concat encode failed: {res_e.stderr.decode('utf-8', errors='ignore')}")
                         raise RuntimeError("Failed to stitch clips with concat demuxer")
@@ -286,7 +287,7 @@ class MultiClipComposer:
                 output_stitched_path
             ])
 
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            res = run_ffmpeg(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if res.returncode != 0:
                 logger.warning(f"Xfade transition stitching failed; falling back to fast concat: {res.stderr.decode('utf-8', errors='ignore')[:240]}")
                 return _run_fast_concat()
