@@ -1042,15 +1042,26 @@ def get_template_studio_html() -> str:
       let licInfo = null;
       try {
         const fp = await getClientFingerprint();
-        const res = await fetch('/api/license/status', { headers: { 'X-Device-Fingerprint': fp } });
-        const data = await res.json();
-        licensed = Boolean(data.licensed);
-        licInfo = data;
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+        try {
+          const res = await fetch('/api/license/status', {
+            headers: { 'X-Device-Fingerprint': fp },
+            signal: ctrl ? ctrl.signal : undefined
+          });
+          const data = await res.json();
+          licensed = Boolean(data.licensed);
+          licInfo = data;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
       } catch (_) {}
-
-      const elapsed = Date.now() - started;
-      if (elapsed < 750) await new Promise(r => setTimeout(r, 750 - elapsed));
-      document.getElementById('splashOverlay').style.display = 'none';
+      finally {
+        const elapsed = Date.now() - started;
+        if (elapsed < 750) await new Promise(r => setTimeout(r, 750 - elapsed));
+        const splashEl = document.getElementById('splashOverlay');
+        if (splashEl) splashEl.style.display = 'none';
+      }
 
       if (licensed) {
         await enterStudio(licInfo);
@@ -1304,6 +1315,7 @@ def get_template_studio_html() -> str:
         const grid = document.getElementById('savedWorksGrid');
         if (!grid) return;
         const works = data.works || [];
+        window._savedWorksList = works;
         if (!works.length) {
           grid.innerHTML = `<div class="card" style="grid-column:1/-1; color:var(--muted); font-size:13px;">No saved renders yet. Your exported videos will automatically appear here and inside <code>${data.export_dir || 'Downloads/CineCut Studio'}</code>.</div>`;
           return;
@@ -1320,13 +1332,25 @@ def get_template_studio_html() -> str:
               Saved at: ${w.saved_path}
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="saveOutputToPC('${(w.filename || '').replace(/'/g, "\\'")}', '${(w.download_url || '').replace(/'/g, "\\'")}', true, 'savedMsg_${idx}')">Save Copy As...</button>
-              <button type="button" class="btn btn-sm" onclick="openSavedFolder('${(w.saved_path || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${(w.filename || '').replace(/'/g, "\\'")}')">Open Folder</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveWorkByIdx(${idx}, true)">Save Copy As...</button>
+              <button type="button" class="btn btn-sm" onclick="openWorkByIdx(${idx})">Open Folder</button>
             </div>
             <div id="savedMsg_${idx}" style="font-size:11.5px; color:var(--green);"></div>
           </div>
         `).join('');
       } catch (_) {}
+    }
+
+    function saveWorkByIdx(idx, chooseFolder) {
+      const w = (window._savedWorksList || [])[idx];
+      if (!w) return;
+      saveOutputToPC(w.filename || '', w.download_url || '', !!chooseFolder, 'savedMsg_' + idx);
+    }
+
+    function openWorkByIdx(idx) {
+      const w = (window._savedWorksList || [])[idx];
+      if (!w) return;
+      openSavedFolder(w.saved_path || '', w.filename || '');
     }
 
     async function changeExportFolder() {
@@ -1968,12 +1992,10 @@ def get_template_studio_html() -> str:
     function renderOutputs(job) {
       const box = document.getElementById('outputsBox');
       const vars = job.variations || [];
+      window._lastRenderedVars = vars;
       box.innerHTML = vars.map((v, i) => {
         const vidId = `outVid_${job.job_id || 'x'}_${i}`;
         if (v.status === 'completed') {
-          const safeFile = (v.output_video || '').replace(/'/g, "\\'");
-          const safeUrl = (v.download_url || '').replace(/'/g, "\\'");
-          const safePath = (v.saved_path || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
           const savedNotice = v.saved_path
             ? `<div style="font-size:11.5px; color:var(--green); background:var(--surface); border:1px solid var(--border); padding:7px 9px; border-radius:6px; margin-bottom:8px; word-break:break-all; font-family:monospace;">Saved to: ${v.saved_path}</div>`
             : '';
@@ -1989,9 +2011,9 @@ def get_template_studio_html() -> str:
               </div>
               ${savedNotice}
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-primary btn-sm" onclick="saveOutputToPC('${safeFile}', '${safeUrl}', false, 'dlStatus_${i}')">Download MP4</button>
-                <button type="button" class="btn btn-sm" onclick="saveOutputToPC('${safeFile}', '${safeUrl}', true, 'dlStatus_${i}')">Save As...</button>
-                <button type="button" class="btn btn-sm" onclick="openSavedFolder('${safePath}', '${safeFile}')">Open Folder</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveRenderedByIdx(${i}, false)">Download MP4</button>
+                <button type="button" class="btn btn-sm" onclick="saveRenderedByIdx(${i}, true)">Save As...</button>
+                <button type="button" class="btn btn-sm" onclick="openRenderedByIdx(${i})">Open Folder</button>
               </div>
               <div id="dlStatus_${i}" style="font-size:11.5px; color:var(--green); margin-top:6px;"></div>
             </div>
@@ -2003,6 +2025,18 @@ def get_template_studio_html() -> str:
         return `<div class="out-card" style="color:var(--red);">Render Failed: ${v.error || job.error || 'Unknown error'}</div>`;
       }).join('');
       loadSavedWorks();
+    }
+
+    function saveRenderedByIdx(i, chooseFolder) {
+      const v = (window._lastRenderedVars || [])[i];
+      if (!v) return;
+      saveOutputToPC(v.output_video || '', v.download_url || '', !!chooseFolder, 'dlStatus_' + i);
+    }
+
+    function openRenderedByIdx(i) {
+      const v = (window._lastRenderedVars || [])[i];
+      if (!v) return;
+      openSavedFolder(v.saved_path || '', v.output_video || '');
     }
 
     bootWithSplash();

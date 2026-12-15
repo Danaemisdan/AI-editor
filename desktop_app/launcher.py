@@ -34,6 +34,37 @@ def _user_data_dir() -> str:
     return os.path.join(base, "CineCut Studio")
 
 
+def _notify_crash_dialog(msg: str) -> None:
+    try:
+        if sys.platform == "darwin":
+            safe = msg.replace('"', "'")[:280]
+            subprocess.Popen(["osascript", "-e", f'display alert "CineCut Studio" message "{safe}" as critical'])
+        elif sys.platform.startswith("win"):
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg[:400], "CineCut Studio", 0x10)
+    except Exception:
+        pass
+
+
+def _redirect_early_streams() -> None:
+    """Under Windows pythonw.exe / GUI host, sys.stdout/stderr may be None before ROOT is ready."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        early_logs = os.path.join(_user_data_dir(), "logs")
+        os.makedirs(early_logs, exist_ok=True)
+        _boot_fp = open(os.path.join(early_logs, "launcher_boot.log"), "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _boot_fp
+        if sys.stderr is None:
+            sys.stderr = _boot_fp
+    except OSError:
+        pass
+
+
+_redirect_early_streams()
+
+
 def _dir_is_writable(path: str) -> bool:
     try:
         probe = os.path.join(path, ".cc_wtest")
@@ -79,13 +110,21 @@ def _find_bundle_resources(ud: str) -> str:
     return ""
 
 
+def _remove_broken_reparse_or_link(dst: str) -> None:
+    try:
+        if os.path.islink(dst):
+            if not os.path.exists(dst):
+                os.unlink(dst)
+            return
+        if sys.platform.startswith("win") and os.path.lexists(dst) and not os.path.exists(dst):
+            subprocess.run(["cmd", "/c", "rmdir", dst], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+    except OSError:
+        pass
+
+
 def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
     if not src or not os.path.exists(src):
-        if os.path.islink(dst) and not os.path.exists(dst):
-            try:
-                os.unlink(dst)
-            except OSError:
-                pass
+        _remove_broken_reparse_or_link(dst)
         return
     if os.path.islink(dst):
         try:
@@ -93,6 +132,17 @@ def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
                 os.unlink(dst)
         except OSError:
             pass
+    elif sys.platform.startswith("win") and os.path.lexists(dst):
+        # Clean broken NTFS junction left over from an uninstalled/moved version
+        if not os.path.exists(dst):
+            _remove_broken_reparse_or_link(dst)
+        else:
+            try:
+                st = os.lstat(dst)
+                if getattr(st, "st_reparse_tag", 0):
+                    subprocess.run(["cmd", "/c", "rmdir", dst], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+            except OSError:
+                pass
     if not os.path.exists(dst):
         try:
             if sys.platform.startswith("win"):
@@ -105,7 +155,10 @@ def _link_or_copy_dir(src: str, dst: str, copy_fallback: bool = True) -> None:
                 os.symlink(src, dst)
         except OSError:
             if copy_fallback:
-                shutil.copytree(src, dst, dirs_exist_ok=True)
+                try:
+                    shutil.copytree(src, dst, dirs_exist_ok=True)
+                except OSError:
+                    pass
 
 
 def _prepare_writable_workspace() -> str:
@@ -179,17 +232,38 @@ def _prepare_writable_workspace() -> str:
     if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
         return ud
 
-    # Seed lightweight runtime files into writable dir on first run (or if missing)
+    # Seed runtime files into writable dir on first run, OR refresh when installer version is newer than cached workspace
+    b_ver = ""
+    u_ver = ""
+    try:
+        b_cfg_p = os.path.join(BUNDLE_ROOT, "desktop_app", "config.json")
+        u_cfg_p = os.path.join(ud, "desktop_app", "config.json")
+        if os.path.isfile(b_cfg_p):
+            b_ver = str(json.load(open(b_cfg_p, "r", encoding="utf-8")).get("version") or "")
+        if os.path.isfile(u_cfg_p):
+            u_ver = str(json.load(open(u_cfg_p, "r", encoding="utf-8")).get("version") or "")
+    except Exception:
+        pass
+    def _vtuple(v: str):
+        return tuple(int(p) for p in re.findall(r"\d+", v or "0")[:4])
+    installer_upgraded = bool(b_ver and (not u_ver or _vtuple(b_ver) > _vtuple(u_ver)))
+
     for frel in ("engine_core.bin", "boot_vault.py", "main.py", "config.yaml", "requirements.txt"):
         s = os.path.join(BUNDLE_ROOT, frel)
         d = os.path.join(ud, frel)
-        if os.path.isfile(s) and not os.path.exists(d):
-            shutil.copy2(s, d)
+        if os.path.isfile(s) and (installer_upgraded or not os.path.exists(d)):
+            try:
+                shutil.copy2(s, d)
+            except OSError:
+                pass
     for df in ("config.json", "launcher.py", "splash.html", "hardware_id.js", "main.js", "package.json"):
         s = os.path.join(BUNDLE_ROOT, "desktop_app", df)
         d = os.path.join(ud, "desktop_app", df)
-        if os.path.isfile(s) and not os.path.exists(d):
-            shutil.copy2(s, d)
+        if os.path.isfile(s) and (installer_upgraded or not os.path.exists(d)):
+            try:
+                shutil.copy2(s, d)
+            except OSError:
+                pass
     stale_pyc = os.path.join(ud, "boot_vault.pyc")
     if os.path.exists(os.path.join(ud, "boot_vault.py")) and os.path.exists(stale_pyc):
         try:
@@ -217,18 +291,6 @@ def _init_root_safe() -> str:
 
 
 ROOT = _init_root_safe()
-
-# Under Windows pythonw.exe, sys.stdout/sys.stderr are None and crash libraries that write/flush streams
-if sys.stdout is None or sys.stderr is None:
-    try:
-        os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
-        _boot_fp = open(os.path.join(ROOT, "logs", "launcher_boot.log"), "a", encoding="utf-8", buffering=1)
-        if sys.stdout is None:
-            sys.stdout = _boot_fp
-        if sys.stderr is None:
-            sys.stderr = _boot_fp
-    except OSError:
-        pass
 
 
 def get_machine_fingerprint() -> dict:
@@ -329,6 +391,8 @@ def ensure_deps() -> str:
 
     if "python_embed" in os.path.abspath(py_exe).lower():
         return py_exe
+    if os.path.isdir(os.path.join(BUNDLE_ROOT, "python_embed")):
+        return host_bin if (host_bin and os.path.isfile(host_bin)) else py_exe
 
     if not os.path.exists(venv_dir) and os.path.exists(req_file):
         try:
@@ -373,18 +437,6 @@ def wait_health(url: str, timeout: float = 120.0, proc: "subprocess.Popen | None
         except Exception:
             time.sleep(0.45)
     return False
-
-
-def _notify_crash_dialog(msg: str) -> None:
-    try:
-        if sys.platform == "darwin":
-            safe = msg.replace('"', "'")[:280]
-            subprocess.Popen(["osascript", "-e", f'display alert "CineCut Studio" message "{safe}" as critical'])
-        elif sys.platform.startswith("win"):
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(0, msg[:400], "CineCut Studio", 0x10)
-    except Exception:
-        pass
 
 
 def open_app_window(target_url: str) -> None:
