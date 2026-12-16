@@ -416,56 +416,234 @@ EMOTION_RELATIVES = {
 }
 
 
+TROLL_TYPE_EMOTION_MAP = {
+    "comedy_punch": {"laugh", "sarcasm", "relatable"},
+    "sarcasm_roast": {"cringe", "roast", "logic_fail", "sarcasm"},
+    "shock_twist": {"shocked", "mind_blown", "confusion"},
+    "mass_elevation": {"mass_hype", "wholesome"},
+    "sad_irony": {"boring", "sad_emotional", "disappointed"},
+}
+
+LANG_DISPLAY_NAMES = {
+    "te": "Telugu",
+    "hi": "Hindi",
+    "ta": "Tamil",
+    "ml": "Malayalam",
+    "kn": "Kannada",
+    "en": "English",
+}
+
+
+def build_troll_search_query(
+    query_hint: str = "",
+    celeb: str = "",
+    movie: str = "",
+    era: str = "",
+    situation: str = "",
+    troll_type: str = "",
+    language: str = "all",
+) -> str:
+    """Builds a crisp targeted YouTube meme/troll clip search query from structured criteria."""
+    parts: List[str] = []
+    if celeb.strip():
+        parts.append(celeb.strip())
+    if movie.strip():
+        parts.append(movie.strip())
+    if query_hint.strip():
+        parts.append(query_hint.strip())
+    elif situation.strip():
+        parts.append(situation.strip()[:70])
+    if era.strip() and era.strip().lower() not in ("any", "all"):
+        parts.append(era.strip())
+    if troll_type.strip() and troll_type.strip().lower() not in ("all", "any"):
+        t_clean = troll_type.replace("_", " ").strip()
+        parts.append(t_clean)
+    lang_k = str(language or "").strip().lower()[:2]
+    if lang_k in LANG_DISPLAY_NAMES:
+        parts.append(LANG_DISPLAY_NAMES[lang_k])
+    parts.append("comedy meme template green screen OR reaction clip")
+    return " ".join(p for p in parts if p)[:140].strip()
+
+
+def ensure_targeted_troll_clip(
+    query_hint: str = "",
+    emotion: str = "laugh",
+    language: str = "all",
+    celeb: str = "",
+    movie: str = "",
+    era: str = "",
+    situation: str = "",
+    troll_type: str = "",
+    duration_sec: float = 2.6,
+) -> Optional[Dict[str, Any]]:
+    """
+    Reuses an existing Troll Vault clip matching celeb/movie/era/dialogue/situation if present,
+    or downloads & caches a short targeted YouTube meme clip directly into `assets/trolls/`
+    without blocking or raising on offline environments.
+    """
+    raw_terms = " ".join(x for x in (query_hint, celeb, movie, situation) if x).strip().lower()
+    if not raw_terms:
+        return None
+    items = _ensure_registry()
+    lang_l = (language or "all").strip().lower()[:2] if language else "all"
+    era_l = (era or "").strip().lower()
+    celeb_l = (celeb or "").strip().lower()
+    movie_l = (movie or "").strip().lower()
+
+    for it in items:
+        if it.get("is_starter"):
+            continue
+        hay = " ".join([
+            str(it.get("title") or ""),
+            str(it.get("celeb") or ""),
+            str(it.get("movie") or ""),
+            str(it.get("era") or ""),
+            str(it.get("situation") or ""),
+            " ".join(str(t) for t in (it.get("tags") or [])),
+        ]).lower()
+        toks = [w for w in re.split(r"[\s,;|]+", raw_terms) if len(w) >= 3]
+        hits = sum(1 for w in toks if w in hay)
+        if celeb_l and celeb_l in hay:
+            hits += 2
+        if movie_l and movie_l in hay:
+            hits += 2
+        if era_l and era_l not in ("any", "all") and era_l in hay:
+            hits += 1
+        fn = str(it.get("filename") or "")
+        if hits >= max(2, min(3, len(toks))) and fn and os.path.exists(os.path.join(TROLLS_DIR, fn)):
+            return it
+
+    search_q = build_troll_search_query(
+        query_hint=query_hint,
+        celeb=celeb,
+        movie=movie,
+        era=era,
+        situation=situation,
+        troll_type=troll_type,
+        language=lang_l if lang_l != "au" else "all",
+    )
+    if not search_q:
+        return None
+    title_lbl = " · ".join(x.strip() for x in (celeb, movie, query_hint or situation) if x and x.strip())[:75] or "Targeted Meme"
+    tags = [w.lower() for w in re.split(r"[\s,;|]+", " ".join([celeb, movie, era, troll_type, query_hint, situation])) if len(w) >= 2]
+    if emotion:
+        tags.append(emotion.lower())
+    try:
+        entry = import_youtube_troll(
+            url_or_query=search_q,
+            title=title_lbl,
+            tags=list(dict.fromkeys(tags))[:16],
+            emotion=emotion or "laugh",
+            language=lang_l if lang_l not in ("", "auto", "au") else "all",
+            start_sec=0.0,
+            duration_sec=max(1.5, min(3.5, float(duration_sec or 2.6))),
+        )
+        items2 = _ensure_registry()
+        for row in items2:
+            if row.get("id") == entry.get("id"):
+                if celeb:
+                    row["celeb"] = celeb.strip()
+                if movie:
+                    row["movie"] = movie.strip()
+                if era and era.lower() not in ("any", "all"):
+                    row["era"] = era.strip()
+                if situation:
+                    row["situation"] = situation.strip()
+                if troll_type:
+                    row["troll_type"] = troll_type.strip()
+                _save_registry(items2)
+                return row
+        return entry
+    except Exception as exc:
+        logger.debug("Targeted troll scout fallback (%s): %s", search_q, exc)
+        return None
+
+
 def match_troll_for_beat(
     beat_text: str,
     emotion_hint: str = "",
     language: str = "all",
     used_ids: Optional[Set[str]] = None,
     troll_only: bool = False,
+    troll_prefs: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Finds the best-fitting meme or troll reaction clip for a spoken beat.
-    When troll_only=True, strictly favors troll/critique clips (cringe/boring/logic_fail)
-    and suppresses wholesome/hype elevation clips. When troll_only=False, matches across
-    all emotions (wholesome, mind_blown, laugh, sarcasm, sad_emotional, mass_hype, or roast).
+    Supports targeted filtering/boosting by `troll_type`, `troll_era`, `troll_celeb`,
+    `troll_movie`, `troll_situation`, and `troll_language`, while avoiding repeats.
     """
     items = _ensure_registry()
     if not items:
         return None
     used = used_ids or set()
+    prefs = troll_prefs or {}
     text_l = (beat_text or "").lower()
     hint_l = (emotion_hint or "").lower()
-    lang_l = (language or "all").lower()
+    pref_lang = str(prefs.get("troll_language") or "").strip().lower()
+    eff_lang_raw = pref_lang if (pref_lang and pref_lang not in ("auto", "default")) else str(language or "all")
+    lang_l = eff_lang_raw.strip().lower()[:2] if eff_lang_raw not in ("all", "") else "all"
     related_hints = EMOTION_RELATIVES.get(hint_l, set())
+
+    pref_type = str(prefs.get("troll_type") or "").strip().lower()
+    pref_era = str(prefs.get("troll_era") or "").strip().lower()
+    pref_celeb = str(prefs.get("troll_celeb") or "").strip().lower()
+    pref_movie = str(prefs.get("troll_movie") or "").strip().lower()
+    pref_sit = str(prefs.get("troll_situation") or prefs.get("custom_query") or "").strip().lower()
+    type_emos = TROLL_TYPE_EMOTION_MAP.get(pref_type, set())
+
+    pref_tokens = [
+        tok for tok in re.split(r"[\s,;|/]+", " ".join([pref_celeb, pref_movie, pref_sit, pref_era]))
+        if len(tok) >= 3 and tok not in ("any", "all")
+    ]
 
     best_score = -10.0
     best_item = None
     for it in items:
         score = 0.0
-        # Prefer custom / downloaded meme clips over builtin fallback stingers
         if not it.get("is_starter", False):
             score += 6.0
-        # Strongly avoid repeating the exact same clip inside one short until all unused clips are exhausted
         if it.get("id") in used:
             score -= 35.0
-        # Language bonus / strict cross-language separation
         it_lang = str(it.get("language", "all")).lower()
-        if it_lang == lang_l and lang_l != "all":
-            score += 3.5
+        if lang_l == "all":
+            score += 1.0
+        elif it_lang == lang_l:
+            score += 4.5
         elif it_lang == "all":
             score += 0.5
-        elif lang_l in ("te", "hi", "ta"):
+        elif lang_l in ("te", "hi", "ta", "ml", "kn"):
             score -= 12.0
 
         emo = str(it.get("emotion", "")).lower()
         if troll_only and emo not in TROLL_ROAST_EMOTIONS:
-            # Penalize purely positive/wholesome/hype memes when strictly in troll-only mode
             score -= 5.0 if emo in ("wholesome", "mass_hype") else 1.5
 
         if emo and (emo == hint_l or emo in hint_l):
             score += 7.5
         elif emo and emo in related_hints:
             score += 4.0
+
+        if type_emos and emo in type_emos:
+            score += 5.0
+
+        hay = " ".join([
+            str(it.get("title") or ""),
+            str(it.get("celeb") or ""),
+            str(it.get("movie") or ""),
+            str(it.get("era") or ""),
+            str(it.get("situation") or ""),
+            " ".join(str(t) for t in (it.get("tags") or [])),
+        ]).lower()
+
+        if pref_celeb and pref_celeb in hay:
+            score += 12.0
+        if pref_movie and pref_movie in hay:
+            score += 10.0
+        if pref_era and pref_era not in ("any", "all") and pref_era in hay:
+            score += 6.0
+        for ptok in pref_tokens:
+            if ptok in hay:
+                score += 4.5
 
         for tag in (it.get("tags") or []):
             t_l = str(tag).lower()

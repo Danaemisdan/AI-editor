@@ -178,10 +178,22 @@ def get_template_studio_html() -> str:
       max-height: 190px; overflow-y: auto; margin-bottom: 16px;
     }
     .clip-chip {
-      border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg);
+      position: relative;
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 26px 10px 10px; background: var(--bg);
       color: var(--text); cursor: pointer; text-align: left; font-family: inherit;
     }
     .clip-chip.selected { border-color: var(--text); background: var(--surface-2); }
+    .clip-del-btn {
+      position: absolute; top: 5px; right: 5px; width: 18px; height: 18px; border-radius: 4px;
+      border: none; background: transparent; color: var(--muted); font-size: 13px; line-height: 1;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .clip-del-btn:hover { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .troll-cue-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+      font-size: 11.5px; margin-top: 6px;
+    }
     .clip-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .clip-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
 
@@ -488,14 +500,16 @@ def get_template_studio_html() -> str:
                     <option value="te">Telugu (తెలుగు)</option>
                     <option value="hi">Hindi (हिन्दी)</option>
                     <option value="ta">Tamil (தமிழ்)</option>
+                    <option value="ml">Malayalam (മലയാളം)</option>
+                    <option value="kn">Kannada (ಕನ್ನಡ)</option>
                     <option value="en">English</option>
                   </select>
                 </div>
                 <div class="field" style="min-width:170px; flex:1.1;">
-                  <label for="recapLangMix">Telugu Words Style</label>
+                  <label for="recapLangMix" id="recapLangMixLabel">Language Words Style</label>
                   <select id="recapLangMix">
-                    <option value="natural_mix">Natural Mix (Telugu + English Words)</option>
-                    <option value="pure_native">Pure Telugu (No English Words)</option>
+                    <option value="natural_mix">Natural Mix (Native + English Words)</option>
+                    <option value="pure_native">Pure Native Script (No English Words)</option>
                   </select>
                 </div>
                 <div class="field" style="min-width:175px; flex:1.15;">
@@ -529,7 +543,7 @@ def get_template_studio_html() -> str:
               <div class="field">
                 <label for="recapNarratorMode">Voiceover / Narration Method</label>
                 <select id="recapNarratorMode" onchange="onNarratorModeChanged()">
-                  <option value="natural">Real Human Voices (6 Natural Telugu Voices)</option>
+                  <option value="natural">Real Human / Natural Voices (6 Profiles)</option>
                   <option value="ai_voiceover">AI Generated Voices (6 Crisp Studio Voices)</option>
                   <option value="teleprompter_captions" disabled>Teleprompter Captions Only (No AI Voice — Generate Script First)</option>
                   <option value="uploaded_announcer" disabled>Manual Narration Upload (Generate Script First)</option>
@@ -622,11 +636,11 @@ def get_template_studio_html() -> str:
             <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Review + Trolls Options</div>
             <div class="grid-2">
               <div class="field">
-                <label for="reviewNarratorMode">Announcer Source</label>
-                <select id="reviewNarratorMode">
+                <label for="reviewNarratorMode">Announcer / Voice Source</label>
+                <select id="reviewNarratorMode" onchange="onReviewNarratorChanged()">
                   <option value="uploaded_announcer">Use Uploaded Announcer Clip</option>
-                  <option value="natural">Natural Studio Reviewer Narration</option>
-                  <option value="ai_voiceover">AI Generated Reviewer Narration</option>
+                  <option value="natural">Real Human / Natural Voices (6 Profiles)</option>
+                  <option value="ai_voiceover">AI Generated Voices (6 Studio Voices)</option>
                 </select>
               </div>
               <div class="field">
@@ -652,6 +666,121 @@ def get_template_studio_html() -> str:
                 </select>
               </div>
             </div>
+
+            <!-- AI / Natural Voice Options inside Trolls Template -->
+            <div id="reviewVoiceRow" style="display:none; margin-top:12px; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+              <div class="grid-2">
+                <div class="field">
+                  <label for="reviewScriptLang">Review Language</label>
+                  <select id="reviewScriptLang" onchange="syncRecapScriptLang(this.value)">
+                    <option value="te">Telugu (తెలుగు)</option>
+                    <option value="hi">Hindi (हिन्दी)</option>
+                    <option value="ta">Tamil (தமிழ்)</option>
+                    <option value="ml">Malayalam (മലയാളം)</option>
+                    <option value="kn">Kannada (ಕನ್ನಡ)</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="reviewLangMix">Language Words Style</label>
+                  <select id="reviewLangMix">
+                    <option value="natural_mix">Natural Mix (Native + English Words)</option>
+                    <option value="pure_native">Pure Native Script (No English Words)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field" style="margin-top:10px;">
+                <label for="reviewVoiceId">Select Natural / AI Voice Profile</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <select id="reviewVoiceId" style="flex:1;"></select>
+                  <button type="button" class="btn btn-sm" id="btnPreviewReviewVoice" onclick="previewSelectedVoice('review')">Play Sample</button>
+                </div>
+                <audio id="reviewVoiceSampleAudio" controls style="display:none; width:100%; height:30px; margin-top:6px;"></audio>
+              </div>
+            </div>
+
+            <!-- Targeted Troll / Meme / Era / Celeb / Dialogue Director -->
+            <div id="trollPrefsBox" style="margin-top:12px; padding:11px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                <div style="font-size:12px; font-weight:600;">Targeted Trolls, Memes &amp; Exact Scene Placement</div>
+                <button type="button" class="btn btn-sm" id="btnScoutMeme" onclick="scoutTargetedMemeNow()">Find &amp; Cache Meme Clip</button>
+              </div>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="trollLanguage">Troll Language / Industry</label>
+                  <select id="trollLanguage">
+                    <option value="auto">Auto-Match Video Language</option>
+                    <option value="all">All Languages Mix</option>
+                    <option value="te">Telugu Memes (Tollywood)</option>
+                    <option value="hi">Hindi Memes (Bollywood)</option>
+                    <option value="ta">Tamil Memes (Kollywood)</option>
+                    <option value="ml">Malayalam Memes (Mollywood)</option>
+                    <option value="kn">Kannada Memes (Sandalwood)</option>
+                    <option value="en">English / Global Memes</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="trollType">Troll / Meme Type</label>
+                  <select id="trollType">
+                    <option value="all">Smart Situation Mix</option>
+                    <option value="comedy_punch">Comedy Punch &amp; Counters</option>
+                    <option value="sarcasm_roast">Sarcastic Roast &amp; Logic Fail</option>
+                    <option value="shock_twist">Shocked / Mind-Blown</option>
+                    <option value="mass_elevation">Mass Elevation &amp; Hype</option>
+                    <option value="sad_irony">Emotional / Boring Irony</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="trollEra">Era / Time Period</label>
+                  <select id="trollEra">
+                    <option value="any">Any Era (Classics + Viral)</option>
+                    <option value="90s">90s Vintage Comedy</option>
+                    <option value="2000s">2000s Golden Memes</option>
+                    <option value="2010s">2010s Meme Wave</option>
+                    <option value="2020s">2020s–Latest Viral Reels</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid-2" style="margin-top:10px;">
+                <div class="field">
+                  <label for="trollCeleb">Specific Celebrity / Comedian (Optional)</label>
+                  <input id="trollCeleb" class="input" type="text" list="celebPresets" placeholder="e.g. Brahmanandam, Vadivelu, Rajpal Yadav" />
+                  <datalist id="celebPresets">
+                    <option value="Brahmanandam"></option>
+                    <option value="Sunil"></option>
+                    <option value="Ali"></option>
+                    <option value="MS Narayana"></option>
+                    <option value="Venu Madhav"></option>
+                    <option value="Vadivelu"></option>
+                    <option value="Santhanam"></option>
+                    <option value="Yogi Babu"></option>
+                    <option value="Rajpal Yadav"></option>
+                    <option value="Paresh Rawal Baburao"></option>
+                    <option value="Johnny Lever"></option>
+                    <option value="Salim Kumar"></option>
+                    <option value="Suraj Venjaramoodu"></option>
+                    <option value="Sadhu Kokila"></option>
+                  </datalist>
+                </div>
+                <div class="field">
+                  <label for="trollMovie">Specific Meme Movie (Optional)</label>
+                  <input id="trollMovie" class="input" type="text" placeholder="e.g. Athadu, Khaleja, Hera Pheri, Friends" />
+                </div>
+              </div>
+              <div class="field" style="margin-top:10px;">
+                <label for="trollSituation">Specific Famous Dialogue / Situation / Overall Theme</label>
+                <input id="trollSituation" class="input" type="text" placeholder="e.g. When hero defies physics insert 'Enti sir idi' or Hera Pheri shocked meme" />
+              </div>
+              <div style="margin-top:10px; padding-top:9px; border-top:1px dashed var(--border);">
+                <div style="font-size:11.5px; color:var(--muted); margin-bottom:6px;">Pin Specific Troll At Exact Scene / Timestamp ("Add troll here")</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <input id="cueWhenInput" class="input" type="text" style="flex:0.85; min-width:130px; padding:7px 9px; font-size:12px;" placeholder="When / Time (e.g. 00:25 or villain lies)" />
+                  <input id="cueQueryInput" class="input" type="text" style="flex:1.4; min-width:180px; padding:7px 9px; font-size:12px;" placeholder="Specific meme / dialogue / celeb to insert here..." />
+                  <button type="button" class="btn btn-sm" onclick="addCustomTrollCue()">+ Add Troll Cue</button>
+                </div>
+                <div id="customTrollCuesList"></div>
+              </div>
+            </div>
           </div>
 
           <div id="step2ValidationHint" style="display:none; margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); color:#fca5a5; font-size:12px;"></div>
@@ -674,6 +803,8 @@ def get_template_studio_html() -> str:
                 <option value="te">Telugu</option>
                 <option value="hi">Hindi</option>
                 <option value="ta">Tamil</option>
+                <option value="ml">Malayalam</option>
+                <option value="kn">Kannada</option>
                 <option value="en">English</option>
                 <option value="auto">Auto-Detect Speech</option>
               </select>
@@ -972,6 +1103,10 @@ def get_template_studio_html() -> str:
       'hi|romanized': 'Is kahani ka climax miss mat karna!',
       'ta|native': 'இந்த கதையின் கடைசி திருப்பம் உங்களை அசத்தும்!',
       'ta|romanized': 'Indha kadhaiyin climax miss pannadheenga!',
+      'ml|native': 'ഈ കഥയുടെ അവസാന ട്വിസ്റ്റ് നിങ്ങളെ ഞെട്ടിക്കും!',
+      'ml|romanized': 'Ee kadhayude climax miss cheyyaruthu!',
+      'kn|native': 'ಈ ಕಥೆಯ ಕೊನೆಯ ತಿರುವು ನಿಮ್ಮನ್ನು ಅಚ್ಚರಿಗೊಳಿಸುತ್ತದೆ!',
+      'kn|romanized': 'Ee katheya climax miss madbedi!',
       'en|native': 'Wait for the turning point in this story.',
       'en|romanized': 'Wait for the turning point in this story.',
       'auto|native': 'Wait for what happens in the next scene!',
@@ -1806,9 +1941,11 @@ def get_template_studio_html() -> str:
     }
 
     async function loadClips() {
-      const res = await fetch('/api/editor/raw-files');
+      const res = await fetch('/api/studio/clips');
       const data = await res.json();
-      allClips = (data.files || []).filter(f => f.media_type === 'video' || f.media_type === 'audio' || (f.name || '').match(/\\.(mp4|mov|mkv|webm|avi|m4v|mp3|wav)$/i));
+      allClips = (data.files || []).filter(f => f.media_type === 'video' || f.media_type === 'audio' || (f.name || '').match(/\\.(mp4|mov|mkv|webm|avi|m4v|mp3|wav|m4a)$/i));
+      const validNames = new Set(allClips.map(f => f.name));
+      Array.from(selectedClips).forEach(n => { if (!validNames.has(n)) selectedClips.delete(n); });
       renderClips();
     }
 
@@ -1817,7 +1954,7 @@ def get_template_studio_html() -> str:
       const annSel = document.getElementById('recapAnnouncerClip');
       const prevAnn = annSel ? annSel.value : '';
       if (annSel) {
-        annSel.innerHTML = '<option value="">Auto-detect (2nd clip or audio track)</option>' +
+        annSel.innerHTML = '<option value="">Auto-detect (2nd clip, merged dub, or audio file)</option>' +
           allClips.map(f => `<option value="${f.name.replace(/"/g, '&quot;')}">${f.name} (${Math.round(f.duration || 0)}s)</option>`).join('');
         if (prevAnn && allClips.some(f => f.name === prevAnn)) annSel.value = prevAnn;
       }
@@ -1830,11 +1967,14 @@ def get_template_studio_html() -> str:
       box.style.display = 'grid';
       box.innerHTML = allClips.map(f => {
         const on = selectedClips.has(f.name);
+        const enc = encodeURIComponent(f.name);
+        const escHtml = f.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
         return `
-          <button type="button" class="clip-chip ${on ? 'selected' : ''}" onclick="toggleClip('${f.name.replace(/'/g, "\\\\'")}')">
-            <div class="clip-name">${f.name}</div>
+          <div class="clip-chip ${on ? 'selected' : ''}" onclick="toggleClip(decodeURIComponent('${enc}'))">
+            <button type="button" class="clip-del-btn" title="Remove clip" onclick="deleteSingleClip(decodeURIComponent('${enc}'), event)">&times;</button>
+            <div class="clip-name">${escHtml}</div>
             <div class="clip-meta">${Math.round(f.duration || 0)}s</div>
-          </button>
+          </div>
         `;
       }).join('');
     }
@@ -1847,7 +1987,36 @@ def get_template_studio_html() -> str:
       scheduleAutoPreview(true);
     }
 
-    function clearSelectedClips() { selectedClips.clear(); renderClips(); refreshStep2Gate(false); scheduleAutoPreview(true); }
+    async function deleteSingleClip(name, ev) {
+      if (ev) ev.stopPropagation();
+      selectedClips.delete(name);
+      allClips = allClips.filter(f => f.name !== name);
+      renderClips();
+      refreshStep2Gate(false);
+      try {
+        await fetch('/api/studio/clips/' + encodeURIComponent(name), { method: 'DELETE' });
+      } catch (_) {}
+      scheduleAutoPreview(true);
+    }
+
+    async function clearSelectedClips() {
+      const visibleNames = allClips.map(f => f.name);
+      selectedClips.clear();
+      allClips = [];
+      renderClips();
+      refreshStep2Gate(false);
+      try {
+        await fetch('/api/studio/clips/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ names: visibleNames })
+        });
+      } catch (_) {}
+      const img = document.getElementById('previewFrameImg');
+      if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
+      scheduleAutoPreview(true);
+      showToast('Clips cleared.');
+    }
 
     async function uploadClips(fileList) {
       if (!fileList || !fileList.length) return;
@@ -2003,21 +2172,128 @@ def get_template_studio_html() -> str:
       ]
     };
 
-    function populateVoiceDropdown() {
-      const modeEl = document.getElementById('recapNarratorMode');
-      const vWrap = document.getElementById('recapVoiceSelectWrap');
-      const vSel = document.getElementById('recapVoiceId');
-      if (!modeEl || !vSel || !vWrap) return;
-      const m = modeEl.value || 'natural';
-      if (m === 'natural' || m === 'ai_voiceover') {
-        vWrap.style.display = 'block';
-        const list = voiceCatalog[m] || voiceCatalog.natural;
-        const prev = vSel.value;
-        vSel.innerHTML = list.map(v => `<option value="${v.id}">${v.label}</option>`).join('');
-        if (list.some(v => v.id === prev)) vSel.value = prev;
-      } else {
-        vWrap.style.display = 'none';
+    let customTrollCues = [];
+
+    function renderCustomTrollCues() {
+      const list = document.getElementById('customTrollCuesList');
+      if (!list) return;
+      if (!customTrollCues.length) {
+        list.innerHTML = '';
+        return;
       }
+      list.innerHTML = customTrollCues.map((c, idx) => `
+        <div class="troll-cue-row">
+          <div><strong>At:</strong> ${(c.when || 'Auto Beat').replace(/</g, '&lt;')} &rarr; <strong>Meme:</strong> ${(c.query || '').replace(/</g, '&lt;')}</div>
+          <button type="button" class="btn btn-sm" style="padding:2px 7px;" onclick="removeCustomTrollCue(${idx})">&times;</button>
+        </div>
+      `).join('');
+    }
+
+    function addCustomTrollCue() {
+      const wEl = document.getElementById('cueWhenInput');
+      const qEl = document.getElementById('cueQueryInput');
+      const w = ((wEl && wEl.value) || '').trim();
+      const q = ((qEl && qEl.value) || '').trim();
+      if (!q && !w) {
+        showToast('Enter scene/timestamp or specific meme/dialogue first.');
+        return;
+      }
+      customTrollCues.push({ when: w || 'Best match beat', query: q || w, emotion: 'laugh' });
+      if (wEl) wEl.value = '';
+      if (qEl) qEl.value = '';
+      renderCustomTrollCues();
+      showToast('Added targeted troll cue!');
+    }
+
+    function removeCustomTrollCue(idx) {
+      customTrollCues.splice(idx, 1);
+      renderCustomTrollCues();
+    }
+
+    function collectTrollPrefs() {
+      const celeb = ((document.getElementById('trollCeleb') || {}).value || '').trim();
+      const movie = ((document.getElementById('trollMovie') || {}).value || '').trim();
+      const sit = ((document.getElementById('trollSituation') || {}).value || '').trim();
+      const era = ((document.getElementById('trollEra') || {}).value || 'any');
+      const tType = ((document.getElementById('trollType') || {}).value || 'all');
+      const tLang = ((document.getElementById('trollLanguage') || {}).value || 'auto');
+      return {
+        troll_language: tLang,
+        troll_type: tType,
+        troll_era: era,
+        troll_celeb: celeb,
+        troll_movie: movie,
+        troll_situation: sit,
+        custom_troll_cues: customTrollCues.slice(0, 8),
+      };
+    }
+
+    async function scoutTargetedMemeNow() {
+      const prefs = collectTrollPrefs();
+      const cueTxt = (customTrollCues[0] && customTrollCues[0].query) || '';
+      const q = prefs.troll_situation || cueTxt || prefs.troll_celeb || prefs.troll_movie;
+      if (!q) {
+        showToast('Enter a celebrity, movie, dialogue, or situation first.');
+        return;
+      }
+      const btn = document.getElementById('btnScoutMeme');
+      if (btn) { btn.disabled = true; btn.textContent = 'Finding Meme...'; }
+      try {
+        const res = await fetch('/api/studio/trolls/scout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: cueTxt || prefs.troll_situation,
+            celeb: prefs.troll_celeb,
+            movie: prefs.troll_movie,
+            era: prefs.troll_era,
+            situation: prefs.troll_situation,
+            troll_type: prefs.troll_type,
+            language: prefs.troll_language === 'auto' ? ((document.getElementById('reviewScriptLang') || {}).value || 'all') : prefs.troll_language,
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.troll) {
+          showToast('Cached meme ready: ' + (data.troll.title || 'Meme clip'));
+        } else {
+          showToast(data.detail || 'No matching meme clip found right now.');
+        }
+      } catch (err) {
+        showToast('Scout failed: ' + (err && err.message ? err.message : err));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Find & Cache Meme Clip'; }
+      }
+    }
+
+    function onReviewNarratorChanged() {
+      const sel = document.getElementById('reviewNarratorMode');
+      const vRow = document.getElementById('reviewVoiceRow');
+      const m = sel ? sel.value : 'uploaded_announcer';
+      if (vRow) vRow.style.display = (m === 'natural' || m === 'ai_voiceover') ? 'block' : 'none';
+      populateVoiceDropdown();
+      refreshStep2Gate(false);
+    }
+
+    function populateVoiceDropdown() {
+      [
+        { modeId: 'recapNarratorMode', wrapId: 'recapVoiceSelectWrap', selId: 'recapVoiceId' },
+        { modeId: 'reviewNarratorMode', wrapId: 'reviewVoiceRow', selId: 'reviewVoiceId' }
+      ].forEach(cfg => {
+        const modeEl = document.getElementById(cfg.modeId);
+        const vWrap = document.getElementById(cfg.wrapId);
+        const vSel = document.getElementById(cfg.selId);
+        if (!modeEl || !vSel || !vWrap) return;
+        const m = modeEl.value || 'natural';
+        if (m === 'natural' || m === 'ai_voiceover') {
+          vWrap.style.display = 'block';
+          const list = voiceCatalog[m] || voiceCatalog.natural;
+          const prev = vSel.value;
+          vSel.innerHTML = list.map(v => `<option value="${v.id}">${v.label}</option>`).join('');
+          if (list.some(v => v.id === prev)) vSel.value = prev;
+        } else {
+          vWrap.style.display = 'none';
+        }
+      });
     }
 
     function onNarratorModeChanged() {
@@ -2042,18 +2318,21 @@ def get_template_studio_html() -> str:
 
     function syncRecapScriptLang(val) {
       const cfgL = document.getElementById('cfgLanguage');
-      if (cfgL && val) {
-        cfgL.value = val;
-        renderInstantCaptionOverlay();
-      }
+      const recL = document.getElementById('recapScriptLang');
+      const revL = document.getElementById('reviewScriptLang');
+      if (cfgL && val && cfgL.value !== val) cfgL.value = val;
+      if (recL && val && val !== 'auto' && recL.value !== val) recL.value = val;
+      if (revL && val && val !== 'auto' && revL.value !== val) revL.value = val;
+      renderInstantCaptionOverlay();
     }
 
-    async function previewSelectedVoice() {
-      const mode = (document.getElementById('recapNarratorMode') || {}).value || 'natural';
-      const voiceId = (document.getElementById('recapVoiceId') || {}).value || '';
-      const lang = (document.getElementById('recapScriptLang') || document.getElementById('cfgLanguage') || {}).value || 'te';
-      const btn = document.getElementById('btnPreviewVoice');
-      const aud = document.getElementById('voiceSampleAudio');
+    async function previewSelectedVoice(panelKind) {
+      const isRev = (panelKind === 'review');
+      const mode = (document.getElementById(isRev ? 'reviewNarratorMode' : 'recapNarratorMode') || {}).value || 'natural';
+      const voiceId = (document.getElementById(isRev ? 'reviewVoiceId' : 'recapVoiceId') || {}).value || '';
+      const lang = (document.getElementById(isRev ? 'reviewScriptLang' : 'recapScriptLang') || document.getElementById('cfgLanguage') || {}).value || 'te';
+      const btn = document.getElementById(isRev ? 'btnPreviewReviewVoice' : 'btnPreviewVoice');
+      const aud = document.getElementById(isRev ? 'reviewVoiceSampleAudio' : 'voiceSampleAudio');
       if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
       try {
         const res = await fetch('/api/studio/voice-preview', {
@@ -2509,14 +2788,15 @@ def get_template_studio_html() -> str:
               music_track: document.getElementById('cfgAudio').value,
               target_duration: targetDurSec,
               narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
-              voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+              voice_id: (document.getElementById(isRecap ? 'recapVoiceId' : 'reviewVoiceId') || {}).value || '',
               script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
-              lang_mix: isRecap && document.getElementById('recapLangMix') ? document.getElementById('recapLangMix').value : 'natural_mix',
+              lang_mix: (document.getElementById(isRecap ? 'recapLangMix' : 'reviewLangMix') || {}).value || 'natural_mix',
               custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
               enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
               part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
               reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
               announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
+              troll_prefs: isRecap ? null : collectTrollPrefs(),
             },
             clips,
             variation_count: 1,
@@ -2526,10 +2806,12 @@ def get_template_studio_html() -> str:
             review_urls: links,
             announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
             announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
-            voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+            narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
+            voice_id: (document.getElementById(isRecap ? 'recapVoiceId' : 'reviewVoiceId') || {}).value || '',
             script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
-            lang_mix: isRecap && document.getElementById('recapLangMix') ? document.getElementById('recapLangMix').value : 'natural_mix',
+            lang_mix: (document.getElementById(isRecap ? 'recapLangMix' : 'reviewLangMix') || {}).value || 'natural_mix',
             custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
+            troll_prefs: isRecap ? null : collectTrollPrefs(),
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
             industry: document.getElementById('movieIndustryInput').value.trim(),

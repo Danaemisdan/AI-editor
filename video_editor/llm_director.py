@@ -352,6 +352,14 @@ class LLMDirector:
             if script_style == "romanized" or raw == "tanglish":
                 return "ta", "Write ALL hooks, captions, titles, and hashtags in crisp natural Tanglish (Tamil written in clean English/Latin script, e.g., 'Indha padam mass ah irukkum')."
             return "ta", "Write ALL hooks, captions, titles, and hashtags natively in natural Tamil script (தமிழ், e.g., 'இந்த படம் எப்படி இருக்கு பாருங்க'). Keep hashtags clean."
+        if raw in ("ml", "malayalam", "manglish"):
+            if script_style == "romanized" or raw == "manglish":
+                return "ml", "Write ALL hooks, captions, titles, and hashtags in crisp natural Manglish (Malayalam written in clean English/Latin script, e.g., 'Ee movie climax miss cheyyaruthu')."
+            return "ml", "Write ALL hooks, captions, titles, and hashtags natively in natural Malayalam script (മലയാളം, e.g., 'ഈ കഥയുടെ അവസാനം നിങ്ങളെ ഞെട്ടിക്കും'). Keep hashtags clean."
+        if raw in ("kn", "kannada", "kanglish"):
+            if script_style == "romanized" or raw == "kanglish":
+                return "kn", "Write ALL hooks, captions, titles, and hashtags in crisp natural Kanglish (Kannada written in clean English/Latin script, e.g., 'Ee kathe chivari twist miss madbedi')."
+            return "kn", "Write ALL hooks, captions, titles, and hashtags natively in natural Kannada script (ಕನ್ನಡ, e.g., 'ಈ ಕಥೆಯ ಕೊನೆಯ ತಿರುವು ನಿಮ್ಮನ್ನು ಅಚ್ಚರಿಗೊಳಿಸುತ್ತದೆ'). Keep hashtags clean."
         return "en", "Write ALL hooks, captions, titles, and hashtags in crisp, punchy English."
 
     @staticmethod
@@ -397,6 +405,34 @@ class LLMDirector:
                 "caption": "கடைசி நொடி வரை தவறாமல் பாருங்கள்.",
                 "lines": ["இந்த கதை உங்களை அசத்தும்", "ஒவ்வொரு காட்சியிலும் திருப்பம்", "கடைசி வரை பாருங்கள்", "நண்பர்களுடன் பகிருங்கள்"],
                 "hashtags": ["#tamil", "#tamilshorts", "#reels", "#shorts"],
+            }
+        if lang == "ml":
+            if script_style == "romanized":
+                return {
+                    "hook_text": "Ee kadha climax miss cheyyaruthu",
+                    "caption": "Avasanam vare kaanuka, njettikkum.",
+                    "lines": ["Ee kadha miss cheyyaruthu", "Ella scenelum oru twist", "Avasanam vare kaanuka", "Friendsinu share cheyyuka"],
+                    "hashtags": ["#malayalam", "#mollywood", "#reels", "#shorts"],
+                }
+            return {
+                "hook_text": "ഈ കഥയുടെ ക്ലൈമാക്സ് നഷ്ടമാക്കരുത്",
+                "caption": "അവസാനം വരെ കാണുക, ഞെട്ടിക്കുന്ന ട്വിസ്റ്റ്!",
+                "lines": ["ഈ കഥയുടെ അവസാനം കാണുക", "ഓരോ സീനിലും ട്വിസ്റ്റ്", "അവസാനം വരെ കാണുക", "കൂട്ടുകാർക്ക് ഷെയർ ചെയ്യുക"],
+                "hashtags": ["#malayalam", "#mollywood", "#reels", "#shorts"],
+            }
+        if lang == "kn":
+            if script_style == "romanized":
+                return {
+                    "hook_text": "Ee kathe climax miss madbedi",
+                    "caption": "Koneyavaregu nodi, shock agutte.",
+                    "lines": ["Ee kathe miss madbedi", "Prathi scene nalli twist", "Koneyavaregu nodi", "Friends ge share madi"],
+                    "hashtags": ["#kannada", "#sandalwood", "#reels", "#shorts"],
+                }
+            return {
+                "hook_text": "ಈ ಕಥೆಯ ಕ್ಲೈಮ್ಯಾಕ್ಸ್ ಮಿಸ್ ಮಾಡಬೇಡಿ",
+                "caption": "ಕೊನೆಯವರೆಗೂ ನೋಡಿ, ರೋಚಕ ತಿರುವು!",
+                "lines": ["ಈ ಕಥೆಯ ಕೊನೆಯ ತಿರುವು", "ಪ್ರತಿ ದೃಶ್ಯದಲ್ಲೂ ಕುತೂಹಲ", "ಕೊನೆಯವರೆಗೂ ನೋಡಿ", "ಸ್ನೇಹಿತರಿಗೆ ಶೇರ್ ಮಾಡಿ"],
+                "hashtags": ["#kannada", "#sandalwood", "#reels", "#shorts"],
             }
         return {
             "hook_text": "Watch this story unfold",

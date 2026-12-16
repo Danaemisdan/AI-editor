@@ -2224,9 +2224,11 @@ class BatchGenerateRequest(BaseModel):
     announcer_clip: Optional[str] = ""
     announcer_url: Optional[str] = ""
     voice_id: Optional[str] = ""
+    narrator_mode: Optional[str] = None
     script_tone: Optional[str] = "viral_hook"
     lang_mix: Optional[str] = "natural_mix"
     custom_beats: Optional[List[Dict[str, Any]]] = None
+    troll_prefs: Optional[Dict[str, Any]] = None
 
 
 class GenerateScriptRequest(BaseModel):
@@ -3254,7 +3256,10 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                         else:
                             clips.append(fname)
 
-            if not clips and (req.movie_name and req.movie_name.strip()):
+            eff_narr_mode = str(req.narrator_mode or (req.template_overrides or {}).get("narrator_mode") or base_tpl.get("narrator_mode") or "").strip().lower()
+            is_synth_review = (base_tpl.get("template_type") == "movie_review" and eff_narr_mode in ("natural", "ai_voiceover"))
+
+            if not clips and (req.movie_name and req.movie_name.strip()) and not is_synth_review:
                 job["current_step"] = f"Searching review/trailer for '{req.movie_name}'..."
                 job["progress_pct"] = 6
 
@@ -3280,7 +3285,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
             if _is_cancelled():
                 raise RuntimeError("Render cancelled by user.")
 
-            if not clips:
+            if not clips and not (is_synth_review and (req.movie_name or "").strip()):
                 raise RuntimeError("No usable video clip resolved. Check your uploaded clips or link.")
 
             for c in clips:
@@ -3327,9 +3332,11 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "custom_outro_clip": resolved_outro_clip,
                 "announcer_clip": resolved_announcer_clip,
                 "voice_id": req.voice_id or base_tpl.get("voice_id", ""),
+                "narrator_mode": eff_narr_mode or base_tpl.get("narrator_mode", ""),
                 "script_tone": req.script_tone or base_tpl.get("script_tone", "viral_hook"),
                 "lang_mix": req.lang_mix or base_tpl.get("lang_mix", "natural_mix"),
                 "custom_beats": req.custom_beats or base_tpl.get("custom_beats") or None,
+                "troll_prefs": req.troll_prefs or (req.template_overrides or {}).get("troll_prefs") or base_tpl.get("troll_prefs") or {},
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3813,12 +3820,14 @@ async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
             if voice.startswith("hima_te:")
             else "ఈరోజు మనం చూడబోయే సినిమా కథలో ప్రతి సన్నివేశం ఎంతో ఆసక్తిగా ఉంటుంది."
         ),
-        "hi": "आज की इस कहानी का हर मोड़ आपको हैरान कर देगा।",
-        "ta": "இந்த கதையில் அடுத்தடுத்து நடக்கும் திருப்பங்கள் உங்களை ஆச்சரியப்படுத்தும்.",
+        "hi": "हेलो दोस्तों, इस scene में hero secret room में जाकर emergency file देखता है।",
+        "ta": "ஹலோ நண்பர்களே, இந்த scene-ல் hero secret room-க்கு போய் அந்த emergency file பார்க்குறான்.",
+        "ml": "ഹലോ ഫ്രണ്ട്സ്, ഈ scene-ൽ hero secret room-ൽ കയറി ആ emergency file കാണുന്നു.",
+        "kn": "ಹಲೋ ಫ್ರೆಂಡ್ಸ್, ಈ scene ನಲ್ಲಿ hero secret room ಗೆ ಹೋಗಿ ಆ emergency file ನೋಡ್ತಾನೆ.",
         "en": "Every scene in this story pulls us deeper into an unforgettable mystery.",
     }
     sample_txt = samples.get(lang, samples["en"])
-    key = hashlib.md5(f"v3|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
+    key = hashlib.md5(f"v4|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
     out_mp3 = f"voice_prev_{key}.mp3"
     out_path = os.path.join(TEMP_DIR, out_mp3)
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 256:
@@ -3827,6 +3836,111 @@ async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Voice preview error: {exc}")
     return {"status": "success", "audio_url": f"/media/{out_mp3}", "voice": voice, "rate": rate, "pitch": pitch}
+
+
+def _is_studio_session_clip(fname: str) -> bool:
+    fl = str(fname or "").lower()
+    ext = os.path.splitext(fl)[1]
+    if ext not in (".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mp3", ".wav", ".m4a"):
+        return False
+    skip_prefixes = (
+        "norm_", "temp_", "conv_", "thumb_", "action_thumb_", "slum_art_", "badge",
+        "watermark", "clean_", "dub_", "voice_prev_", "stitched_", "mrecap_", "mrev_",
+        "tpl_", "url_rev_", "test_",
+    )
+    if fl.startswith(skip_prefixes) or fl.endswith(".part") or "smoke" in fl:
+        return False
+    return True
+
+
+@app.get("/api/studio/clips")
+async def api_studio_list_clips(request: Request):
+    _require_studio_access(request)
+    files = []
+    if os.path.exists(TEMP_DIR):
+        for f in sorted(os.listdir(TEMP_DIR), key=lambda x: os.path.getmtime(os.path.join(TEMP_DIR, x)), reverse=True):
+            fp = os.path.join(TEMP_DIR, f)
+            if not os.path.isfile(fp) or not _is_studio_session_clip(f):
+                continue
+            info = get_media_info(fp)
+            files.append({
+                "name": f,
+                "media_type": info["media_type"],
+                "size_kb": os.path.getsize(fp) // 1024,
+                "duration": info["duration"],
+                "width": info["width"],
+                "height": info["height"],
+                "url": f"/media/{f}",
+            })
+    return {"files": files}
+
+
+class ClearStudioClipsRequest(BaseModel):
+    names: Optional[List[str]] = None
+
+
+@app.post("/api/studio/clips/clear")
+async def api_studio_clear_clips(request: Request, req: Optional[ClearStudioClipsRequest] = None):
+    _require_studio_access(request)
+    removed = 0
+    req_names = set(os.path.basename(n) for n in ((req.names if req else None) or []) if n)
+    if os.path.exists(TEMP_DIR):
+        for f in list(os.listdir(TEMP_DIR)):
+            fp = os.path.join(TEMP_DIR, f)
+            if not os.path.isfile(fp):
+                continue
+            if req_names:
+                if f not in req_names:
+                    continue
+            elif not (_is_studio_session_clip(f) or f.startswith("url_rev_")):
+                continue
+            try:
+                os.remove(fp)
+                removed += 1
+            except Exception:
+                pass
+    return {"status": "success", "removed": removed}
+
+
+@app.delete("/api/studio/clips/{clip_name}")
+async def api_studio_delete_clip(clip_name: str, request: Request):
+    _require_studio_access(request)
+    safe_name = os.path.basename(clip_name or "")
+    fp = os.path.join(TEMP_DIR, safe_name)
+    if safe_name and os.path.isfile(fp):
+        os.remove(fp)
+        return {"status": "success", "removed": safe_name}
+    return {"status": "not_found", "removed": ""}
+
+
+class TrollScoutRequest(BaseModel):
+    query: Optional[str] = ""
+    celeb: Optional[str] = ""
+    movie: Optional[str] = ""
+    era: Optional[str] = ""
+    situation: Optional[str] = ""
+    troll_type: Optional[str] = ""
+    language: Optional[str] = "all"
+
+
+@app.post("/api/studio/trolls/scout")
+async def api_studio_scout_troll(req: TrollScoutRequest, request: Request):
+    _require_studio_access(request)
+    from video_editor.troll_library import ensure_targeted_troll_clip
+    entry = await asyncio.to_thread(
+        ensure_targeted_troll_clip,
+        query_hint=req.query or "",
+        emotion="laugh",
+        language=req.language or "all",
+        celeb=req.celeb or "",
+        movie=req.movie or "",
+        era=req.era or "",
+        situation=req.situation or "",
+        troll_type=req.troll_type or "",
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="No matching meme clip found online/offline — try another celeb or dialogue keyword.")
+    return {"status": "success", "troll": entry}
 
 
 @app.get("/api/studio/stream-clip")

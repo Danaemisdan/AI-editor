@@ -310,19 +310,26 @@ class SubtitleGenerator:
         language_hint: Optional[str] = None,
     ) -> tuple[str, bool, bool]:
         """
-        Ensures Telugu, Hindi (Devanagari), and Tamil scripts resolve to installed macOS/system fonts
-        (Kohinoor Telugu / Kohinoor Devanagari / Tamil Sangam MN) and preserves native casing.
+        Ensures Telugu, Hindi (Devanagari), Tamil, Malayalam, and Kannada scripts resolve cleanly to
+        installed system fonts (e.g. Kohinoor Telugu / Kohinoor Devanagari / Tamil Sangam MN /
+        Malayalam Sangam MN / Kannada Sangam MN) and preserves native casing.
         Returns (effective_font, effective_uppercase, is_indic_script).
         """
         has_telugu = any("\u0c00" <= ch <= "\u0c7f" for ch in sample_text)
         has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in sample_text)
         has_tamil = any("\u0b80" <= ch <= "\u0bff" for ch in sample_text)
+        has_malayalam = any("\u0d00" <= ch <= "\u0d7f" for ch in sample_text)
+        has_kannada = any("\u0c80" <= ch <= "\u0cff" for ch in sample_text)
         lang_l = (language_hint or "").strip().lower()
 
-        if has_telugu or (not has_devanagari and not has_tamil and lang_l in ("te", "telugu") and any(ord(c) > 127 for c in sample_text)):
+        if has_telugu or (not (has_devanagari or has_tamil or has_malayalam or has_kannada) and lang_l in ("te", "telugu") and any(ord(c) > 127 for c in sample_text)):
             return "Kohinoor Telugu", False, True
-        if has_tamil or (not has_telugu and not has_devanagari and lang_l in ("ta", "tamil") and any(ord(c) > 127 for c in sample_text)):
+        if has_tamil or (not (has_telugu or has_devanagari or has_malayalam or has_kannada) and lang_l in ("ta", "tamil") and any(ord(c) > 127 for c in sample_text)):
             return "Tamil Sangam MN", False, True
+        if has_malayalam or (not (has_telugu or has_devanagari or has_tamil or has_kannada) and lang_l in ("ml", "malayalam") and any(ord(c) > 127 for c in sample_text)):
+            return "Malayalam Sangam MN", False, True
+        if has_kannada or (not (has_telugu or has_devanagari or has_tamil or has_malayalam) and lang_l in ("kn", "kannada") and any(ord(c) > 127 for c in sample_text)):
+            return "Kannada Sangam MN", False, True
         if has_devanagari or (lang_l in ("hi", "hindi") and any(ord(c) > 127 for c in sample_text)):
             return "Kohinoor Devanagari", False, True
         return requested_font, requested_uppercase, False

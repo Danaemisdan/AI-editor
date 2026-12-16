@@ -695,6 +695,7 @@ def build_variation_configs(
             "intro_style": str(mr_opts.get("intro_style") or template.get("intro_style") or "kinetic_spotlight"),
             "pinned_shot_indices": mr_opts.get("pinned_shot_indices") or [],
             "troll_frequency": v_troll,
+            "troll_prefs": mr_opts.get("troll_prefs") or template.get("troll_prefs") or {},
             "sequence_blocks": mr_opts.get("sequence_blocks") or template.get("sequence_blocks") or ["hook", "intro", "review_body", "outro"],
             "custom_intro_clip": str(mr_opts.get("custom_intro_clip") or template.get("custom_intro_clip") or "").strip(),
             "custom_outro_clip": str(mr_opts.get("custom_outro_clip") or template.get("custom_outro_clip") or "").strip(),
@@ -752,9 +753,10 @@ async def run_batch_variation_job(
                 from video_editor.llm_director import LLMDirector
                 from video_editor.movie_review_director import render_movie_review_short
 
-                review_path = resolve_clip_fn(vcfg["clips"][0])
-                if not review_path or not os.path.exists(review_path):
-                    raise FileNotFoundError(f"Review video not found: {vcfg['clips'][0]}")
+                narr_mode_rev = str(vcfg.get("narrator_mode") or "uploaded_announcer").strip().lower()
+                review_path = resolve_clip_fn(vcfg["clips"][0]) if vcfg.get("clips") else ""
+                if (not review_path or not os.path.exists(review_path)) and narr_mode_rev not in ("natural", "ai_voiceover"):
+                    raise FileNotFoundError(f"Review video not found: {(vcfg.get('clips') or [''])[0]}")
 
                 local_tr_path = resolve_clip_fn(vcfg["local_trailer_file"]) if vcfg.get("local_trailer_file") else None
                 custom_intro_p = resolve_clip_fn(vcfg["custom_intro_clip"]) if vcfg.get("custom_intro_clip") else None
@@ -814,6 +816,10 @@ async def run_batch_variation_job(
                     progress_cb=_mr_progress,
                     target_duration=float(vcfg.get("target_duration") or 60.0),
                     control_cb=_ctrl_poll,
+                    narrator_mode=narr_mode_rev,
+                    voice_id=vcfg.get("voice_id") or "",
+                    lang_mix=vcfg.get("lang_mix") or "natural_mix",
+                    troll_prefs=vcfg.get("troll_prefs") or None,
                 )
                 if _ctrl_poll() == "cancelled":
                     raise RuntimeError("Render cancelled by user.")

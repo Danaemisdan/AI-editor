@@ -24,7 +24,7 @@ from .multi_clip_composer import MultiClipComposer
 from .reframer import build_reframe_filter
 from .runtime_paths import is_ad_or_bumper_frame, is_ad_or_bumper_text, run_ffmpeg
 from .title_credits_renderer import render_end_credits_mp4, render_title_card_mp4
-from .troll_library import match_troll_for_beat, resolve_troll_video_path
+from .troll_library import ensure_targeted_troll_clip, match_troll_for_beat, resolve_troll_video_path
 
 logger = logging.getLogger("video_editor.movie_review")
 
@@ -833,6 +833,185 @@ def _condense_segments_to_budget(
     return hook_seg, [dict(candidates[idx]) for idx in chosen_idxs]
 
 
+def _parse_cue_time_sec(when_str: str) -> Optional[float]:
+    s = str(when_str or "").strip().lower()
+    if not s:
+        return None
+    m_hms = re.search(r"(\d+):(\d{2})(?::(\d{2}))?", s)
+    if m_hms:
+        if m_hms.group(3) is not None:
+            return float(int(m_hms.group(1)) * 3600 + int(m_hms.group(2)) * 60 + int(m_hms.group(3)))
+        return float(int(m_hms.group(1)) * 60 + int(m_hms.group(2)))
+    m_sec = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b", s)
+    if m_sec:
+        return float(m_sec.group(1))
+    m_min = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b", s)
+    if m_min:
+        return float(m_min.group(1)) * 60.0
+    return None
+
+
+def _generate_ai_review_voiceover_track(
+    trailer_path: str,
+    movie_name: str,
+    industry: str,
+    release_year: str,
+    language: str,
+    lang_mix: str,
+    narrator_mode: str,
+    voice_id: str,
+    target_duration: float,
+    troll_frequency: str,
+    troll_prefs: Optional[Dict[str, Any]],
+    llm_director: Any,
+    temp_dir: str,
+    run_tag: str,
+) -> Tuple[str, Dict[str, Any], List[str]]:
+    """
+    Generates an AI/Natural Human-Voiced Movie Review + Trolls narration track paired
+    with exact word & segment timings when the creator does not supply an announcer video.
+    """
+    import asyncio
+    from .movie_recap_director import _translate_texts_batch, resolve_voice_profile, synthesize_single_tts_audio
+
+    lang_k = str(language or "te").strip().lower()[:2]
+    if lang_k in ("au", ""):
+        lang_k = "te"
+    mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
+    prefs = troll_prefs or {}
+    t_type = str(prefs.get("troll_type") or "all").replace("_", " ").strip()
+    t_celeb = str(prefs.get("troll_celeb") or "").strip()
+    t_sit = str(prefs.get("troll_situation") or "").strip()
+    custom_cues = [c for c in (prefs.get("custom_troll_cues") or []) if isinstance(c, dict)]
+
+    n_lines = max(4, min(10, int(round(max(25.0, float(target_duration or 60.0)) / 9.0))))
+    meta_str = " ".join(x for x in (movie_name or "This film", release_year, industry) if x).strip()
+
+    en_lines: List[str] = []
+    has_ready_llm = bool(
+        llm_director is not None
+        and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
+    )
+    if has_ready_llm:
+        try:
+            prompt = (
+                "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
+                "You write punchy, entertaining, crisp spoken Movie Review & Trolls reel scripts.\n"
+                f"Write exactly {n_lines} short standalone reaction/review sentences for a {int(target_duration)}s video.\n"
+                "Cover opening hook, trailer action visuals, hero entry mass hype, logic fail / comedy roast moment, "
+                "and final theatre watch verdict. Keep each line under 16 words.\n"
+                "Respond ONLY as a JSON list of strings: [\"line 1\", \"line 2\", ...]\n"
+                "<|eot_id|><|start_header_id|>user<|end_header_id|>\n"
+                f"Movie: {meta_str}\nTroll style: {t_type} | Meme context: {t_celeb} {t_sit}\n"
+                "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
+            )
+            raw = llm_director._generate_raw(prompt, max_tokens=700)
+            m = re.search(r"\[.*\]", raw, re.DOTALL)
+            if m:
+                arr = json.loads(m.group(0))
+                if isinstance(arr, list):
+                    en_lines = [str(x).strip() for x in arr if str(x).strip()][:n_lines]
+        except Exception as exc:
+            logger.debug("AI review script LLM fallback: %s", exc)
+
+    if len(en_lines) < n_lines:
+        base_pool = [
+            f"Wait until you see the crazy trailer breakdown and twists in {movie_name or 'this movie'}!",
+            f"From the very first frame, the visual intensity and background score set high expectations.",
+            "Wait a second, did you seriously notice what just happened to logic and gravity right there?",
+            "Hold on, some sequences bring pure goosebumps and theatre mass elevation!",
+            "Meanwhile the over-the-top villain confrontation turns completely hilarious in this scene.",
+            f"And if {t_sit or 'the climax twist'} hits like this on screen, fans are in for a rollercoaster!",
+            "First half pacing tests your patience a bit, yet the dramatic interval punch saves the momentum.",
+            f"Overall, {movie_name or 'this film'} delivers crazy comedy moments, shocks, and solid entertainment — drop your rating below!",
+        ]
+        while len(en_lines) < n_lines:
+            en_lines.append(base_pool[len(en_lines) % len(base_pool)])
+
+    # Inject any user custom situation prompt smoothly into the middle line so matched trolls trigger cleanly
+    if t_sit and len(en_lines) >= 3:
+        en_lines[min(2, len(en_lines) - 1)] = f"Look at this scene where {t_sit} — total comedy and shock!"
+    for ci, cue in enumerate(custom_cues[:3]):
+        when_s = str(cue.get("when") or "").strip()
+        if when_s and not re.match(r"^\d+:\d+", when_s):
+            idx_t = min(len(en_lines) - 1, 1 + ci)
+            en_lines[idx_t] = f"Watch closely right when {when_s} happens in {movie_name or 'this film'}!"
+
+    translated = _translate_texts_batch(en_lines, language=lang_k, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm)
+    voice_str, rate_str, pitch_str = resolve_voice_profile(narrator_mode, voice_id, lang_k)
+
+    async def _synth_all() -> List[Tuple[str, str]]:
+        out_pairs: List[Tuple[str, str]] = []
+        for idx, line in enumerate(translated):
+            mp3_p = os.path.join(temp_dir, f"temp_{run_tag}_aisp_{idx}.mp3")
+            await synthesize_single_tts_audio(line, mp3_p, voice=voice_str, rate=rate_str, pitch=pitch_str, language=lang_k)
+            if os.path.exists(mp3_p) and os.path.getsize(mp3_p) > 256:
+                out_pairs.append((mp3_p, line))
+        return out_pairs
+
+    pairs = asyncio.run(_synth_all())
+    if not pairs:
+        raise RuntimeError("Could not synthesize narrator audio for Movie Review + Trolls.")
+
+    created_temps: List[str] = [p for p, _ in pairs]
+    wav_segs: List[str] = []
+    segs_meta: List[Dict[str, Any]] = []
+    words_meta: List[Dict[str, Any]] = []
+    cursor_t = 0.0
+    for idx, (mp3_p, text_ln) in enumerate(pairs):
+        wav_p = os.path.join(temp_dir, f"temp_{run_tag}_aiw_{idx}.wav")
+        run_ffmpeg(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", mp3_p, "-ar", "44100", "-ac", "2", wav_p], check=True)
+        created_temps.append(wav_p)
+        d = max(0.6, _ffprobe_duration(wav_p, 2.5))
+        wav_segs.append(wav_p)
+        s_t = round(cursor_t, 2)
+        e_t = round(cursor_t + d, 2)
+        segs_meta.append({"start": s_t, "end": e_t, "text": text_ln})
+        toks = [w for w in text_ln.split() if w.strip()]
+        if toks:
+            dt = d / float(len(toks))
+            for wi, tok in enumerate(toks):
+                ws = round(s_t + wi * dt, 2)
+                we = round(max(ws + 0.08, s_t + (wi + 1) * dt), 2)
+                words_meta.append({"word": tok, "start": ws, "end": we, "probability": 0.99})
+        cursor_t = e_t
+
+    concat_list = os.path.join(temp_dir, f"temp_{run_tag}_aiconcat.txt")
+    with open(concat_list, "w", encoding="utf-8") as cf:
+        for wp in wav_segs:
+            safe_wp = wp.replace("'", "'\\''")
+            cf.write(f"file '{safe_wp}'\n")
+    full_wav = os.path.join(temp_dir, f"temp_{run_tag}_aifull.wav")
+    run_ffmpeg(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", concat_list, "-c", "copy", full_wav], check=True)
+    created_temps.extend([concat_list, full_wav])
+
+    # Wrap cleanly in a dark 720p MP4 with synthesized narration audio so downstream pipeline handles it identically
+    rev_mp4 = os.path.join(temp_dir, f"temp_{run_tag}_aireview_src.mp4")
+    total_audio_d = max(2.0, cursor_t)
+    run_ffmpeg(
+        [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"color=c=black:s=720x1280:r=30:d={total_audio_d:.2f}",
+            "-i", full_wav,
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-shortest", rev_mp4,
+        ],
+        check=True,
+    )
+    created_temps.append(rev_mp4)
+    full_txt = " ".join(s["text"] for s in segs_meta)
+    tx = {
+        "language": lang_k,
+        "duration": round(total_audio_d, 2),
+        "segments": segs_meta,
+        "words": words_meta,
+        "full_text": full_txt,
+        "full_transcript": full_txt,
+        "has_speech": True,
+    }
+    return rev_mp4, tx, created_temps
+
+
 def _classify_beats_for_trailer_and_trolls(
     body_beats: List[Dict[str, Any]],
     movie_name: str,
@@ -841,14 +1020,18 @@ def _classify_beats_for_trailer_and_trolls(
     troll_frequency: str,
     llm_director: Any,
     target_duration: float = 60.0,
+    troll_prefs: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Decides per spoken beat: visual cutaway mode, true underlying emotion, and whether a meme/troll
-    clip should be inserted according to meme_mode, scaling meme count cleanly with target_duration.
+    clip should be inserted according to meme_mode and targeted `troll_prefs` (type/era/celeb/movie/cues).
     """
     mode = (troll_frequency or "elevate_emotion").strip().lower()
     if mode == "medium":
         mode = "elevate_emotion"
+    prefs = troll_prefs or {}
+    t_type = str(prefs.get("troll_type") or "").strip().lower()
+    custom_cues = [c for c in (prefs.get("custom_troll_cues") or []) if isinstance(c, dict) and (c.get("query") or c.get("celeb") or c.get("when"))]
 
     llm_decisions: Dict[int, Dict[str, Any]] = {}
     has_ready_llm = bool(
@@ -980,6 +1163,46 @@ def _classify_beats_for_trailer_and_trolls(
                     candidates[best_i]["insert_troll"] = True
                     last_picked = best_i
 
+    # Map explicit user "Add Troll Here" cues (timestamp or situational match) directly onto target beats
+    type_default_emo = {
+        "comedy_punch": "laugh",
+        "sarcasm_roast": "sarcasm",
+        "shock_twist": "shocked",
+        "mass_elevation": "mass_hype",
+        "sad_irony": "boring",
+    }.get(t_type, "")
+    for idx_c, item in enumerate(candidates):
+        if type_default_emo and item.get("troll_emotion") in ("neutral", "laugh", "sarcasm"):
+            item["troll_emotion"] = type_default_emo
+
+    if custom_cues and candidates:
+        for cue in custom_cues:
+            q_txt = str(cue.get("query") or "").strip()
+            when_txt = str(cue.get("when") or "").strip()
+            target_t = _parse_cue_time_sec(when_txt)
+            chosen_idx = None
+            if target_t is not None:
+                chosen_idx = min(
+                    range(len(candidates)),
+                    key=lambda idx_b: abs(((candidates[idx_b]["start"] + candidates[idx_b]["end"]) * 0.5) - target_t),
+                )
+            elif when_txt:
+                w_toks = [w for w in re.split(r"[\s,;]+", when_txt.lower()) if len(w) >= 3]
+                scored = [
+                    (sum(1 for wt in w_toks if wt in str(c.get("text") or "").lower()), i)
+                    for i, c in enumerate(candidates)
+                ]
+                scored.sort(reverse=True)
+                if scored and scored[0][0] > 0:
+                    chosen_idx = scored[0][1]
+            if chosen_idx is None:
+                chosen_idx = min(len(candidates) - 1, max(0, len(candidates) // 2))
+            candidates[chosen_idx]["insert_troll"] = True
+            if cue.get("emotion"):
+                candidates[chosen_idx]["troll_emotion"] = str(cue["emotion"]).strip().lower()
+            if q_txt or cue.get("celeb") or when_txt:
+                candidates[chosen_idx]["forced_troll_cue"] = cue
+
     for item in candidates:
         item.pop("_roast_score", None)
         item.pop("_emo_score", None)
@@ -1021,6 +1244,10 @@ def render_movie_review_short(
     target_duration: float = 60.0,
     caption_scale: float = 1.0,
     control_cb: Optional[Any] = None,
+    narrator_mode: str = "uploaded_announcer",
+    voice_id: str = "",
+    lang_mix: str = "natural_mix",
+    troll_prefs: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Full autonomous assembly of a configurable-length (60s or 4-min explainer) Movie Review + Trolls video.
@@ -1063,13 +1290,14 @@ def render_movie_review_short(
     try:
         # 1. Acquire verified movie trailer / movie footage
         _report(10, "Resolving movie trailer / visual cutaways...")
+        orig_clip_p = review_video_path if (review_video_path and os.path.exists(review_video_path)) else None
         trailer_info = acquire_movie_footage(
             movie_name=movie_name,
             industry=industry,
             release_year=release_year,
             trailer_url=trailer_url,
-            local_trailer_path=local_trailer_path,
-            fallback_local_path=review_video_path,
+            local_trailer_path=local_trailer_path or (orig_clip_p if str(narrator_mode or "") in ("natural", "ai_voiceover") else None),
+            fallback_local_path=orig_clip_p,
             progress_cb=_report,
             cancel_check=_is_cancelled,
         )
@@ -1077,37 +1305,61 @@ def render_movie_review_short(
         trailer_crop = _detect_letterbox_crop(trailer_path, probe_t=300.0 if _ffprobe_duration(trailer_path, 90.0) > 600.0 else 5.0)
         trailer_shots = index_trailer_shots(trailer_path, num_windows=24, crop_info=trailer_crop)
 
-        # 2. Fast-scan review/explainer audio (reuses clean YouTube VTT sidecar when present for instant TE/HI accuracy!)
-        _report(24, "Transcribing explanation audio...")
-        scan_cap = max(180.0, min(720.0, target_cap * 2.4))
+        # 2. Resolve Voiceover / Explainer Audio (AI/Natural Voice Synth OR Uploaded Announcer Transcribe)
         eff_lang = None if not language or language == "auto" else str(language).strip().lower()
-        sidecar_caps = os.path.splitext(review_video_path)[0] + "_caps.json"
         full_tx: Dict[str, Any] = {}
-        if os.path.exists(sidecar_caps):
-            try:
-                with open(sidecar_caps, "r", encoding="utf-8") as cf:
-                    sc_data = json.load(cf) or {}
-                sc_segs = sc_data.get("segments") or []
-                if len(sc_segs) >= 8:
-                    full_tx = {
-                        "language": eff_lang or sc_data.get("language") or "te",
-                        "segments": [s for s in sc_segs if float(s.get("end", 0)) <= scan_cap],
-                        "words": [w for w in (sc_data.get("words") or []) if float(w.get("end", 0)) <= scan_cap],
-                        "full_text": sc_data.get("full_text") or " ".join(s.get("text", "") for s in sc_segs),
-                        "has_speech": True,
-                    }
-                    logger.info("Using clean VTT sidecar captions for explainer (%d segments, lang=%s).", len(full_tx["segments"]), full_tx["language"])
-            except Exception:
-                full_tx = {}
-        if not full_tx:
-            asr_model = None if eff_lang in ("hi", "te", "ta") else "base"
-            transcriber = AudioTranscriber(model_size=asr_model)
-            full_tx = transcriber.transcribe_with_words(
-                review_video_path,
-                language=eff_lang,
-                fast_scan=True,
-                max_duration_sec=scan_cap,
+        use_synth_narr = str(narrator_mode or "uploaded_announcer").strip().lower() in ("natural", "ai_voiceover") or not orig_clip_p
+        if use_synth_narr:
+            _report(22, "Writing & voicing Movie Review + Trolls narration...")
+            synth_rev_p, full_tx, ai_temps = _generate_ai_review_voiceover_track(
+                trailer_path=trailer_path,
+                movie_name=movie_name,
+                industry=industry,
+                release_year=release_year,
+                language=eff_lang or "te",
+                lang_mix=lang_mix or "natural_mix",
+                narrator_mode="ai_voiceover" if str(narrator_mode or "") == "ai_voiceover" else "natural",
+                voice_id=voice_id or "",
+                target_duration=target_cap,
+                troll_frequency=troll_frequency,
+                troll_prefs=troll_prefs,
+                llm_director=llm_director,
+                temp_dir=temp_dir,
+                run_tag=run_tag,
             )
+            temps_to_clean.extend(ai_temps)
+            review_video_path = synth_rev_p
+            bg_removal_mode = "none"
+            scan_cap = max(180.0, target_cap * 2.0)
+        else:
+            _report(24, "Transcribing explanation audio...")
+            scan_cap = max(180.0, min(720.0, target_cap * 2.4))
+            sidecar_caps = os.path.splitext(review_video_path)[0] + "_caps.json"
+            if os.path.exists(sidecar_caps):
+                try:
+                    with open(sidecar_caps, "r", encoding="utf-8") as cf:
+                        sc_data = json.load(cf) or {}
+                    sc_segs = sc_data.get("segments") or []
+                    if len(sc_segs) >= 8:
+                        full_tx = {
+                            "language": eff_lang or sc_data.get("language") or "te",
+                            "segments": [s for s in sc_segs if float(s.get("end", 0)) <= scan_cap],
+                            "words": [w for w in (sc_data.get("words") or []) if float(w.get("end", 0)) <= scan_cap],
+                            "full_text": sc_data.get("full_text") or " ".join(s.get("text", "") for s in sc_segs),
+                            "has_speech": True,
+                        }
+                        logger.info("Using clean VTT sidecar captions for explainer (%d segments, lang=%s).", len(full_tx["segments"]), full_tx["language"])
+                except Exception:
+                    full_tx = {}
+            if not full_tx:
+                asr_model = None if eff_lang in ("hi", "te", "ta", "ml", "kn") else "base"
+                transcriber = AudioTranscriber(model_size=asr_model)
+                full_tx = transcriber.transcribe_with_words(
+                    review_video_path,
+                    language=eff_lang,
+                    fast_scan=True,
+                    max_duration_sec=scan_cap,
+                )
         detected_lang = eff_lang or full_tx.get("language") or "en"
         review_dur = min(scan_cap, _ffprobe_duration(review_video_path, full_tx.get("duration") or 30.0))
 
@@ -1146,6 +1398,35 @@ def render_movie_review_short(
             target_speech_budget=speech_budget,
             words=full_tx.get("words") or [],
         )
+        # Pre-scout targeted celeb/movie/era/dialogue troll clips when specified in troll_prefs
+        t_prefs = dict(troll_prefs or {})
+        if troll_frequency != "none" and any(t_prefs.get(k) for k in ("troll_celeb", "troll_movie", "troll_situation", "custom_troll_cues")):
+            _report(36, "Scouting matching meme & troll clips for your criteria...")
+            eff_tlang = str(t_prefs.get("troll_language") or detected_lang or "all")
+            if any(t_prefs.get(k) for k in ("troll_celeb", "troll_movie", "troll_situation")):
+                ensure_targeted_troll_clip(
+                    query_hint=str(t_prefs.get("troll_situation") or ""),
+                    emotion="laugh",
+                    language=eff_tlang,
+                    celeb=str(t_prefs.get("troll_celeb") or ""),
+                    movie=str(t_prefs.get("troll_movie") or ""),
+                    era=str(t_prefs.get("troll_era") or ""),
+                    situation=str(t_prefs.get("troll_situation") or ""),
+                    troll_type=str(t_prefs.get("troll_type") or ""),
+                )
+            for tc_cue in (t_prefs.get("custom_troll_cues") or [])[:3]:
+                if isinstance(tc_cue, dict) and (tc_cue.get("query") or tc_cue.get("celeb")):
+                    ensure_targeted_troll_clip(
+                        query_hint=str(tc_cue.get("query") or tc_cue.get("when") or ""),
+                        emotion=str(tc_cue.get("emotion") or "laugh"),
+                        language=eff_tlang,
+                        celeb=str(tc_cue.get("celeb") or t_prefs.get("troll_celeb") or ""),
+                        movie=str(t_prefs.get("troll_movie") or ""),
+                        era=str(t_prefs.get("troll_era") or ""),
+                        situation=str(tc_cue.get("when") or ""),
+                        troll_type=str(t_prefs.get("troll_type") or ""),
+                    )
+
         beat_plan = _classify_beats_for_trailer_and_trolls(
             body_segs,
             movie_name=movie_name,
@@ -1154,6 +1435,7 @@ def render_movie_review_short(
             troll_frequency=troll_frequency,
             llm_director=llm_director,
             target_duration=target_cap,
+            troll_prefs=t_prefs,
         )
 
         # Generate multilingual movie review titles / credits via LLMDirector
@@ -1358,8 +1640,8 @@ def render_movie_review_short(
                     rev_seg = trim_review(b_s, b_e, os.path.join(temp_dir, f"temp_{run_tag}_b{b_idx}_rev.mp4"))
 
                     mode = beat["visual_mode"]
-                    # If explainer is voiceover/slides or has no speaker cam, play full movie scenes cleanly!
-                    if is_slide_explainer or (not has_speaker_cam and bg_removal_mode in ("full_frame", "face_cutout")):
+                    # Force pure movie visual cutaways when narrator is synthesized AI/Human audio (no webcam speaker)
+                    if use_synth_narr or is_slide_explainer or (not has_speaker_cam and bg_removal_mode in ("full_frame", "face_cutout")):
                         mode = "trailer_cutaway"
 
                     if mode in ("trailer_cutaway", "cutout_over_trailer"):
@@ -1488,12 +1770,21 @@ def render_movie_review_short(
 
                     # Drop matched Troll/Meme clip immediately after beat when triggered & under ceiling
                     if beat.get("insert_troll") and running_time < (target_cap - 3.5):
+                        forced_cue = beat.get("forced_troll_cue") or {}
+                        beat_prefs = dict(t_prefs)
+                        if forced_cue:
+                            beat_prefs = {
+                                **t_prefs,
+                                "troll_celeb": str(forced_cue.get("celeb") or t_prefs.get("troll_celeb") or ""),
+                                "troll_situation": str(forced_cue.get("query") or forced_cue.get("when") or t_prefs.get("troll_situation") or ""),
+                            }
                         troll = match_troll_for_beat(
                             beat["text"],
                             beat["troll_emotion"],
                             detected_lang,
                             used_trolls,
                             troll_only=bool(beat.get("troll_only")),
+                            troll_prefs=beat_prefs,
                         )
                         if troll:
                             used_trolls.add(troll["id"])
