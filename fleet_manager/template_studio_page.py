@@ -250,7 +250,7 @@ def get_template_studio_html() -> str:
     <div class="gate-card" style="text-align:center;">
       <div style="margin:0 auto 18px; display:flex; justify-content:center;"><svg width="46" height="46" viewBox="0 0 64 64" style="border-radius:10px;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg></div>
       <h1 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:6px;">CineCut Studio</h1>
-      <p style="font-size:13px; color:var(--muted);">Loading CineCut 3B AI workspace...</p>
+      <p style="font-size:13px; color:var(--muted);">Loading CineCut AI workspace...</p>
       <div class="splash-bar"><div class="splash-fill"></div></div>
     </div>
   </div>
@@ -309,7 +309,7 @@ def get_template_studio_html() -> str:
             <svg width="30" height="30" viewBox="0 0 64 64" style="border-radius:7px;flex-shrink:0;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
             <div>
               <div style="font-size:14.5px; font-weight:600; line-height:1.15;">CineCut Studio</div>
-              <div style="font-size:11px; color:var(--dim);">CineCut 3B AI</div>
+              <div style="font-size:11px; color:var(--dim);">CineCut Lite AI</div>
             </div>
           </div>
 
@@ -775,7 +775,7 @@ def get_template_studio_html() -> str:
               </div>
               <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px;">
                 <span style="color:var(--muted);">AI Engine</span>
-                <strong>CineCut 3B Offline Suite</strong>
+                <strong>CineCut Lite AI Offline Suite</strong>
               </div>
               <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:10px; align-items:center;">
                 <span style="color:var(--muted);">Automatic Updates</span>

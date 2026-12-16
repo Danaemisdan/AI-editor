@@ -3811,16 +3811,39 @@ async def api_preview_template(req: PreviewTemplateRequest, request: Request):
 
     if fg_p and os.path.exists(fg_p):
         if (req.bg_removal_mode or "none") == "none":
-            await asyncio.to_thread(
-                subprocess.run,
-                [
-                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                    "-ss", "2.0", "-i", fg_p,
-                    "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}",
-                    "-frames:v", "1", out_png_path,
-                ],
-                check=False,
-            )
+            def _extract_clean_preview_sync(src_v: str, dst_png: str) -> None:
+                import cv2 as _cv2
+                from video_editor.runtime_paths import is_ad_or_bumper_frame as _is_ad_fr
+                seek_t = 2.0
+                try:
+                    cap_p = _cv2.VideoCapture(src_v)
+                    if cap_p.isOpened():
+                        fps_p = float(cap_p.get(_cv2.CAP_PROP_FPS) or 24.0)
+                        cnt_p = float(cap_p.get(_cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+                        dur_p = (cnt_p / fps_p) if (fps_p > 0 and cnt_p > 0) else 0.0
+                        cands = [2.0, 8.0, 15.0, 25.0, 40.0, 60.0, 90.0, 140.0]
+                        if dur_p > 3.0:
+                            cands = [t for t in cands if t < dur_p * 0.85] or [min(2.0, dur_p * 0.35)]
+                        for t_c in cands:
+                            cap_p.set(_cv2.CAP_PROP_POS_MSEC, t_c * 1000.0)
+                            ok_f, fr_f = cap_p.read()
+                            if ok_f and fr_f is not None and not _is_ad_fr(fr_f):
+                                seek_t = t_c
+                                break
+                    cap_p.release()
+                except Exception:
+                    seek_t = 2.0
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-ss", f"{seek_t:.2f}", "-i", src_v,
+                        "-vf", f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}",
+                        "-frames:v", "1", dst_png,
+                    ],
+                    check=False,
+                )
+
+            await asyncio.to_thread(_extract_clean_preview_sync, fg_p, out_png_path)
         if not os.path.exists(out_png_path):
             await asyncio.to_thread(
                 render_cutout_preview_png,

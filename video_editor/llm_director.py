@@ -6,6 +6,7 @@ running 100% locally offline on your machine.
 
 import glob
 import os
+import sys
 import re
 import json
 import logging
@@ -40,18 +41,25 @@ class LLMDirector:
         return bool(self.has_llm)
 
     def _find_local_gguf(self) -> Optional[str]:
-        """Resolves bundled cross-platform GGUF 3B weights or local HF cache snapshot."""
-        bundled_dir = os.path.abspath(os.path.join("assets", "models", "llama_3b_gguf"))
-        if os.path.isdir(bundled_dir):
-            matches = sorted(glob.glob(os.path.join(bundled_dir, "*.gguf")))
-            if matches:
-                return matches[0]
-        hf_snaps = os.path.expanduser("~/.cache/huggingface/hub/models--bartowski--Llama-3.2-3B-Instruct-GGUF/snapshots")
-        if os.path.isdir(hf_snaps):
-            for snap in sorted(os.listdir(hf_snaps), reverse=True):
-                cand = glob.glob(os.path.join(hf_snaps, snap, "*.gguf"))
-                if cand:
-                    return os.path.realpath(cand[0])
+        """Resolves lightweight bundled CineCut AI 0.6B GGUF weights (or legacy cached GGUF)."""
+        for subdir in ("cinecut_ai_gguf", "llama_3b_gguf"):
+            bundled_dir = os.path.abspath(os.path.join("assets", "models", subdir))
+            if os.path.isdir(bundled_dir):
+                matches = sorted(glob.glob(os.path.join(bundled_dir, "*.gguf")))
+                if matches:
+                    return matches[0]
+        for hf_dir in (
+            "models--unsloth--Qwen3-0.6B-GGUF",
+            "models--Qwen--Qwen2.5-0.5B-Instruct-GGUF",
+            "models--Qwen--Qwen2.5-1.5B-Instruct-GGUF",
+            "models--bartowski--Llama-3.2-3B-Instruct-GGUF",
+        ):
+            hf_snaps = os.path.expanduser(f"~/.cache/huggingface/hub/{hf_dir}/snapshots")
+            if os.path.isdir(hf_snaps):
+                for snap in sorted(os.listdir(hf_snaps), reverse=True):
+                    cand = glob.glob(os.path.join(hf_snaps, snap, "*.gguf"))
+                    if cand:
+                        return os.path.realpath(cand[0])
         return None
 
     def _load_local_model(self):
@@ -67,30 +75,36 @@ class LLMDirector:
             return
         try:
             import mlx_lm
-            local_bundled = os.path.abspath(os.path.join("assets", "models", "llama_3b_mlx"))
-            model_ref = local_bundled if os.path.isfile(os.path.join(local_bundled, "config.json")) else "mlx-community/Llama-3.2-3B-Instruct-4bit"
-            logger.info(f"Initializing local Llama-3.2-3B-Instruct via MLX ({model_ref})...")
+            lite_bundled = os.path.abspath(os.path.join("assets", "models", "cinecut_ai_mlx"))
+            legacy_bundled = os.path.abspath(os.path.join("assets", "models", "llama_3b_mlx"))
+            if os.path.isfile(os.path.join(lite_bundled, "config.json")):
+                model_ref = lite_bundled
+            elif os.path.isfile(os.path.join(legacy_bundled, "config.json")):
+                model_ref = legacy_bundled
+            else:
+                model_ref = "mlx-community/Qwen3-0.6B-4bit"
+            logger.info(f"Initializing CineCut AI Lite via MLX ({model_ref})...")
             self.model, self.tokenizer = mlx_lm.load(model_ref)
             self.backend = "mlx"
             LLMDirector._SHARED_BACKEND = "mlx"
             LLMDirector._SHARED_MODEL = self.model
             LLMDirector._SHARED_TOKENIZER = self.tokenizer
             self.has_llm = True
-            logger.info("Local Llama-3.2-3B-Instruct (MLX) ready.")
+            logger.info("CineCut AI Lite (MLX) ready.")
             return
         except Exception as e:
-            logger.debug(f"MLX backend skipped ({e}); trying cross-platform llama_cpp GGUF...")
+            logger.debug(f"MLX backend skipped ({e}); trying cross-platform GGUF...")
 
         try:
             from llama_cpp import Llama
             from .low_spec_optimizer import HardwareOptimizer
             gguf_path = self._find_local_gguf()
             if not gguf_path or not os.path.isfile(gguf_path):
-                raise FileNotFoundError("Bundled Llama-3.2-3B GGUF not found in assets/models/llama_3b_gguf")
+                raise FileNotFoundError("Bundled CineCut AI Lite GGUF not found in assets/models/cinecut_ai_gguf")
             hw = HardwareOptimizer.get_hardware_profile()
-            n_ctx = 2048 if hw.get("hardware_tier") == "low_spec" else 3072
+            n_ctx = int(hw.get("llm_n_ctx") or 1536)
             n_threads = max(2, int(hw.get("max_threads") or 4))
-            logger.info(f"Initializing local CineCut 3B GGUF (ctx={n_ctx}, threads={n_threads}): {gguf_path}")
+            logger.info(f"Initializing CineCut AI Lite GGUF (ctx={n_ctx}, threads={n_threads}): {os.path.basename(gguf_path)}")
             self.gguf_model = Llama(
                 model_path=gguf_path,
                 n_ctx=n_ctx,
@@ -104,42 +118,77 @@ class LLMDirector:
             LLMDirector._SHARED_BACKEND = "llama_cpp"
             LLMDirector._SHARED_MODEL = self.gguf_model
             self.has_llm = True
-            logger.info("Local CineCut 3B (GGUF) ready.")
+            logger.info("CineCut AI Lite (GGUF) ready.")
         except Exception as e:
-            logger.warning(f"Could not load local 3B LLM ({e}). Falling back to zero-shot local NLP.")
+            logger.warning(f"Could not load local CineCut AI LLM ({e}). Falling back to fast local NLP.")
             self.has_llm = False
 
     def _generate_raw(self, prompt: str, max_tokens: int = 240) -> str:
         """Unified local LLM inference across MLX (macOS) and llama-cpp GGUF (Windows/Linux)."""
+        if "<|start_header_id|>system<|end_header_id|>" in (prompt or "") and "<|start_header_id|>user<|end_header_id|>" in (prompt or ""):
+            m_chat = re.search(
+                r"<\|start_header_id\|>system<\|end_header_id\|>\s*(.*?)\s*<\|eot_id\|>\s*<\|start_header_id\|>user<\|end_header_id\|>\s*(.*?)\s*(?:<\|eot_id\|>|$)",
+                prompt,
+                re.DOTALL,
+            )
+            if m_chat:
+                return self.generate_chat(m_chat.group(1), m_chat.group(2), max_tokens=max_tokens)
         if not self._load_attempted:
             self.ensure_loaded()
         if not getattr(self, "has_llm", False):
             return ""
+        txt = ""
         if self.backend == "mlx" and self.model is not None and self.tokenizer is not None:
             import mlx_lm
-            return mlx_lm.generate(self.model, self.tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False)
-        if self.backend == "llama_cpp" and self.gguf_model is not None:
-            out = self.gguf_model(prompt, max_tokens=max_tokens, stop=["<|eot_id|>", "</s>"], echo=False)
+            txt = mlx_lm.generate(self.model, self.tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False)
+        elif self.backend == "llama_cpp" and self.gguf_model is not None:
+            out = self.gguf_model(prompt, max_tokens=max_tokens, stop=["<|im_end|>", "<|eot_id|>", "</s>"], echo=False)
             choices = out.get("choices") or []
-            return str(choices[0].get("text") or "") if choices else ""
-        return ""
+            txt = str(choices[0].get("text") or "") if choices else ""
+        return re.sub(r"<think>.*?</think>", "", txt or "", flags=re.DOTALL).strip()
 
     def generate_chat(self, system_msg: str, user_msg: str, max_tokens: int = 240) -> str:
-        """Cross-platform chat generation using native MLX chat template or Llama-3 GGUF tags."""
+        """Cross-platform chat generation using native MLX or GGUF embedded chat template (fast non-thinking mode)."""
         if not self.ensure_loaded():
             return ""
+        sys_clean = f"{system_msg}\n/no_think" if "/no_think" not in (system_msg or "") else system_msg
+        msgs = [{"role": "system", "content": sys_clean}, {"role": "user", "content": user_msg}]
+
+        if self.backend == "llama_cpp" and self.gguf_model is not None:
+            try:
+                out = self.gguf_model.create_chat_completion(
+                    messages=msgs,
+                    max_tokens=max_tokens,
+                    temperature=0.25,
+                )
+                choices = out.get("choices") or []
+                txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                return re.sub(r"<think>.*?</think>", "", txt, flags=re.DOTALL).strip()
+            except Exception:
+                pass
+
         prompt = (
-            "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n"
-            f"{system_msg}\n<|eot_id|><|start_header_id|>user<|end_header_id|>\n"
-            f"{user_msg}\n<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
+            f"<|im_start|>system\n{sys_clean}<|im_end|>\n"
+            f"<|im_start|>user\n{user_msg}<|im_end|>\n"
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
         )
         if self.backend == "mlx" and self.tokenizer is not None and hasattr(self.tokenizer, "apply_chat_template"):
             try:
                 prompt = self.tokenizer.apply_chat_template(
-                    [{"role": "system", "content": system_msg}, {"role": "user", "content": user_msg}],
+                    msgs,
                     tokenize=False,
                     add_generation_prompt=True,
+                    enable_thinking=False,
                 )
+            except TypeError:
+                try:
+                    prompt = self.tokenizer.apply_chat_template(
+                        msgs,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                    )
+                except Exception:
+                    pass
             except Exception:
                 pass
         return self._generate_raw(prompt, max_tokens=max_tokens)

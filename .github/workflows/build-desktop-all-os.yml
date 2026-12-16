@@ -32,14 +32,14 @@ jobs:
           .\dist_protected\python_embed\python.exe -c "import sys; sys.path.insert(0, 'dist_protected'); from boot_vault import install_encrypted_import_hook; install_encrypted_import_hook('dist_protected/engine_core.bin'); import main, fleet_manager.server as s; print('WIN_SERVER_IMPORT_OK routes=' + str(len(s.app.routes)))"
           .\dist_protected\python_embed\python.exe -c "import webview; print('WIN_WEBVIEW_OK')" || Write-Host "[CI] webview deferred to Edge/Chrome app fallback"
 
-      - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut 3B GGUF)
+      - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut AI Lite 0.6B GGUF)
         shell: pwsh
         run: |
           .\dist_protected\python_embed\python.exe -c "import os, easyocr, webview, imageio_ffmpeg; os.makedirs('dist_protected/assets/models/easyocr/model', exist_ok=True); os.environ['EASYOCR_MODULE_PATH']=os.path.abspath('dist_protected/assets/models/easyocr'); easyocr.Reader(['en','ko'], gpu=False, verbose=False)"
           .\dist_protected\python_embed\python.exe -c "import os; from faster_whisper import WhisperModel; os.makedirs('dist_protected/assets/models/hf_cache', exist_ok=True); os.environ['HF_HOME']=os.path.abspath('dist_protected/assets/models/hf_cache'); WhisperModel('tiny', device='cpu', compute_type='int8')"
-          New-Item -ItemType Directory -Force -Path dist_protected\assets\models\llama_3b_gguf | Out-Null
-          $ggufUrl = "https://huggingface.co/unsloth/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q2_K.gguf"
-          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\llama_3b_gguf\Llama-3.2-3B-Instruct-Q2_K.gguf
+          New-Item -ItemType Directory -Force -Path dist_protected\assets\models\cinecut_ai_gguf | Out-Null
+          $ggufUrl = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
+          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\cinecut_ai_gguf\Qwen3-0.6B-Q4_K_M.gguf
 
       - name: Compile Windows Launcher (with AppIcon.ico), Setup.exe & Microsoft Store MSIX
         shell: pwsh
@@ -51,7 +51,7 @@ jobs:
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -Wall -municode -mwindows scripts/win_launcher.c temp_win_icon.o -lole32 -lshell32 -luser32 -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           $relVer = ("${{ github.ref_name }}" -replace '^v','')
-          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.9" }
+          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.10" }
           $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; assert 'ctranslate2' not in sys.modules, 'eager ctranslate2 import'; from video_editor.runtime_paths import configure_bundled_ai_environment, ffmpeg_exe; configure_bundled_ai_environment('stage_win/CineCut-Studio/_internal'); open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)) + ' ff=' + str(ffmpeg_exe()))"
           Set-Content -Path "win_probe.py" -Value $probePy
           Start-Process -Wait -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--py", "win_probe.py"

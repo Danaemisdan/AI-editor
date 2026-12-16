@@ -9,6 +9,7 @@ Strictly serious storytelling mode (no comedy trolls / memes).
 """
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import math
@@ -26,12 +27,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from video_editor.low_spec_optimizer import HardwareOptimizer
 from video_editor.reframer import (
     _get_yolo_person_detector,
     _get_yunet_detector,
     _pick_best_detection,
 )
-from video_editor.runtime_paths import run_ffmpeg
+from video_editor.runtime_paths import is_ad_or_bumper_frame, is_ad_or_bumper_text, run_ffmpeg
 from video_editor.subtitle_generator import SubtitleGenerator
 
 logger = logging.getLogger(__name__)
@@ -197,44 +199,56 @@ def find_movie_title_card_ocr(
         cap.release()
         return None
 
+    hw = HardwareOptimizer.get_hardware_profile()
+    ocr_step = float(hw.get("ocr_step_sec") or 3.5)
+    ocr_cap = int(hw.get("ocr_max_samples") or 36)
+
     ignore_tokens = {"neon", "westworld", "plus", "entertainment", "forged", "films", "presents", "directed"}
-    win_opening = list(np.arange(8.0, min(220.0, duration_sec * 0.08), 3.0))
-    # Many Korean / world films drop the main title card at the start of closing credits
+    win_opening = list(np.arange(10.0, min(210.0, duration_sec * 0.08), ocr_step))
     win_closing = []
     if duration_sec > 600.0:
-        c_start = max(240.0, duration_sec - 360.0)
-        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 120.0), 3.5))
+        c_start = max(240.0, duration_sec - 340.0)
+        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 120.0), ocr_step + 0.5))
 
     sample_times = win_opening + win_closing
+    if len(sample_times) > ocr_cap:
+        idxs = np.linspace(0, len(sample_times) - 1, ocr_cap, dtype=int)
+        sample_times = [sample_times[int(k)] for k in idxs]
+
+    def _resize_ocr(fr: np.ndarray) -> np.ndarray:
+        fh, fw = fr.shape[:2]
+        if fw > 480:
+            sc = 480.0 / float(fw)
+            return cv2.resize(fr, (480, max(90, int(fh * sc))), interpolation=cv2.INTER_AREA)
+        return fr
+
     best_hit: Optional[Dict[str, Any]] = None
     best_score = -1.0
 
     for idx, ts in enumerate(sample_times):
-        if progress_cb and idx % 10 == 0:
+        if progress_cb and idx % 6 == 0:
             progress_cb(min(18, 4 + int((idx / max(1, len(sample_times))) * 14)), f"OCR scanning title screen at {int(ts)}s...")
         cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
         ret, frame = cap.read()
-        if not ret or frame is None:
-            continue
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        if float(gray.mean()) < 16.0 or float(gray.std()) < 10.0:
+        if not ret or frame is None or is_ad_or_bumper_frame(frame):
             continue
 
-        h, w = frame.shape[:2]
-        ocr_frame = frame
-        if w > 640:
-            scale = 640.0 / float(w)
-            ocr_frame = cv2.resize(frame, (640, max(120, int(h * scale))), interpolation=cv2.INTER_AREA)
+        ocr_frame = _resize_ocr(frame)
         oh, ow = ocr_frame.shape[:2]
         res = reader.readtext(ocr_frame, detail=1)
         if not res:
             continue
         texts = [r[1].strip() for r in res if r[1].strip()]
-        joined_clean = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
+        joined_raw = " ".join(texts)
+        if is_ad_or_bumper_text(joined_raw):
+            continue
+        joined_clean = re.sub(r"[^a-z0-9]", "", joined_raw.lower())
         if any(bad in joined_clean for bad in ignore_tokens) and target_clean not in joined_clean:
             continue
 
         for box, txt, conf in res:
+            if is_ad_or_bumper_text(txt):
+                continue
             t_clean = re.sub(r"[^a-z0-9]", "", txt.lower())
             if target_clean == t_clean or (len(target_clean) >= 4 and target_clean in t_clean and len(t_clean) <= len(target_clean) + 2):
                 xs = [p[0] for p in box]
@@ -242,7 +256,6 @@ def find_movie_title_card_ocr(
                 area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, ow * oh))
                 cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, ow))
                 center_bonus = 1.0 - abs(cx_norm - 0.5) * 1.2
-                # Big standalone centered title gets huge score vs tiny inline subtitles
                 score = area_ratio * 10.0 + center_bonus * 0.6 + float(conf) * 0.4 + (0.5 if len(texts) <= 2 else 0.0)
                 if score > best_score and area_ratio >= 0.018:
                     best_score = score
@@ -252,34 +265,35 @@ def find_movie_title_card_ocr(
                         "area_ratio": round(area_ratio, 4),
                         "score": round(score, 3),
                     }
+        # Early-stop OCR once we find a strong centered title card instead of scanning ~100 more frames
+        if best_hit is not None and best_score >= 1.8:
+            break
 
     if best_hit is not None:
-        # Refine exact [start, end] at 0.5s steps around peak so transition/fade-in looks surgical
         peak = best_hit["peak"]
         t_start = peak
-        for off in np.arange(0.5, 5.5, 0.5):
+        for off in np.arange(0.5, 4.5, 0.5):
             probe = max(0.0, peak - float(off))
             cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
             ret, fr = cap.read()
-            if not ret or fr is None:
+            if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            texts = [r[1].strip() for r in reader.readtext(fr, detail=1)]
+            texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
             jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
             if target_clean in jc:
                 t_start = probe
             else:
-                # Include 1.0s of leading scenic pan right before title fades in
                 t_start = max(0.0, probe - 0.8)
                 break
 
         t_end = peak + 1.0
-        for off in np.arange(0.5, 5.5, 0.5):
+        for off in np.arange(0.5, 4.5, 0.5):
             probe = min(duration_sec - 1.0, peak + float(off))
             cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
             ret, fr = cap.read()
-            if not ret or fr is None:
+            if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            texts = [r[1].strip() for r in reader.readtext(fr, detail=1)]
+            texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
             jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
             if target_clean in jc:
                 t_end = probe + 0.5
@@ -294,7 +308,7 @@ def find_movie_title_card_ocr(
 
 
 def _llm_chat_generate(llm_director: Any, system_msg: str, user_msg: str, max_tokens: int = 140) -> str:
-    """Formats messages cleanly using cross-platform CineCut 3B (MLX on macOS / GGUF on Windows/Linux)."""
+    """Formats messages cleanly using cross-platform CineCut Lite AI (MLX on macOS / GGUF on Windows/Linux)."""
     if llm_director is None:
         return ""
     if hasattr(llm_director, "generate_chat"):
@@ -332,38 +346,94 @@ def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_n
     return english_line
 
 
+def _translate_texts_batch(
+    texts: List[str],
+    language: str,
+    llm_director: Any = None,
+    movie_name: str = "",
+) -> List[str]:
+    """
+    Translates crisp English AI scene summaries into natural target narration (e.g. Telugu/Hindi/Tamil)
+    concurrently in 1-to-1 alignment, falling back to local LLM or original line when offline.
+    """
+    lang_norm = str(language or "en").strip().lower()[:2]
+    if not texts or lang_norm in ("", "en", "au"):
+        return list(texts)
+
+    import urllib.parse
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _tr_one(idx_txt: Tuple[int, str]) -> Tuple[int, str]:
+        i, src = idx_txt
+        clean_src = re.sub(r"\s+", " ", str(src or "")).strip()
+        if not clean_src:
+            return i, clean_src
+        # Skip if already predominantly in target script (e.g., Telugu block U+0C00-U+0C7F)
+        if lang_norm == "te" and sum(1 for c in clean_src if "\u0c00" <= c <= "\u0c7f") >= 4:
+            return i, clean_src
+        try:
+            url = (
+                "https://translate.googleapis.com/translate_a/single"
+                f"?client=gtx&sl=auto&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
+                + urllib.parse.quote(clean_src)
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+            if out:
+                return i, out
+        except Exception:
+            pass
+        if lang_norm == "te" and llm_director is not None:
+            alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
+            if alt:
+                return i, alt
+        return i, clean_src
+
+    out_list = list(texts)
+    workers = max(1, min(4, len(texts)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for i, res_txt in pool.map(_tr_one, list(enumerate(texts))):
+            out_list[i] = res_txt
+    return out_list
+
+
 def _auto_pick_visual_shot(
     cap: Optional[cv2.VideoCapture],
     yunet: Any,
     yolo: Any,
     sub_cues: List[Tuple[float, float, str]],
     duration_sec: float,
+    use_yolo: bool = True,
 ) -> Tuple[float, float, str]:
     """
     Inspects candidate frames at dramatic dialogue timestamps within a chapter window,
-    rejects dark/blank shots, detects subjects via YuNet + YOLOv8n, and selects both
+    rejects ads/censor slates/dark/blank shots, detects subjects via YuNet + YOLOv8n, and selects both
     the best scene timestamp and the optimal framing mode (`two_speaker_cut`, `track_pan`, `scene_wide`).
     """
-    if not sub_cues:
+    clean_cues = [c for c in sub_cues if not is_ad_or_bumper_text(c[2])] or sub_cues
+    if not clean_cues:
         return 0.0, 6.0, "scene_wide"
-    mid_cue = sub_cues[len(sub_cues) // 2]
+    mid_cue = clean_cues[len(clean_cues) // 2]
     best_s, best_e, best_mode = max(0.0, mid_cue[0] - 2.0), min(duration_sec, mid_cue[1] + 5.0), "scene_wide"
     if cap is None or not cap.isOpened():
         return best_s, best_e, best_mode
 
     tension_words = ("monster", "alien", "shoot", "gun", "dead", "kill", "blood", "run", "ship", "baby", "trap", "help")
     ranked = sorted(
-        sub_cues,
+        clean_cues,
         key=lambda c: sum(2 for w in tension_words if w in c[2].lower()) + min(2.0, len(c[2]) * 0.03),
         reverse=True,
-    )[:4]
+    )[:3]
 
     best_score = -1.0
     for c in ranked:
         t_probe = max(0.0, min(duration_sec - 4.0, c[0]))
         cap.set(cv2.CAP_PROP_POS_MSEC, t_probe * 1000.0)
         ret1, f1 = cap.read()
-        if not ret1 or f1 is None:
+        if not ret1 or f1 is None or is_ad_or_bumper_frame(f1):
             continue
         gray1 = cv2.cvtColor(f1, cv2.COLOR_BGR2GRAY)
         luma = float(gray1.mean())
@@ -381,16 +451,19 @@ def _auto_pick_visual_shot(
         cands: List[Tuple[float, float, float]] = []
         if yunet is not None:
             try:
-                yunet.setInputSize((w, h))
-                _, faces = yunet.detect(f1)
+                det_w = min(w, 480)
+                det_h = max(64, int(round(h * (det_w / float(max(1, w))))))
+                det_f = cv2.resize(f1, (det_w, det_h), interpolation=cv2.INTER_AREA) if w > 480 else f1
+                yunet.setInputSize((det_w, det_h))
+                _, faces = yunet.detect(det_f)
                 if faces is not None:
                     for fc in faces:
-                        cands.append(((float(fc[0]) + float(fc[2]) * 0.5) / w, (float(fc[2]) * float(fc[3])) / max(1, w * h), float(fc[14])))
+                        cands.append(((float(fc[0]) + float(fc[2]) * 0.5) / det_w, (float(fc[2]) * float(fc[3])) / max(1, det_w * det_h), float(fc[14])))
             except Exception:
                 pass
-        if not cands and yolo is not None:
+        if use_yolo and not cands and yolo is not None:
             try:
-                preds = yolo.predict(f1, classes=[0], conf=0.30, imgsz=384, verbose=False)
+                preds = yolo.predict(f1, classes=[0], conf=0.30, imgsz=320, verbose=False)
                 if preds and preds[0].boxes is not None:
                     for box, conf in zip(preds[0].boxes.xyxy.cpu().numpy(), preds[0].boxes.conf.cpu().numpy()):
                         cx = ((float(box[0]) + float(box[2])) * 0.5) / w
@@ -413,9 +486,20 @@ def _auto_pick_visual_shot(
         vis_score = min(85.0, luma * 0.65) + min(45.0, std * 0.8) + min(25.0, mot * 1.2) + subject_bonus
         if vis_score > best_score:
             best_score = vis_score
-            best_s = max(0.0, t_probe - 1.5)
+            best_s = max(0.0, t_probe - 0.5)
             best_e = min(duration_sec, t_probe + 8.5)
             best_mode = mode
+
+    # Ensure the chosen scene start never walks back into an ad/censor slate or black bumper
+    if cap is not None and cap.isOpened():
+        probe_s = best_s
+        while probe_s < max(best_s + 0.1, best_e - 1.5):
+            cap.set(cv2.CAP_PROP_POS_MSEC, probe_s * 1000.0)
+            ok_s, fr_s = cap.read()
+            if ok_s and fr_s is not None and not is_ad_or_bumper_frame(fr_s):
+                best_s = probe_s
+                break
+            probe_s += 0.5
     return best_s, best_e, best_mode
 
 
@@ -440,6 +524,7 @@ def generate_recap_beat_plan_from_cues(
     and assign camera behavior (`two_speaker_cut`, `track_pan`, `scene_wide`), binds the OCR title screen,
     and crafts serious narration beats via local LLMDirector.
     """
+    cues = [c for c in (cues or []) if not is_ad_or_bumper_text(c[2])]
     if not cues:
         # Silent or music-only video fallback: slice chronological visual scene windows cleanly
         safe_dur = max(6.0, float(duration_sec or 30.0))
@@ -449,7 +534,7 @@ def generate_recap_beat_plan_from_cues(
 
     end_guard = max(duration_sec * 0.92, duration_sec - 60.0) if duration_sec > 120.0 else duration_sec
     part1_end = min(end_guard, duration_sec * (0.66 if num_parts >= 2 else 0.96))
-    start_t = cues[0][0]
+    start_t = max(cues[0][0], 10.0 if duration_sec > 180.0 else 0.0)
     end_t = part1_end if part == 1 else end_guard
 
     # Look for highest-tension twist cue around 58%-70% of full movie for Part 1 ending
@@ -465,8 +550,25 @@ def generate_recap_beat_plan_from_cues(
     step = (end_t - start_t) / float(max(1, num_beats - 2))
     beats: List[RecapBeat] = []
 
-    title_s = float(title_hit["start"]) if title_hit else start_t + 3.0
-    title_e = float(title_hit["end"]) if title_hit else start_t + 8.0
+    hw = HardwareOptimizer.get_hardware_profile()
+    use_yolo = bool(hw.get("use_yolo", True))
+    cap = cv2.VideoCapture(video_path) if (video_path and os.path.exists(video_path)) else None
+    yunet = _get_yunet_detector() if cap is not None else None
+    yolo = _get_yolo_person_detector() if (cap is not None and use_yolo) else None
+
+    if title_hit:
+        title_s, title_e = float(title_hit["start"]), float(title_hit["end"])
+    else:
+        # Skip upfront ads/censor slates to locate first real bright cinema shot for the opening announcement
+        title_s, title_e = start_t + 2.0, start_t + 7.0
+        if cap is not None and cap.isOpened():
+            for probe_off in range(0, 60, 4):
+                p_t = min(max(0.0, duration_sec - 5.0), start_t + probe_off)
+                cap.set(cv2.CAP_PROP_POS_MSEC, p_t * 1000.0)
+                ok_p, fr_p = cap.read()
+                if ok_p and fr_p is not None and not is_ad_or_bumper_frame(fr_p):
+                    title_s, title_e = p_t, min(duration_sec, p_t + 5.5)
+                    break
 
     yr_tag = f"{release_year.strip()}లో " if str(release_year or "").strip() else ""
     ind_tag = f"{industry.strip()} నుండి వచ్చిన " if str(industry or "").strip() else ""
@@ -487,10 +589,6 @@ def generate_recap_beat_plan_from_cues(
         chapter_label="Title Card",
     ))
 
-    cap = cv2.VideoCapture(video_path) if (video_path and os.path.exists(video_path)) else None
-    yunet = _get_yunet_detector() if cap is not None else None
-    yolo = _get_yolo_person_detector() if cap is not None else None
-
     # 1. Select exact visual shot & matching dialogue window for every chapter first
     chapter_specs: List[Dict[str, Any]] = []
     for idx in range(num_beats - 2):
@@ -499,7 +597,7 @@ def generate_recap_beat_plan_from_cues(
         sub_cues = [c for c in cues if w0 <= c[0] < w1]
         if not sub_cues:
             continue
-        scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec)
+        scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
         scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
         snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:420]
         mid_cue = scene_cues[len(scene_cues) // 2]
@@ -521,18 +619,14 @@ def generate_recap_beat_plan_from_cues(
     if cap is not None:
         cap.release()
 
-    # 2. Batch LLM recap narration cleanly (8 scenes per call directly in target language -> ~12x faster on CPU!)
+    # 2. Batch LLM recap narration in crisp English (small SLMs are 5x sharper/faster in English),
+    # then translate 1-to-1 into natural target language (Telugu/Hindi/Tamil) with distinct per-scene lines.
     narrations: Dict[int, str] = {}
     has_ready_llm = bool(
         llm_director is not None
         and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
     )
     if has_ready_llm and chapter_specs:
-        lang_label = (
-            "fluent natural Telugu script (తెలుగు లిపి)" if language == "te"
-            else ("fluent natural Hindi (हिन्दी)" if language == "hi"
-                  else ("fluent natural Tamil (தமிழ்)" if language == "ta" else "concise third-person English"))
-        )
         prev_tail = ""
         for b_start in range(0, len(chapter_specs), 8):
             chunk = chapter_specs[b_start:b_start + 8]
@@ -540,15 +634,16 @@ def generate_recap_beat_plan_from_cues(
                 f"{sp['idx']}: [{sp['shot_hint']}] {sp['snippet'][:240]}"
                 for sp in chunk
             )
-            prev_ctx = f"Previous chapter summary: {prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"Previous chapter: {prev_tail}\n" if prev_tail else ""
             sys_p = (
-                f"You are narrating an accurate chronological movie recap of '{movie_name}' ({release_year} {industry}). "
-                f"For each numbered scene below, write 1 crisp narrative sentence (max 20 words) strictly in {lang_label} "
-                "grounded ONLY in that scene's dialogue and visual framing. "
+                f"You are narrating a chronological movie recap of '{movie_name}' ({release_year} {industry}). "
+                "For each numbered scene below, write 1 distinct short third-person English sentence (max 16 words) "
+                "describing ONLY what happens in that specific scene based on its dialogue and framing. "
+                "Do NOT repeat sentences across scenes. "
                 'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
             )
             usr_p = f"{prev_ctx}Scenes:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(900, 110 * len(chunk)))
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(640, 75 * len(chunk)))
             parsed_ok = False
             try:
                 m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
@@ -564,19 +659,26 @@ def generate_recap_beat_plan_from_cues(
             except Exception:
                 pass
             if not parsed_ok:
-                # Lightweight single-call fallback only for chunks that failed JSON batching
                 for sp in chunk:
                     if sp["idx"] not in narrations:
                         out_one = _llm_chat_generate(
                             llm_director,
-                            f"Summarize this scene of '{movie_name}' in 1 concise sentence in {lang_label}.",
+                            f"Summarize this scene of '{movie_name}' in 1 concise English sentence (max 15 words).",
                             sp["snippet"],
-                            max_tokens=70,
+                            max_tokens=55,
                         )
                         narrations[sp["idx"]] = (out_one.splitlines()[0].strip() if out_one else sp["fallback"])
 
+    raw_en_lines = [narrations.get(sp["idx"]) or sp["fallback"] for sp in chapter_specs]
+    final_lines = _translate_texts_batch(
+        raw_en_lines,
+        language=language,
+        llm_director=llm_director,
+        movie_name=movie_name,
+    )
+
     for pos, sp in enumerate(chapter_specs):
-        nar = narrations.get(sp["idx"]) or sp["fallback"]
+        nar = final_lines[pos] if pos < len(final_lines) else (narrations.get(sp["idx"]) or sp["fallback"])
         is_last = (pos == len(chapter_specs) - 1)
         beats.append(RecapBeat(
             index=len(beats) + 1,
@@ -846,23 +948,31 @@ def synthesize_beats_voiceover(
             raise last_exc
 
     async def _run_all():
-        for i, beat in enumerate(beats):
-            if progress_cb:
-                progress_cb(20 + int((i / max(1, len(beats))) * 18), f"Synthesizing {language.upper()} VO beat {i + 1}/{len(beats)}...")
-            raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
-            clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
-            await _tts_with_fallback(beat.narration, raw_mp3, rate, pitch)
-            dur = _trim_silence_and_measure(raw_mp3, clean_wav)
-            beat.audio_path = clean_wav
-            beat.audio_dur = dur
+        sem = asyncio.Semaphore(4)
+        done_cnt = 0
 
-            if beat.is_cliffhanger and beat.cta_narration:
-                cta_raw = os.path.join(temp_dir, f"vo_cta_raw_{i:02d}.mp3")
-                cta_wav = os.path.join(temp_dir, f"vo_cta_{i:02d}.wav")
-                await _tts_with_fallback(beat.cta_narration, cta_raw, "+12%", pitch)
-                cta_dur = _trim_silence_and_measure(cta_raw, cta_wav)
-                beat.cta_audio_path = cta_wav
-                beat.cta_audio_dur = cta_dur
+        async def _synth_one(i: int, beat: RecapBeat) -> None:
+            nonlocal done_cnt
+            async with sem:
+                raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
+                clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
+                await _tts_with_fallback(beat.narration, raw_mp3, rate, pitch)
+                dur = await asyncio.to_thread(_trim_silence_and_measure, raw_mp3, clean_wav)
+                beat.audio_path = clean_wav
+                beat.audio_dur = dur
+
+                if beat.is_cliffhanger and beat.cta_narration:
+                    cta_raw = os.path.join(temp_dir, f"vo_cta_raw_{i:02d}.mp3")
+                    cta_wav = os.path.join(temp_dir, f"vo_cta_{i:02d}.wav")
+                    await _tts_with_fallback(beat.cta_narration, cta_raw, "+12%", pitch)
+                    cta_dur = await asyncio.to_thread(_trim_silence_and_measure, cta_raw, cta_wav)
+                    beat.cta_audio_path = cta_wav
+                    beat.cta_audio_dur = cta_dur
+                done_cnt += 1
+                if progress_cb:
+                    progress_cb(20 + int((done_cnt / max(1, len(beats))) * 18), f"Synthesizing {language.upper()} VO beat {done_cnt}/{len(beats)}...")
+
+        await asyncio.gather(*(_synth_one(i, b) for i, b in enumerate(beats)))
 
     asyncio.run(_run_all())
 
@@ -919,12 +1029,14 @@ def _analyze_clip_subjects(
     dur: float,
     src_w: int,
     src_h: int,
+    subject_fps: float = 2.0,
+    use_yolo: bool = True,
 ) -> Dict[str, Any]:
     """
-    Analyzes faces & people across [t0, t0 + dur] at ~2.5 fps using YuNet + YOLOv8n
+    Analyzes faces & people across [t0, t0 + dur] at adaptive fps using YuNet + optional YOLOv8n
     to drive smooth camera pan tracking OR crisp two-speaker alternation cuts.
     """
-    steps = max(4, min(20, int(dur * 2.5)))
+    steps = max(4, min(14, int(dur * max(1.0, subject_fps))))
     sample_ts = np.linspace(t0 + 0.15, t0 + max(0.3, dur - 0.15), steps)
     raw_xs: List[Optional[float]] = []
     sal_xs: List[float] = []
@@ -961,9 +1073,9 @@ def _analyze_clip_subjects(
             except Exception:
                 pass
 
-        if not cands and yolo is not None:
+        if use_yolo and not cands and yolo is not None:
             try:
-                preds = yolo.predict(det_fr, classes=[0], conf=0.30, imgsz=384, verbose=False)
+                preds = yolo.predict(det_fr, classes=[0], conf=0.30, imgsz=320, verbose=False)
                 if preds and preds[0].boxes is not None and len(preds[0].boxes) > 0:
                     xyxy = preds[0].boxes.xyxy.cpu().numpy()
                     confs = preds[0].boxes.conf.cpu().numpy()
@@ -1162,6 +1274,56 @@ def _render_subscribe_bell_overlay_pngs(
     return pattern
 
 
+def _prepare_recap_clip_plan(
+    cap: cv2.VideoCapture,
+    video_path: str,
+    beat: RecapBeat,
+    movie_dur: float,
+    src_w: int,
+    src_h: int,
+    yunet: Any,
+    yolo: Any,
+    subject_fps: float = 2.0,
+    use_yolo: bool = True,
+) -> Dict[str, Any]:
+    """Computes bright non-ad window + YuNet/YOLO framing plan before parallel FFmpeg rendering."""
+    main_dur = beat.audio_dur + 0.14
+    cta_dur = (beat.cta_audio_dur + 0.45) if (beat.is_cliffhanger and beat.cta_audio_dur > 0) else 0.0
+    total_dur = main_dur + cta_dur
+
+    if beat.is_title_card:
+        span_avail = max(0.5, beat.scene_end - beat.scene_start)
+        clip_dur = max(3.5, total_dur)
+        clip_t0 = max(0.0, beat.scene_start)
+        title_pts_mul = min(1.8, max(1.0, clip_dur / span_avail))
+    else:
+        clip_t0, _ = _find_bright_scene_window(cap, beat.scene_start, beat.scene_end, main_dur, movie_dur)
+        clip_dur = total_dur
+        title_pts_mul = 1.0
+
+    sub_info = None
+    avg_luma = 80.0
+    if not beat.is_title_card:
+        sub_info = _analyze_clip_subjects(
+            cap, yunet, yolo, clip_t0, min(clip_dur, 12.0), src_w, src_h,
+            subject_fps=subject_fps, use_yolo=use_yolo,
+        )
+        cap.set(cv2.CAP_PROP_POS_MSEC, (clip_t0 + 0.5) * 1000.0)
+        r_l, fr_l = cap.read()
+        if r_l and fr_l is not None:
+            avg_luma = float(cv2.cvtColor(fr_l, cv2.COLOR_BGR2GRAY).mean())
+
+    return {
+        "main_dur": main_dur,
+        "cta_dur": cta_dur,
+        "clip_t0": clip_t0,
+        "clip_dur": clip_dur,
+        "title_pts_mul": title_pts_mul,
+        "sub_info": sub_info,
+        "avg_luma": avg_luma,
+    }
+
+
 def _render_single_recap_clip(
     video_path: str,
     beat: RecapBeat,
@@ -1174,45 +1336,24 @@ def _render_single_recap_clip(
     yunet: Any,
     yolo: Any,
     temp_dir: str,
+    plan: Optional[Dict[str, Any]] = None,
+    fps: int = 30,
 ) -> None:
     """
-    Renders one precision 9:16 cinema-framed visual beat with:
-      - Wide full-aspect title screen framing (`title_wide`)
-      - Two-person dialogue jumping cleanly between Speaker A and Speaker B (`two_speaker_cut`)
-      - Continuous moving character panning via piecewise linear FFmpeg crop (`track_pan`)
-      - Rich darkened Gaussian backdrop (zero dead black bars)
-      - Progressive Gaussian blur + Subscribe Pill + Ringing Bell popup on the final Cliffhanger CTA phase!
+    Renders one precision 9:16 cinema-framed visual beat using precomputed subject tracking plan.
     """
-    fps = 30
-    main_dur = beat.audio_dur + 0.14
-    cta_dur = (beat.cta_audio_dur + 0.45) if (beat.is_cliffhanger and beat.cta_audio_dur > 0) else 0.0
-    total_dur = main_dur + cta_dur
+    if plan is None:
+        cap = cv2.VideoCapture(video_path)
+        plan = _prepare_recap_clip_plan(cap, video_path, beat, movie_dur, src_w, src_h, yunet, yolo)
+        cap.release()
 
-    cap = cv2.VideoCapture(video_path)
-    if beat.is_title_card:
-        # Align title peak cleanly with the second half of the announcement beat so title stays bright and unclipped
-        span_avail = max(0.5, beat.scene_end - beat.scene_start)
-        clip_dur = max(3.5, total_dur)
-        if clip_dur <= span_avail:
-            clip_t0 = max(0.0, beat.scene_start)
-        else:
-            clip_t0 = max(0.0, beat.scene_start)
-        # Speed factor if card window is slightly shorter than spoken line -> slow motion holds title visibly without black fade
-        title_pts_mul = min(1.8, max(1.0, clip_dur / span_avail))
-    else:
-        clip_t0, _ = _find_bright_scene_window(cap, beat.scene_start, beat.scene_end, main_dur, movie_dur)
-        clip_dur = total_dur
-        title_pts_mul = 1.0
-
-    sub_info = None
-    avg_luma = 80.0
-    if not beat.is_title_card:
-        sub_info = _analyze_clip_subjects(cap, yunet, yolo, clip_t0, min(clip_dur, 12.0), src_w, src_h)
-        cap.set(cv2.CAP_PROP_POS_MSEC, (clip_t0 + 0.5) * 1000.0)
-        r_l, fr_l = cap.read()
-        if r_l and fr_l is not None:
-            avg_luma = float(cv2.cvtColor(fr_l, cv2.COLOR_BGR2GRAY).mean())
-    cap.release()
+    main_dur = plan["main_dur"]
+    cta_dur = plan["cta_dur"]
+    clip_t0 = plan["clip_t0"]
+    clip_dur = plan["clip_dur"]
+    title_pts_mul = plan["title_pts_mul"]
+    sub_info = plan["sub_info"]
+    avg_luma = plan["avg_luma"]
 
     # Clamp end inside movie runtime; for cliffhanger hold the sharp realization frame into CTA blur
     if beat.is_title_card:
@@ -1233,9 +1374,9 @@ def _render_single_recap_clip(
         if r.returncode != 0:
             run_ffmpeg([*cmd_base, *cpu_fallback, *cmd_tail], capture_output=True, check=True)
 
-    fg_h = 1152 if not beat.is_title_card else int(round(target_w * (src_h / float(max(1, src_w)))))
-    fg_h = (fg_h // 2) * 2
-    fg_y = max(60, (target_h - fg_h) // 2 - (70 if not beat.is_title_card else 40))
+    fg_h = int(round(target_h * 0.60)) // 2 * 2 if not beat.is_title_card else int(round(target_w * (src_h / float(max(1, src_w)))))
+    fg_h = max(240, min(target_h - 120, (fg_h // 2) * 2))
+    fg_y = max(40, (target_h - fg_h) // 2 - (int(round(target_h * 0.036)) if not beat.is_title_card else int(round(target_h * 0.02))))
 
     if beat.is_title_card:
         # Full-width unclipped title card over 4x downscaled blurry backdrop -> 16x faster CPU blur!
@@ -1302,7 +1443,10 @@ def _render_single_recap_clip(
         blur_t = round(main_dur, 3)
         cta_frames = max(60, int(round(cta_dur * fps)) + 30)
         ov_dir = os.path.join(temp_dir, "subscribe_ov")
-        ov_pattern = _render_subscribe_bell_overlay_pngs(ov_dir, cta_frames, width=860, height=230, fps=fps)
+        ov_w = max(480, int(round(target_w * 0.796)) // 2 * 2)
+        ov_h = max(140, int(round(ov_w * 0.267)) // 2 * 2)
+        ov_y = int(round(target_h * 0.51))
+        ov_pattern = _render_subscribe_bell_overlay_pngs(ov_dir, cta_frames, width=ov_w, height=ov_h, fps=fps)
 
         fc_cliff = (
             f"{base_vf};"
@@ -1310,7 +1454,7 @@ def _render_single_recap_clip(
             f"[to_blur]scale=270:480:flags=fast_bilinear,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness=-0.06:saturation=0.85[blurred];"
             f"[sharp][blurred]blend=all_expr='if(lt(T,{blur_t}),A,if(lt(T,{blur_t + 0.55:.3f}),A*(1-(T-{blur_t})/{0.55})+B*((T-{blur_t})/{0.55}),B))'[blended];"
             f"[1:v]setpts=PTS-STARTPTS+{blur_t:.3f}/TB[subov];"
-            f"[blended][subov]overlay=(W-w)/2:980:enable='gte(t,{blur_t})':eof_action=repeat,format=yuv420p[vout]"
+            f"[blended][subov]overlay=(W-w)/2:{ov_y}:enable='gte(t,{blur_t})':eof_action=repeat,format=yuv420p[vout]"
         )
         _run_enc(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-framerate", str(fps), "-i", ov_pattern, "-filter_complex", fc_cliff, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
@@ -1458,6 +1602,7 @@ def render_movie_recap_video(
     hw_prof = HardwareOptimizer.apply_runtime_memory_caps()
     eff_preset = hw_prof.get("ffmpeg_preset", "veryfast")
     eff_crf = hw_prof.get("ffmpeg_crf", "20")
+    eff_fps = int(hw_prof.get("target_fps") or 30)
 
     def _wait_if_paused_or_stop() -> None:
         if not control_cb:
@@ -1472,11 +1617,12 @@ def render_movie_recap_video(
             return
 
     if aspect_ratio == "16:9":
-        target_w, target_h = 1920, 1080
+        target_w, target_h = (1280, 720) if hw_prof.get("downscale_render") else (1920, 1080)
     elif aspect_ratio == "1:1":
-        target_w, target_h = 1080, 1080
+        target_w, target_h = (720, 720) if hw_prof.get("downscale_render") else (1080, 1080)
     else:
-        target_w, target_h = 1080, 1920
+        target_w = int(hw_prof.get("render_width") or 1080)
+        target_h = int(hw_prof.get("render_height") or 1920)
 
     info = _ffprobe_info(movie_video_path)
     vstream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
@@ -1594,33 +1740,62 @@ def render_movie_recap_video(
             capture_output=True, check=True,
         )
 
+    use_yolo = bool(hw_prof.get("use_yolo", True))
+    subject_fps = float(hw_prof.get("subject_fps") or 2.0)
     yunet = _get_yunet_detector()
-    yolo = _get_yolo_person_detector()
+    yolo = _get_yolo_person_detector() if use_yolo else None
+
+    # 1. Run thread-safe OpenCV/YuNet framing analysis cleanly, then encode clips in parallel workers
+    clip_jobs: List[Tuple[int, RecapBeat, str, Dict[str, Any]]] = []
+    cap_scan = cv2.VideoCapture(movie_video_path)
+    for idx, b in enumerate(beats):
+        _wait_if_paused_or_stop()
+        if progress_cb and idx % 3 == 0:
+            progress_cb(40 + int((idx / max(1, len(beats))) * 12), f"Analyzing framing {idx + 1}/{len(beats)} ({b.shot_mode})...")
+        c_path = os.path.join(temp_dir, f"clip_{idx:02d}.mp4")
+        pl = _prepare_recap_clip_plan(
+            cap_scan, movie_video_path, b, movie_dur, src_w, src_h, yunet, yolo,
+            subject_fps=subject_fps, use_yolo=use_yolo,
+        )
+        clip_jobs.append((idx, b, c_path, pl))
+    cap_scan.release()
+    HardwareOptimizer.release_memory()
+
+    parallel_n = max(1, min(3, int(hw_prof.get("parallel_encodes") or 1)))
+    rendered_done = 0
+
+    def _encode_one(item: Tuple[int, RecapBeat, str, Dict[str, Any]]) -> str:
+        _, b_it, c_out, pl = item
+        _render_single_recap_clip(
+            video_path=movie_video_path,
+            beat=b_it,
+            clip_out_path=c_out,
+            movie_dur=movie_dur,
+            src_w=src_w,
+            src_h=src_h,
+            target_w=target_w,
+            target_h=target_h,
+            yunet=None,
+            yolo=None,
+            temp_dir=temp_dir,
+            plan=pl,
+            fps=eff_fps,
+        )
+        return c_out
+
     clip_paths: List[str] = []
+    with ThreadPoolExecutor(max_workers=parallel_n) as pool:
+        for c_out in pool.map(_encode_one, clip_jobs):
+            _wait_if_paused_or_stop()
+            clip_paths.append(c_out)
+            rendered_done += 1
+            if progress_cb:
+                progress_cb(52 + int((rendered_done / max(1, len(clip_jobs))) * 26), f"Rendered scene {rendered_done}/{len(clip_jobs)} ({eff_fps}fps {target_w}x{target_h})...")
+
     vid_concat_txt = os.path.join(temp_dir, "vid_concat.txt")
     with open(vid_concat_txt, "w") as vf:
-        for idx, b in enumerate(beats):
-            _wait_if_paused_or_stop()
-            if progress_cb:
-                progress_cb(40 + int((idx / max(1, len(beats))) * 38), f"Framing & tracking scene {idx + 1}/{len(beats)} ({b.shot_mode})...")
-            c_path = os.path.join(temp_dir, f"clip_{idx:02d}.mp4")
-            _render_single_recap_clip(
-                video_path=movie_video_path,
-                beat=b,
-                clip_out_path=c_path,
-                movie_dur=movie_dur,
-                src_w=src_w,
-                src_h=src_h,
-                target_w=target_w,
-                target_h=target_h,
-                yunet=yunet,
-                yolo=yolo,
-                temp_dir=temp_dir,
-            )
-            clip_paths.append(c_path)
+        for c_path in clip_paths:
             vf.write(f"file '{os.path.abspath(c_path)}'\n")
-            if (idx + 1) % 4 == 0:
-                HardwareOptimizer.release_memory()
 
     _wait_if_paused_or_stop()
     HardwareOptimizer.release_memory()

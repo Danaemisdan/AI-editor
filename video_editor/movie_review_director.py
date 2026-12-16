@@ -22,7 +22,7 @@ import numpy as np
 from .background_remover import composite_person_over_background
 from .multi_clip_composer import MultiClipComposer
 from .reframer import build_reframe_filter
-from .runtime_paths import run_ffmpeg
+from .runtime_paths import is_ad_or_bumper_frame, is_ad_or_bumper_text, run_ffmpeg
 from .title_credits_renderer import render_end_credits_mp4, render_title_card_mp4
 from .troll_library import match_troll_for_beat, resolve_troll_video_path
 
@@ -340,8 +340,8 @@ def acquire_movie_footage(
 
     src_dur = _ffprobe_duration(downloaded, 90.0)
     remux_ok = False
-    if downloaded.lower().endswith(".mp4") and src_dur > 240.0:
-        # Fast stream copy for full movies (>4 min) so 2-hour features finish in ~2s instead of re-encoding
+    if src_dur > 240.0:
+        # Never re-encode full 1-3h movies (.mp4/.mkv/.webm): stream-copy to mp4 or use original directly
         try:
             run_ffmpeg(
                 ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", downloaded, "-c", "copy", "-movflags", "+faststart", cached_mp4],
@@ -350,6 +350,8 @@ def acquire_movie_footage(
             remux_ok = os.path.exists(cached_mp4) and os.path.getsize(cached_mp4) > 100_000
         except Exception:
             remux_ok = False
+        if not remux_ok and os.path.exists(downloaded) and os.path.getsize(downloaded) > 100_000:
+            return downloaded
 
     if not remux_ok:
         run_ffmpeg(
@@ -644,7 +646,9 @@ def index_trailer_shots(
                 except Exception:
                     pass
 
-            # Reject empty/dark/overexposed/static blank frames cleanly
+            # Reject ads, censor certificates, empty/dark/overexposed/static blank frames cleanly
+            if is_ad_or_bumper_frame(act2):
+                continue
             if contrast_std < 22.0 or brightness < 0.08 or brightness > 0.90:
                 continue
             if faces == 0 and motion < 0.014:
@@ -682,6 +686,8 @@ def index_trailer_shots(
             scene_words = " ".join(
                 c["text"] for c in caps_cues if c.get("end", 0) >= t0 - 8.0 and c.get("start", 0) <= t1 + 8.0
             )[:240]
+            if is_ad_or_bumper_text(scene_words):
+                continue
 
             chosen_entry = {
                 "idx": len(shots),
@@ -1026,13 +1032,16 @@ def render_movie_review_short(
     from .background_remover import _detect_video_speaker_box
     from main import load_config
 
-    HardwareOptimizer.apply_runtime_memory_caps()
+    hw_prof = HardwareOptimizer.apply_runtime_memory_caps()
     target_cap = max(15.0, min(14400.0, float(target_duration or 60.0)))
     os.makedirs(temp_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
 
-    dims = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}
-    tw, th = dims.get(aspect_ratio or "9:16", (1080, 1920))
+    if hw_prof.get("downscale_render"):
+        dims = {"9:16": (int(hw_prof.get("render_width") or 720), int(hw_prof.get("render_height") or 1280)), "1:1": (720, 720), "16:9": (1280, 720)}
+    else:
+        dims = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}
+    tw, th = dims.get(aspect_ratio or "9:16", (int(hw_prof.get("render_width") or 1080), int(hw_prof.get("render_height") or 1920)))
     run_tag = f"mrev_{int(time.time())}_{os.getpid()}"
     temps_to_clean: List[str] = []
 

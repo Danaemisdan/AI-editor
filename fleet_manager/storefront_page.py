@@ -173,7 +173,7 @@ def get_storefront_html() -> str:
         <div class="hero-panel">
           <div style="font-size:11px; font-weight:700; color:var(--muted); letter-spacing:0.06em; margin-bottom:8px;">ENGINE CAPABILITIES</div>
           <div class="spec-row"><span class="spec-k">Included Flagship Templates</span><span class="spec-v">Movie Recap + Troll Review</span></div>
-          <div class="spec-row"><span class="spec-k">AI Director Engine</span><span class="spec-v">CineCut 3B Offline Model</span></div>
+          <div class="spec-row"><span class="spec-k">AI Director Engine</span><span class="spec-v">CineCut Lite AI (0.6B Offline)</span></div>
           <div class="spec-row"><span class="spec-k">Title Card Recognition</span><span class="spec-v">CineCut Vision OCR Scanner</span></div>
           <div class="spec-row"><span class="spec-k">Camera Framing</span><span class="spec-v">CineCut Subject Pan &amp; 2-Speaker Cut</span></div>
           <div class="spec-row"><span class="spec-k">Languages</span><span class="spec-v">Telugu, Hindi, Tamil, English</span></div>
@@ -333,7 +333,7 @@ def get_storefront_html() -> str:
         steps: [
           { img: GFX.mac_drag, txt: 'Extract <code>CineCut-Studio-macOS.zip</code> and drag <strong>CineCut Studio.app</strong> into your <strong>Applications</strong> folder.' },
           { img: GFX.mac_open, txt: 'Open it from Applications. If macOS asks <em>&ldquo;downloaded from the internet&rdquo;</em>, click <strong>Open</strong>.' },
-          { img: GFX.activate_key, txt: 'First launch takes ~15&ndash;20s loading CineCut 3B &amp; offline vision AI, then sign in with your Name &amp; License Key.' }
+          { img: GFX.activate_key, txt: 'First launch starts fast with CineCut Lite AI &amp; offline vision AI, then sign in with your Name &amp; License Key.' }
         ]
       },
       linux: {

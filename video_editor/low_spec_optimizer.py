@@ -12,8 +12,12 @@ import logging
 logger = logging.getLogger(__name__)
 
 class HardwareOptimizer:
+    _PROFILE_CACHE = None
+
     @staticmethod
     def get_hardware_profile():
+        if HardwareOptimizer._PROFILE_CACHE is not None:
+            return dict(HardwareOptimizer._PROFILE_CACHE)
         cores = os.cpu_count() or 2
 
         # Estimate physical RAM in GB accurately across macOS, Linux, and Windows
@@ -52,38 +56,91 @@ class HardwareOptimizer:
         except Exception:
             pass
 
-        is_low_spec = cores <= 4 or ram_gb <= 8.5
+        hw_enc = HardwareOptimizer.detect_hw_h264_encoder()
+        has_gpu_enc = hw_enc != "libx264"
 
-        if is_low_spec:
-            # Tuned specifically for 8 GB RAM / older dual & quad-core laptops
-            threads = max(1, min(4, cores - 1))
-            return {
+        if cores <= 4 or ram_gb <= 6.5:
+            threads = max(1, min(3, cores))
+            prof = {
+                "hardware_tier": "ultra_low_spec",
+                "cores": cores,
+                "ram_gb": round(ram_gb, 1),
+                "hw_encoder": hw_enc,
+                "whisper_model": "tiny",
+                "compute_type": "int8",
+                "ffmpeg_preset": "ultrafast",
+                "ffmpeg_crf": "23",
+                "max_threads": threads,
+                "max_download_height": 720,
+                "downscale_render": True,
+                "render_width": 720,
+                "render_height": 1280,
+                "target_fps": 24,
+                "ocr_step_sec": 5.0,
+                "ocr_max_samples": 20,
+                "subject_fps": 1.5,
+                "use_yolo": False,
+                "parallel_encodes": 1,
+                "llm_n_ctx": 1024,
+                "batch_size": 1,
+            }
+            HardwareOptimizer._PROFILE_CACHE = dict(prof)
+            return prof
+
+        if cores <= 6 or (ram_gb <= 9.5 and not has_gpu_enc):
+            threads = max(2, min(4, cores - 1))
+            prof = {
                 "hardware_tier": "low_spec",
                 "cores": cores,
                 "ram_gb": round(ram_gb, 1),
-                "whisper_model": "tiny",          # ~75 MB RAM footprint
-                "compute_type": "int8",           # Fast CPU int8 quantization
-                "ffmpeg_preset": "ultrafast",     # Minimum CPU + memory load
+                "hw_encoder": hw_enc,
+                "whisper_model": "tiny",
+                "compute_type": "int8",
+                "ffmpeg_preset": "ultrafast",
                 "ffmpeg_crf": "22",
                 "max_threads": threads,
                 "max_download_height": 720,
                 "downscale_render": True,
+                "render_width": 720 if ram_gb < 9.0 else 1080,
+                "render_height": 1280 if ram_gb < 9.0 else 1920,
+                "target_fps": 24,
+                "ocr_step_sec": 4.0,
+                "ocr_max_samples": 28,
+                "subject_fps": 2.0,
+                "use_yolo": False,
+                "parallel_encodes": 2,
+                "llm_n_ctx": 1536,
                 "batch_size": 1,
             }
+            HardwareOptimizer._PROFILE_CACHE = dict(prof)
+            return prof
+
         threads = max(2, min(8, cores))
-        return {
+        prof = {
             "hardware_tier": "standard",
             "cores": cores,
             "ram_gb": round(ram_gb, 1),
+            "hw_encoder": hw_enc,
             "whisper_model": "base",
             "compute_type": "int8",
-            "ffmpeg_preset": "superfast",
+            "ffmpeg_preset": "superfast" if has_gpu_enc else "veryfast",
             "ffmpeg_crf": "20",
             "max_threads": threads,
             "max_download_height": 720 if ram_gb < 12.0 else 1080,
             "downscale_render": ram_gb < 12.0,
+            "render_width": 1080,
+            "render_height": 1920,
+            "target_fps": 30,
+            "ocr_step_sec": 3.0,
+            "ocr_max_samples": 40,
+            "subject_fps": 2.2,
+            "use_yolo": True,
+            "parallel_encodes": min(3, max(2, cores // 2)),
+            "llm_n_ctx": 2048,
             "batch_size": 2,
         }
+        HardwareOptimizer._PROFILE_CACHE = dict(prof)
+        return prof
 
     _HW_ENCODER_CACHE = None
 

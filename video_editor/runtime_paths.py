@@ -86,6 +86,57 @@ def run_ffmpeg(cmd: List[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, **kwargs)
 
 
+_AD_BUMPER_TOKENS = (
+    "central board", "film certification", "cbfc", "censor", "adults only",
+    "theatrical release", "certificate", "valid for", "1xbet", "melbet",
+    "fairplay", "parimatch", "mostbet", "stake.com", "linebet", "megapari",
+    "4rabet", "t.me/", "telegram", "movierulz", "ibomma", "tamilrockers",
+    "bappam", "hdhub4u", "vegamovies", "filmyzilla", "paid promotion",
+    "sponsored by", "promo code", "welcome bonus", "register now", "bet now",
+    "http://", "https://", "www.", ".com/", ".cc/", ".vip",
+)
+
+
+def is_ad_or_bumper_text(txt: str) -> bool:
+    """Detects censor certificates, betting/gambling promos, piracy watermarks, and sponsor slates."""
+    low = (txt or "").strip().lower()
+    if not low:
+        return False
+    return any(tok in low for tok in _AD_BUMPER_TOKENS)
+
+
+def is_ad_or_bumper_frame(frame: Any) -> bool:
+    """
+    Fast visual filter rejecting black slates, bright white paper censor certificates,
+    and flat solid promo cards before running heavy AI models or picking scenes.
+    """
+    if frame is None:
+        return True
+    try:
+        import cv2
+        import numpy as np
+        h, w = frame.shape[:2]
+        if h <= 0 or w <= 0:
+            return True
+        small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA) if w > 160 else frame
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        mean_l = float(gray.mean())
+        std_l = float(gray.std())
+        if mean_l < 20.0 or std_l < 8.5:
+            return True
+        # White/cream paper documents / CBFC censor certificates (accounts for TV-range YUV 16-235 white ~190-235)
+        white_frac = float(np.mean(gray > 185))
+        if white_frac > 0.38 and mean_l > 160.0:
+            return True
+        # Flat solid graphic slates (extremely high peak histogram concentration on 1 color bin)
+        hist = cv2.calcHist([gray], [0], None, [16], [0, 256]).ravel()
+        if float(hist.max()) / max(1.0, float(hist.sum())) > 0.90 and std_l < 14.0:
+            return True
+        return False
+    except Exception:
+        return False
+
+
 def _parse_ffmpeg_stderr(stderr_txt: str) -> Dict[str, Any]:
     dur = 0.0
     m_dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_txt or "")
