@@ -91,6 +91,47 @@ def copy_win_runtime(dst_dir: str) -> None:
                 dirs.remove(dn)
 
 
+def install_win_llama_server(dest_dir: str) -> bool:
+    """Downloads official prebuilt llama-server.exe + CPU runtime DLLs (SSE4.2..Zen4) cleanly."""
+    import io
+    import urllib.request
+    os.makedirs(dest_dir, exist_ok=True)
+    srv_exe = os.path.join(dest_dir, "llama-server.exe")
+    if os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 100000:
+        return True
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5",
+            headers={"User-Agent": "CineCut-Studio-Builder"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rels = json.loads(r.read().decode("utf-8"))
+        dl_url = None
+        for rel in rels:
+            for a in rel.get("assets", []):
+                if a.get("name", "").endswith("-bin-win-cpu-x64.zip"):
+                    dl_url = a.get("browser_download_url")
+                    break
+            if dl_url:
+                break
+        if not dl_url:
+            return False
+        with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "CineCut-Studio-Builder"}), timeout=120) as rz:
+            zf = zipfile.ZipFile(io.BytesIO(rz.read()))
+        for member in zf.namelist():
+            bn = os.path.basename(member)
+            if not bn:
+                continue
+            if bn.lower() == "llama-server.exe" or (bn.lower().endswith(".dll") and (bn.lower().startswith(("ggml", "llama", "libomp", "mtmd")))):
+                out_p = os.path.join(dest_dir, bn)
+                with zf.open(member) as src_f, open(out_p, "wb") as dst_f:
+                    dst_f.write(src_f.read())
+        return os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 100000
+    except Exception as exc:
+        print(f"[CI] Warning: could not bundle llama-server.exe: {exc}")
+        return False
+
+
 def make_win_zip(src_stage_dir: str, out_zip: str) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(out_zip)), exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
@@ -242,6 +283,10 @@ if __name__ == "__main__":
         install_win_embed_deps(sys.argv[2], sys.argv[3])
     elif cmd == "copy-win-rt":
         copy_win_runtime(sys.argv[2])
+    elif cmd == "install-win-llama":
+        ok = install_win_llama_server(sys.argv[2])
+        if not ok:
+            sys.exit(1)
     elif cmd == "win-zip":
         make_win_zip(sys.argv[2], sys.argv[3])
     elif cmd == "inno-iss":

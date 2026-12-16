@@ -4,9 +4,15 @@ Powered by Llama-3.2-3B-Instruct (Apple MLX on macOS Apple Silicon, GGUF via lla
 running 100% locally offline on your machine.
 """
 
+import atexit
 import glob
 import os
+import shutil
+import socket
+import subprocess
 import sys
+import time
+import urllib.request
 import re
 import json
 import logging
@@ -19,6 +25,8 @@ class LLMDirector:
     _SHARED_BACKEND = None
     _SHARED_MODEL = None
     _SHARED_TOKENIZER = None
+    _SHARED_SERVER_PROC = None
+    _SHARED_SERVER_URL = None
     _LOAD_LOCK = threading.Lock()
 
     def __init__(self, defer_load: bool = False):
@@ -26,6 +34,7 @@ class LLMDirector:
         self.model = None
         self.tokenizer = None
         self.gguf_model = None
+        self.server_url = None
         self.has_llm = False
         self._load_attempted = False
         if not defer_load:
@@ -62,8 +71,107 @@ class LLMDirector:
                         return os.path.realpath(cand[0])
         return None
 
+    def _find_llama_server_bin(self) -> Optional[str]:
+        exe = "llama-server.exe" if sys.platform.startswith("win") else "llama-server"
+        cands = [
+            os.path.abspath(os.path.join("assets", "bin", "llama", exe)),
+            os.path.abspath(os.path.join("assets", "bin", exe)),
+        ]
+        if hasattr(sys, "_MEIPASS"):
+            cands.append(os.path.join(sys._MEIPASS, "assets", "bin", "llama", exe))
+        for p in cands:
+            if os.path.isfile(p):
+                return p
+        w = shutil.which(exe)
+        if w:
+            return w
+        # Self-heal OTA updates on Windows if bundled llama-server.exe is not present yet
+        if sys.platform.startswith("win"):
+            try:
+                import zipfile, io
+                dst_dir = os.path.abspath(os.path.join("assets", "bin", "llama"))
+                os.makedirs(dst_dir, exist_ok=True)
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=3",
+                    headers={"User-Agent": "CineCut-Studio"},
+                )
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    rels = json.loads(r.read().decode("utf-8"))
+                dl_url = next(
+                    (a.get("browser_download_url") for rel in rels for a in rel.get("assets", []) if a.get("name", "").endswith("-bin-win-cpu-x64.zip")),
+                    None,
+                )
+                if dl_url:
+                    with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "CineCut-Studio"}), timeout=90) as rz:
+                        zf = zipfile.ZipFile(io.BytesIO(rz.read()))
+                    for m in zf.namelist():
+                        bn = os.path.basename(m)
+                        if bn and (bn.lower() == "llama-server.exe" or (bn.lower().endswith(".dll") and bn.lower().startswith(("ggml", "llama", "libomp", "mtmd")))):
+                            with zf.open(m) as sf, open(os.path.join(dst_dir, bn), "wb") as df:
+                                df.write(sf.read())
+                    target = os.path.join(dst_dir, "llama-server.exe")
+                    if os.path.isfile(target):
+                        return target
+            except Exception as exc:
+                logger.debug(f"Auto-provision llama-server skipped: {exc}")
+        return None
+
+    def _start_llama_server(self, srv_bin: str, gguf_path: str, n_ctx: int, n_threads: int) -> Optional[str]:
+        if LLMDirector._SHARED_SERVER_URL and LLMDirector._SHARED_SERVER_PROC and LLMDirector._SHARED_SERVER_PROC.poll() is None:
+            return LLMDirector._SHARED_SERVER_URL
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        cmd = [
+            srv_bin,
+            "-m", gguf_path,
+            "--host", "127.0.0.1",
+            "--port", str(port),
+            "-c", str(n_ctx),
+            "-t", str(n_threads),
+            "--no-webui",
+        ]
+        kw: Dict[str, Any] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "cwd": os.path.dirname(srv_bin),
+        }
+        if sys.platform.startswith("win"):
+            kw["creationflags"] = 0x08000000
+        proc = subprocess.Popen(cmd, **kw)
+
+        def _cleanup_srv():
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
+
+        atexit.register(_cleanup_srv)
+        base_url = f"http://127.0.0.1:{port}"
+        deadline = time.time() + 25.0
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                return None
+            try:
+                with urllib.request.urlopen(f"{base_url}/health", timeout=1.5) as resp:
+                    if resp.status == 200:
+                        LLMDirector._SHARED_SERVER_PROC = proc
+                        LLMDirector._SHARED_SERVER_URL = base_url
+                        return base_url
+            except Exception:
+                time.sleep(0.25)
+        _cleanup_srv()
+        return None
+
     def _load_local_model(self):
         self._load_attempted = True
+        if LLMDirector._SHARED_BACKEND == "llama_server" and LLMDirector._SHARED_SERVER_URL:
+            self.backend = "llama_server"
+            self.server_url = LLMDirector._SHARED_SERVER_URL
+            self.has_llm = True
+            return
         if LLMDirector._SHARED_MODEL is not None:
             self.backend = LLMDirector._SHARED_BACKEND
             if self.backend == "mlx":
@@ -120,6 +228,28 @@ class LLMDirector:
             self.has_llm = True
             logger.info("CineCut AI Lite (GGUF) ready.")
         except Exception as e:
+            logger.debug(f"Could not load llama_cpp python binding ({e}); trying prebuilt llama-server binary...")
+
+        try:
+            from .low_spec_optimizer import HardwareOptimizer
+            gguf_path = self._find_local_gguf()
+            if not gguf_path or not os.path.isfile(gguf_path):
+                raise FileNotFoundError("Bundled CineCut AI Lite GGUF not found in assets/models/cinecut_ai_gguf")
+            srv_bin = self._find_llama_server_bin()
+            if not srv_bin:
+                raise FileNotFoundError("llama-server executable not found")
+            hw = HardwareOptimizer.get_hardware_profile()
+            n_ctx = int(hw.get("llm_n_ctx") or 1536)
+            n_threads = max(2, int(hw.get("max_threads") or 4))
+            url = self._start_llama_server(srv_bin, gguf_path, n_ctx=n_ctx, n_threads=n_threads)
+            if not url:
+                raise RuntimeError("llama-server failed health check")
+            self.backend = "llama_server"
+            self.server_url = url
+            LLMDirector._SHARED_BACKEND = "llama_server"
+            self.has_llm = True
+            logger.info(f"CineCut AI Lite (llama-server CPU) ready at {url}.")
+        except Exception as e:
             logger.warning(f"Could not load local CineCut AI LLM ({e}). Falling back to fast local NLP.")
             self.has_llm = False
 
@@ -138,7 +268,9 @@ class LLMDirector:
         if not getattr(self, "has_llm", False):
             return ""
         txt = ""
-        if self.backend == "mlx" and self.model is not None and self.tokenizer is not None:
+        if self.backend == "llama_server" and self.server_url:
+            return self.generate_chat("Respond concisely and accurately.", prompt, max_tokens=max_tokens)
+        elif self.backend == "mlx" and self.model is not None and self.tokenizer is not None:
             import mlx_lm
             txt = mlx_lm.generate(self.model, self.tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False)
         elif self.backend == "llama_cpp" and self.gguf_model is not None:
@@ -153,6 +285,27 @@ class LLMDirector:
             return ""
         sys_clean = f"{system_msg}\n/no_think" if "/no_think" not in (system_msg or "") else system_msg
         msgs = [{"role": "system", "content": sys_clean}, {"role": "user", "content": user_msg}]
+
+        if self.backend == "llama_server" and self.server_url:
+            try:
+                body = json.dumps({
+                    "messages": msgs,
+                    "max_tokens": max_tokens,
+                    "temperature": 0.25,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{self.server_url}/v1/chat/completions",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                choices = data.get("choices") or []
+                txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                return re.sub(r"<think>.*?</think>", "", txt, flags=re.DOTALL).strip()
+            except Exception:
+                pass
 
         if self.backend == "llama_cpp" and self.gguf_model is not None:
             try:

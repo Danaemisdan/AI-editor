@@ -2223,6 +2223,32 @@ class BatchGenerateRequest(BaseModel):
     custom_outro_url: Optional[str] = ""
     announcer_clip: Optional[str] = ""
     announcer_url: Optional[str] = ""
+    voice_id: Optional[str] = ""
+    custom_beats: Optional[List[Dict[str, Any]]] = None
+
+
+class GenerateScriptRequest(BaseModel):
+    clips: Optional[List[str]] = None
+    review_url: Optional[str] = ""
+    review_urls: Optional[List[str]] = None
+    movie_name: Optional[str] = "Movie"
+    industry: Optional[str] = "South Korea"
+    release_year: Optional[str] = "2026"
+    language: Optional[str] = "te"
+    part_mode: Optional[str] = "part1_cliffhanger"
+    target_duration: Optional[float] = 265.0
+    enable_title_card: Optional[bool] = True
+
+
+class VoicePreviewRequest(BaseModel):
+    voice_mode: Optional[str] = "natural"
+    voice_id: Optional[str] = ""
+    language: Optional[str] = "te"
+
+
+class DubbingMergeRequest(BaseModel):
+    session_id: str
+    takes: Optional[List[str]] = None
 
 
 class ImportMediaUrlRequest(BaseModel):
@@ -3296,6 +3322,8 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "custom_intro_clip": resolved_intro_clip,
                 "custom_outro_clip": resolved_outro_clip,
                 "announcer_clip": resolved_announcer_clip,
+                "voice_id": req.voice_id or base_tpl.get("voice_id", ""),
+                "custom_beats": req.custom_beats or base_tpl.get("custom_beats") or None,
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3752,6 +3780,222 @@ async def api_preview_cutout(req: PreviewCutoutRequest):
         "bottom_center",
     )
     return {"status": "success", "image_url": f"/media/{out_name}"}
+
+
+@app.get("/api/studio/voice-catalog")
+async def api_studio_voice_catalog(request: Request):
+    _require_studio_access(request)
+    from video_editor.movie_recap_director import VOICE_CATALOG
+    return {"status": "success", "catalog": VOICE_CATALOG}
+
+
+@app.post("/api/studio/voice-preview")
+async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
+    _require_studio_access(request)
+    import hashlib
+    import edge_tts
+    from video_editor.movie_recap_director import resolve_voice_profile
+
+    lang = str(req.language or "te").strip().lower()[:2]
+    voice, rate, pitch = resolve_voice_profile(
+        voice_mode=req.voice_mode or "natural",
+        voice_id=req.voice_id or "",
+        language=lang,
+    )
+    samples = {
+        "te": "ఈరోజు మనం చూడబోయే సినిమాలో ప్రతి సన్నివేశం ఉత్కంఠను కలిగిస్తుంది.",
+        "hi": "आज की इस कहानी का हर मोड़ आपको हैरान कर देगा।",
+        "ta": "இந்த கதையில் அடுத்தடுத்து நடக்கும் திருப்பங்கள் உங்களை ஆச்சரியப்படுத்தும்.",
+        "en": "Every scene in this story pulls us deeper into an unforgettable mystery.",
+    }
+    sample_txt = samples.get(lang, samples["en"])
+    key = hashlib.md5(f"{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
+    out_mp3 = f"voice_prev_{key}.mp3"
+    out_path = os.path.join(TEMP_DIR, out_mp3)
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 256:
+        try:
+            await edge_tts.Communicate(sample_txt, voice=voice, rate=rate, pitch=pitch).save(out_path)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Voice preview error: {exc}")
+    return {"status": "success", "audio_url": f"/media/{out_mp3}", "voice": voice, "rate": rate, "pitch": pitch}
+
+
+@app.get("/api/studio/stream-clip")
+async def api_studio_stream_clip(request: Request, name: str = "", review_url: str = ""):
+    _require_studio_access(request)
+    from fastapi.responses import FileResponse
+    path = _resolve_studio_clip_path(name) if name else ""
+    if (not path or not os.path.exists(path)) and review_url:
+        path = _find_existing_cached_review_url(review_url) or ""
+    if not path or not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="Clip not found for preview/dubbing")
+    return FileResponse(path)
+
+
+@app.post("/api/studio/generate-script")
+async def api_studio_generate_script(req: GenerateScriptRequest, request: Request):
+    _require_studio_access(request)
+    from .template_studio import STUDIO_JOBS, STUDIO_JOB_CONTROLS
+    from video_editor.llm_director import LLMDirector
+    from video_editor.movie_recap_director import generate_recap_script_only
+
+    initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
+    queued_links = [u.strip() for u in (req.review_urls or ([req.review_url] if req.review_url else [])) if u and u.strip()]
+    if not initial_clips and not queued_links:
+        raise HTTPException(status_code=400, detail="Select a clip or paste a link before generating script.")
+
+    job_id = "scr_" + uuid.uuid4().hex[:8]
+    STUDIO_JOB_CONTROLS[job_id] = "running"
+    STUDIO_JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "queued",
+        "progress_pct": 4,
+        "current_step": "Preparing media for script extraction...",
+        "error": None,
+        "script_result": None,
+    }
+
+    async def _run_script_job() -> None:
+        job = STUDIO_JOBS[job_id]
+
+        def _is_cancelled() -> bool:
+            return STUDIO_JOB_CONTROLS.get(job_id) == "cancelled"
+
+        def _prog(pct: int, msg: str) -> None:
+            if _is_cancelled():
+                raise RuntimeError("Script generation cancelled.")
+            job["status"] = "running"
+            job["progress_pct"] = max(4, min(98, int(pct)))
+            job["current_step"] = msg
+
+        try:
+            job["status"] = "running"
+            clips = list(initial_clips)
+            if not clips and queued_links:
+                _prog(8, "Downloading link clip for script analysis...")
+                dl_p = await asyncio.to_thread(
+                    _resolve_review_url_cached,
+                    queued_links[0],
+                    None,
+                    None,
+                    _prog,
+                    _is_cancelled,
+                )
+                if dl_p:
+                    clips.insert(0, os.path.basename(dl_p))
+            movie_path = _resolve_studio_clip_path(clips[0]) if clips else ""
+            if not movie_path or not os.path.exists(movie_path):
+                raise RuntimeError("Could not locate source video file for script generation.")
+            res = await asyncio.to_thread(
+                generate_recap_script_only,
+                movie_video_path=movie_path,
+                movie_name=(req.movie_name or "Movie").strip(),
+                industry=(req.industry or "South Korea").strip(),
+                release_year=(req.release_year or "2026").strip(),
+                language=(req.language or "te").strip(),
+                part=1,
+                num_parts=1 if req.part_mode == "full_movie" else 2,
+                target_duration=float(req.target_duration or 265.0),
+                enable_title_ocr=bool(req.enable_title_card),
+                llm_director=LLMDirector(),
+                temp_dir=os.path.join(TEMP_DIR, job_id),
+                progress_cb=_prog,
+            )
+            res["resolved_clip"] = os.path.basename(movie_path)
+            job["script_result"] = res
+            job["progress_pct"] = 100
+            job["status"] = "completed"
+            job["current_step"] = f"Script generated ({len(res.get('beats') or [])} timed scenes)"
+        except Exception as exc:
+            job["status"] = "failed"
+            job["progress_pct"] = 100
+            job["error"] = str(exc)
+            job["current_step"] = f"Script failed: {str(exc)[:140]}"
+
+    asyncio.create_task(_run_script_job())
+    return {"status": "queued", "job_id": job_id}
+
+
+@app.post("/api/studio/dubbing/upload-take")
+async def api_dubbing_upload_take(
+    request: Request,
+    file: UploadFile = File(...),
+    session_id: str = Form("default"),
+    take_idx: int = Form(1),
+):
+    _require_studio_access(request)
+    safe_sess = re.sub(r"[^A-Za-z0-9_-]+", "", session_id or "default") or "default"
+    sess_dir = os.path.join(TEMP_DIR, "dubbing_sessions", safe_sess)
+    os.makedirs(sess_dir, exist_ok=True)
+    ext = os.path.splitext(file.filename or "take.webm")[1] or ".webm"
+    out_fn = f"take_{int(take_idx):03d}_{uuid.uuid4().hex[:6]}{ext}"
+    raw_path = os.path.join(sess_dir, out_fn)
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty audio recording take.")
+    with open(raw_path, "wb") as fp:
+        fp.write(content)
+    return {"status": "success", "take_file": out_fn, "bytes": len(content), "session_id": safe_sess}
+
+
+@app.post("/api/studio/dubbing/merge")
+async def api_dubbing_merge(req: DubbingMergeRequest, request: Request):
+    _require_studio_access(request)
+    from video_editor.runtime_paths import run_ffmpeg, probe_duration
+
+    safe_sess = re.sub(r"[^A-Za-z0-9_-]+", "", req.session_id or "default") or "default"
+    sess_dir = os.path.join(TEMP_DIR, "dubbing_sessions", safe_sess)
+    if not os.path.isdir(sess_dir):
+        raise HTTPException(status_code=404, detail="No recorded dubbing takes found for this session.")
+
+    takes = [t for t in (req.takes or sorted(os.listdir(sess_dir))) if os.path.isfile(os.path.join(sess_dir, t))]
+    if not takes:
+        raise HTTPException(status_code=400, detail="Record at least one dubbing take before merging.")
+
+    norm_wavs: List[str] = []
+    for idx, tname in enumerate(takes):
+        src_p = os.path.join(sess_dir, tname)
+        wav_p = os.path.join(sess_dir, f"norm_{idx:03d}.wav")
+        res = await asyncio.to_thread(
+            run_ffmpeg,
+            [
+                "ffmpeg", "-y", "-i", src_p,
+                "-vn", "-af", "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.08",
+                "-ar", "44100", "-ac", "2", wav_p,
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0 or not os.path.exists(wav_p):
+            await asyncio.to_thread(
+                run_ffmpeg,
+                ["ffmpeg", "-y", "-i", src_p, "-vn", "-ar", "44100", "-ac", "2", wav_p],
+                capture_output=True, text=True, check=True,
+            )
+        norm_wavs.append(wav_p)
+
+    concat_txt = os.path.join(sess_dir, "dub_concat.txt")
+    with open(concat_txt, "w", encoding="utf-8") as fp:
+        for wp in norm_wavs:
+            fp.write(f"file '{os.path.abspath(wp)}'\n")
+
+    merged_name = f"dubbing_{safe_sess}_{int(time.time())}.wav"
+    merged_path = os.path.join(TEMP_DIR, merged_name)
+    await asyncio.to_thread(
+        run_ffmpeg,
+        [
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+            "-af", "dynaudnorm=f=150:g=11", "-ar", "44100", "-ac", "2", merged_path,
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    dur = float(await asyncio.to_thread(probe_duration, merged_path, 0.0) or 0.0)
+    return {
+        "status": "success",
+        "clip_name": merged_name,
+        "duration": round(dur, 2),
+        "audio_url": f"/media/{merged_name}",
+        "takes_merged": len(norm_wavs),
+    }
 
 
 @app.post("/api/studio/preview-trailer-shots")

@@ -199,6 +199,27 @@ def get_template_studio_html() -> str:
     .mode-box {
       padding: 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); margin-top: 14px;
     }
+    .script-beat-list {
+      max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-top: 10px;
+    }
+    .script-beat-row {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+    }
+    .script-beat-row.active-cue { border-color: #ffffff; background: #141418; }
+    .script-beat-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 5px; font-family: monospace; }
+    .dub-stage {
+      background: #050507; border: 1px solid var(--border-hi); border-radius: 10px; padding: 12px; margin-top: 12px;
+    }
+    .dub-video-wrap { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
+    .dub-video-wrap video { width: 100%; max-height: 250px; display: block; object-fit: contain; background: #000; }
+    .dub-teleprompter {
+      margin-top: 10px; padding: 12px 14px; border-radius: 8px; background: #0e0e12; border: 1px solid #3f3f46; text-align: center;
+    }
+    .dub-teleprompter-txt { font-size: 15px; font-weight: 600; color: #fff; line-height: 1.45; }
+    .dub-take-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+      padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
+    }
     .pane-footer {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
       margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);
@@ -453,14 +474,59 @@ def get_template_studio_html() -> str:
 
           <!-- DYNAMIC PANEL A: MOVIE RECAP OPTIONS -->
           <div class="mode-box" id="recapOptionsPanel" style="display:none;">
-            <div style="font-size:12.5px; font-weight:600; margin-bottom:12px;">Movie Recap Options</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+              <div style="font-size:12.5px; font-weight:600;">Movie Recap Options &amp; Script Workflow</div>
+              <span class="badge" id="scriptLockBadge">Script Not Generated</span>
+            </div>
+
+            <!-- Step 2A: Script Language + Generate Script Before Step 3 -->
+            <div style="padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); margin-bottom:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap;">
+                <div class="field" style="min-width:160px; flex:1;">
+                  <label for="recapScriptLang">Script &amp; Voiceover Language</label>
+                  <select id="recapScriptLang" onchange="syncRecapScriptLang(this.value)">
+                    <option value="te">Telugu (తెలుగు)</option>
+                    <option value="hi">Hindi (हिन्दी)</option>
+                    <option value="ta">Tamil (தமிழ்)</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script()">Generate AI Script</button>
+                  <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript()" style="display:none;">Download Script (.txt)</button>
+                </div>
+              </div>
+              <div id="scriptGenStatusWrap" style="display:none; margin-top:10px;">
+                <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
+                  <span id="scriptGenMsg" style="color:var(--muted);">Analyzing movie &amp; writing timed script...</span>
+                  <span id="scriptGenPct" style="font-weight:600;">0%</span>
+                </div>
+                <div class="bar"><div id="scriptGenBar" style="width:0%;"></div></div>
+              </div>
+              <div id="generatedScriptBox" style="display:none; margin-top:10px;">
+                <div style="font-size:11.5px; color:var(--green); margin-bottom:6px;">Script Ready — You can edit any scene line below, download it, choose an AI/Natural Voice, export Teleprompter Captions Only, or Dub Live!</div>
+                <div class="script-beat-list" id="scriptBeatList"></div>
+              </div>
+            </div>
+
             <div class="grid-2">
               <div class="field">
-                <label for="recapNarratorMode">Voiceover Source</label>
-                <select id="recapNarratorMode" onchange="toggleRecapAnnouncerBox()">
-                  <option value="ai_voiceover">AI Narrator</option>
-                  <option value="uploaded_announcer">Uploaded Announcer Track</option>
+                <label for="recapNarratorMode">Voiceover / Narration Method</label>
+                <select id="recapNarratorMode" onchange="onNarratorModeChanged()">
+                  <option value="natural">Natural Studio Voices (7 Expressive Voices)</option>
+                  <option value="ai_voiceover">AI Generated Voices (7 Fast Recap Voices)</option>
+                  <option value="teleprompter_captions" disabled>Teleprompter Captions Only (No AI Voice — Generate Script First)</option>
+                  <option value="uploaded_announcer" disabled>Manual Narration Upload (Generate Script First)</option>
+                  <option value="live_dubbing" disabled>Live Teleprompter Dubbing Studio (Generate Script First)</option>
                 </select>
+              </div>
+              <div class="field" id="recapVoiceSelectWrap">
+                <label for="recapVoiceId">Select Voice Profile (Preview &amp; Pick)</label>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <select id="recapVoiceId" style="flex:1;"></select>
+                  <button type="button" class="btn btn-sm" id="btnPreviewVoice" onclick="previewSelectedVoice()" title="Listen to sample">Play Sample</button>
+                </div>
+                <audio id="voiceSampleAudio" controls style="display:none; width:100%; height:30px; margin-top:6px;"></audio>
               </div>
               <div class="field">
                 <label for="recapPartMode">Story Scope &amp; Ending</label>
@@ -484,19 +550,47 @@ def get_template_studio_html() -> str:
                 </select>
               </div>
             </div>
+
             <div id="recapAnnouncerBox" style="display:none; margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
-              <div style="font-size:12px; font-weight:600; margin-bottom:8px;">Announcer Track (Matches scenes to whatever the announcer says)</div>
+              <div style="font-size:12px; font-weight:600; margin-bottom:8px;">Manual Narration Audio / Announcer Video (Matches Generated Script &amp; Movie)</div>
               <div class="grid-2">
                 <div class="field">
-                  <label for="recapAnnouncerClip">Announcer Video / Audio File</label>
+                  <label for="recapAnnouncerClip">Recorded Narration / Audio File</label>
                   <select id="recapAnnouncerClip">
-                    <option value="">Auto-detect (2nd clip or audio track)</option>
+                    <option value="">Auto-detect (2nd clip, merged dub, or audio file)</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="recapAnnouncerUrl">Or Announcer Link (Drive / YouTube / URL)</label>
+                  <label for="recapAnnouncerUrl">Or Narration Link (Drive / YouTube / URL)</label>
                   <input id="recapAnnouncerUrl" class="input" type="text" placeholder="Optional public Drive or YouTube link..." />
                 </div>
+              </div>
+            </div>
+
+            <!-- LIVE TELEPROMPTER DUBBING STUDIO -->
+            <div id="liveDubbingBox" class="dub-stage" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                <div style="font-size:12.5px; font-weight:600; color:#fff;">Live Teleprompter Dubbing Studio (Muted Movie + Synced Captions)</div>
+                <span class="badge" id="dubRecBadge">Idle — Ready</span>
+              </div>
+              <div class="dub-video-wrap">
+                <video id="dubVideoPlayer" muted playsinline controls ontimeupdate="syncDubTeleprompter()"></video>
+              </div>
+              <div class="dub-teleprompter">
+                <div style="font-size:11px; color:var(--muted); margin-bottom:4px;" id="dubTeleprompterMeta">Press Play &amp; Record Take to dub while reading each highlighted scene line</div>
+                <div class="dub-teleprompter-txt" id="dubTeleprompterText">Generate script first to load teleprompter lines.</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center;">
+                <button type="button" class="btn btn-primary btn-sm" id="btnDubPlayRec" onclick="toggleDubPlayRecord()">Play &amp; Record Take</button>
+                <button type="button" class="btn btn-sm" id="btnDubPausePlayOnly" onclick="toggleDubVideoOnly()">Play / Pause Video Only</button>
+                <button type="button" class="btn btn-sm" onclick="jumpDubScene(-1)">&laquo; Prev Scene</button>
+                <button type="button" class="btn btn-sm" onclick="jumpDubScene(1)">Next Scene &raquo;</button>
+                <button type="button" class="btn btn-sm" id="btnDubMerge" onclick="mergeLiveDubbingTakes()" style="margin-left:auto; border-color:var(--green); color:var(--green);">Merge All Clips &amp; Attach</button>
+              </div>
+              <div id="dubTakesList" style="display:flex; flex-direction:column; gap:6px; margin-top:10px;"></div>
+              <div id="dubMergedBox" style="display:none; margin-top:10px; padding:9px; border:1px solid rgba(34,197,94,0.45); border-radius:8px; background:#09090b;">
+                <div style="font-size:12px; font-weight:600; color:var(--green); margin-bottom:5px;" id="dubMergedLabel">Merged dubbing track ready!</div>
+                <audio id="dubMergedAudio" controls style="width:100%; height:32px;"></audio>
               </div>
             </div>
           </div>
@@ -509,6 +603,7 @@ def get_template_studio_html() -> str:
                 <label for="reviewNarratorMode">Announcer Source</label>
                 <select id="reviewNarratorMode">
                   <option value="uploaded_announcer">Use Uploaded Announcer Clip</option>
+                  <option value="natural">Natural Studio Reviewer Narration</option>
                   <option value="ai_voiceover">AI Generated Reviewer Narration</option>
                 </select>
               </div>
@@ -925,14 +1020,16 @@ def get_template_studio_html() -> str:
         if (!movieNm) {
           return 'Enter the Movie Name so AI & OCR Title Finder can match the film.';
         }
-        const narrMode = ((document.getElementById('recapNarratorMode') || {}).value || 'ai_voiceover');
-        if (narrMode === 'uploaded_announcer') {
-          const annClip = ((document.getElementById('recapAnnouncerClip') || {}).value || '').trim();
-          const annUrl = ((document.getElementById('recapAnnouncerUrl') || {}).value || '').trim();
-          if (!annClip && !annUrl && (clips.length + links.length) < 2) {
-            return 'Select or paste your Uploaded Announcer Track (or switch Voiceover Source to AI Narrator).';
-          }
+      const narrMode = ((document.getElementById('recapNarratorMode') || {}).value || 'natural');
+      if (isRecap && (narrMode === 'uploaded_announcer' || narrMode === 'live_dubbing')) {
+        const annClip = ((document.getElementById('recapAnnouncerClip') || {}).value || '').trim();
+        const annUrl = ((document.getElementById('recapAnnouncerUrl') || {}).value || '').trim();
+        if (!annClip && !annUrl && (clips.length + links.length) < 2) {
+          return narrMode === 'live_dubbing'
+            ? 'Record & merge your Live Dubbing clips above first (or switch to Natural / AI Voices).'
+            : 'Select your recorded Narration file or paste a link (or switch to Natural / AI Voices).';
         }
+      }
         return '';
       }
 
@@ -1723,7 +1820,15 @@ def get_template_studio_html() -> str:
         : 'Upload Announcer Review Clip & Optional Clips';
 
       // Sync Step 3 defaults from selected template
-      document.getElementById('cfgLanguage').value = t.language || 'te';
+      const defLang = t.language || 'te';
+      document.getElementById('cfgLanguage').value = defLang;
+      if (document.getElementById('recapScriptLang')) {
+        document.getElementById('recapScriptLang').value = (defLang === 'auto' ? 'te' : defLang);
+      }
+      if (document.getElementById('recapNarratorMode') && isRecap) {
+        const nm = t.narrator_mode || 'natural';
+        document.getElementById('recapNarratorMode').value = (nm === 'ai_voiceover' ? 'ai_voiceover' : 'natural');
+      }
       document.getElementById('cfgScript').value = t.script_style || 'native';
       document.getElementById('cfgPreset').value = t.caption_preset || 'slumart';
       document.getElementById('cfgCapSize').value = String(t.caption_scale || '1.0');
@@ -1747,8 +1852,20 @@ def get_template_studio_html() -> str:
         }
       }
       renderInstantCaptionOverlay();
+      updateScriptLockState();
       refreshStep2Gate(false);
     }
+
+    document.addEventListener('keydown', (ev) => {
+      if (ev.code !== 'Space') return;
+      const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      const dubBox = document.getElementById('liveDubbingBox');
+      if (dubBox && dubBox.style.display !== 'none') {
+        ev.preventDefault();
+        toggleDubVideoOnly();
+      }
+    });
 
     function _getTargetDurationSeconds() {
       const rawVal = parseFloat((document.getElementById('cfgDurationVal') || {}).value || '60') || 60;
@@ -1757,11 +1874,409 @@ def get_template_studio_html() -> str:
       return Math.max(15, Math.min(14400, Math.round(rawVal * mult)));
     }
 
+    let generatedScriptData = null;
+    let dubSessionId = 'dub_' + Math.random().toString(36).slice(2, 10);
+    let dubTakes = [];
+    let dubRecorder = null;
+    let dubChunks = [];
+    let dubStream = null;
+    let dubRecording = false;
+    let voiceCatalog = {
+      natural: [
+        { id: 'nat_regional_male', label: 'Mohan / Regional Male (Warm Studio)' },
+        { id: 'nat_regional_female', label: 'Shruti / Regional Female (Calm Host)' },
+        { id: 'nat_andrew_ml', label: 'Andrew Multilingual (Deep Storyteller)' },
+        { id: 'nat_ava_ml', label: 'Ava Multilingual (Warm Clear Narrator)' },
+        { id: 'nat_emma_ml', label: 'Emma Multilingual (Natural Documentary)' },
+        { id: 'nat_brian_ml', label: 'Brian Multilingual (Calm Baritone)' },
+        { id: 'nat_william_ml', label: 'William Multilingual (Expressive Drama)' }
+      ],
+      ai_voiceover: [
+        { id: 'ai_rush_male', label: 'CineCut AI Rush (Fast Recap Male)' },
+        { id: 'ai_hype_female', label: 'CineCut AI Spark (Punchy Female)' },
+        { id: 'ai_noir_deep', label: 'CineCut AI Noir (Dark Thriller Bass)' },
+        { id: 'ai_trailer_epic', label: 'CineCut AI Trailer (Dramatic Heavy)' },
+        { id: 'ai_pulse_host', label: 'CineCut AI Pulse (Energetic Host)' },
+        { id: 'ai_global_sharp', label: 'CineCut AI Reporter (Crisp Action)' },
+        { id: 'ai_nova_bright', label: 'CineCut AI Nova (Bright Explainer)' }
+      ]
+    };
+
+    function populateVoiceDropdown() {
+      const modeEl = document.getElementById('recapNarratorMode');
+      const vWrap = document.getElementById('recapVoiceSelectWrap');
+      const vSel = document.getElementById('recapVoiceId');
+      if (!modeEl || !vSel || !vWrap) return;
+      const m = modeEl.value || 'natural';
+      if (m === 'natural' || m === 'ai_voiceover') {
+        vWrap.style.display = 'block';
+        const list = voiceCatalog[m] || voiceCatalog.natural;
+        const prev = vSel.value;
+        vSel.innerHTML = list.map(v => `<option value="${v.id}">${v.label}</option>`).join('');
+        if (list.some(v => v.id === prev)) vSel.value = prev;
+      } else {
+        vWrap.style.display = 'none';
+      }
+    }
+
+    function onNarratorModeChanged() {
+      toggleRecapAnnouncerBox();
+      populateVoiceDropdown();
+      refreshStep2Gate(false);
+    }
+
     function toggleRecapAnnouncerBox() {
       const sel = document.getElementById('recapNarratorMode');
       const box = document.getElementById('recapAnnouncerBox');
-      if (sel && box) {
-        box.style.display = (sel.value === 'uploaded_announcer') ? 'block' : 'none';
+      const dubBox = document.getElementById('liveDubbingBox');
+      if (!sel) return;
+      if (box) box.style.display = (sel.value === 'uploaded_announcer' || sel.value === 'live_dubbing') ? 'block' : 'none';
+      if (dubBox) {
+        const showDub = (sel.value === 'live_dubbing');
+        dubBox.style.display = showDub ? 'block' : 'none';
+        if (showDub) loadDubbingVideoSource();
+      }
+      populateVoiceDropdown();
+    }
+
+    function syncRecapScriptLang(val) {
+      const cfgL = document.getElementById('cfgLanguage');
+      if (cfgL && val) {
+        cfgL.value = val;
+        renderInstantCaptionOverlay();
+      }
+    }
+
+    async function previewSelectedVoice() {
+      const mode = (document.getElementById('recapNarratorMode') || {}).value || 'natural';
+      const voiceId = (document.getElementById('recapVoiceId') || {}).value || '';
+      const lang = (document.getElementById('recapScriptLang') || document.getElementById('cfgLanguage') || {}).value || 'te';
+      const btn = document.getElementById('btnPreviewVoice');
+      const aud = document.getElementById('voiceSampleAudio');
+      if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+      try {
+        const res = await fetch('/api/studio/voice-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ voice_mode: mode, voice_id: voiceId, language: lang })
+        });
+        const data = await res.json();
+        if (res.ok && data.audio_url && aud) {
+          aud.src = data.audio_url + '?t=' + Date.now();
+          aud.style.display = 'block';
+          aud.play().catch(() => {});
+        } else {
+          showToast(data.detail || 'Could not preview voice right now');
+        }
+      } catch (e) {
+        showToast('Preview error: ' + (e.message || e));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Play Sample'; }
+      }
+    }
+
+    function updateScriptLockState() {
+      const sel = document.getElementById('recapNarratorMode');
+      const badge = document.getElementById('scriptLockBadge');
+      const ready = Boolean(generatedScriptData && Array.isArray(generatedScriptData.beats) && generatedScriptData.beats.length);
+      if (badge) {
+        badge.textContent = ready ? `Script Ready (${generatedScriptData.beats.length} scenes)` : 'Script Not Generated';
+        badge.style.color = ready ? 'var(--green)' : 'var(--muted)';
+        badge.style.borderColor = ready ? 'rgba(34,197,94,0.45)' : 'var(--border)';
+      }
+      if (sel) {
+        ['teleprompter_captions', 'uploaded_announcer', 'live_dubbing'].forEach(optVal => {
+          const opt = Array.from(sel.options).find(o => o.value === optVal);
+          if (opt) {
+            opt.disabled = !ready;
+            if (optVal === 'teleprompter_captions') opt.textContent = ready ? 'Teleprompter Captions Only (No AI Voice)' : 'Teleprompter Captions Only (Generate Script First)';
+            if (optVal === 'uploaded_announcer') opt.textContent = ready ? 'Manual Narration Upload (Unlocked)' : 'Manual Narration Upload (Generate Script First)';
+            if (optVal === 'live_dubbing') opt.textContent = ready ? 'Live Teleprompter Dubbing Studio (Unlocked)' : 'Live Teleprompter Dubbing Studio (Generate Script First)';
+          }
+        });
+        if (!ready && ['teleprompter_captions', 'uploaded_announcer', 'live_dubbing'].includes(sel.value)) {
+          sel.value = 'natural';
+          onNarratorModeChanged();
+        }
+      }
+    }
+
+    function formatTsShort(sec) {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }
+
+    function renderGeneratedScriptUI() {
+      const box = document.getElementById('generatedScriptBox');
+      const list = document.getElementById('scriptBeatList');
+      const dlBtn = document.getElementById('btnDownloadScript');
+      if (!box || !list || !generatedScriptData || !generatedScriptData.beats) return;
+      box.style.display = 'block';
+      if (dlBtn) dlBtn.style.display = 'inline-flex';
+      list.innerHTML = generatedScriptData.beats.map((b, idx) => `
+        <div class="script-beat-row" id="scriptBeatRow_${idx}">
+          <div class="script-beat-meta">
+            <span>Scene ${b.index} (${b.chapter_label || 'Scene'})</span>
+            <span>${formatTsShort(b.scene_start)} &ndash; ${formatTsShort(b.scene_end)}</span>
+          </div>
+          <textarea class="input" rows="2" style="font-size:12px; padding:6px 8px;" onchange="updateBeatText(${idx}, this.value)">${String(b.narration || '').replace(/</g, '&lt;')}</textarea>
+        </div>
+      `).join('');
+      updateScriptLockState();
+      syncDubTeleprompter();
+    }
+
+    function updateBeatText(idx, val) {
+      if (!generatedScriptData || !generatedScriptData.beats[idx]) return;
+      generatedScriptData.beats[idx].narration = String(val || '').trim();
+    }
+
+    async function generateStep2Script() {
+      const clips = Array.from(selectedClips);
+      const links = _parseInputLinks();
+      const movieNm = (document.getElementById('movieTitleInput') || {}).value.trim();
+      if (!clips.length && !links.length) {
+        showToast('Upload a movie file or paste a video link first.');
+        return;
+      }
+      if (!movieNm) {
+        showToast('Enter Movie Name before generating the script.');
+        return;
+      }
+      const btn = document.getElementById('btnGenerateScript');
+      const wrap = document.getElementById('scriptGenStatusWrap');
+      const msgEl = document.getElementById('scriptGenMsg');
+      const pctEl = document.getElementById('scriptGenPct');
+      const barEl = document.getElementById('scriptGenBar');
+      if (btn) { btn.disabled = true; btn.textContent = 'Generating Script...'; }
+      if (wrap) wrap.style.display = 'block';
+      if (msgEl) msgEl.textContent = 'Starting script generation...';
+      if (pctEl) pctEl.textContent = '5%';
+      if (barEl) barEl.style.width = '5%';
+
+      try {
+        const res = await fetch('/api/studio/generate-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clips,
+            review_url: links[0] || '',
+            review_urls: links,
+            movie_name: movieNm,
+            industry: (document.getElementById('movieIndustryInput') || {}).value.trim() || 'South Korea',
+            release_year: (document.getElementById('movieYearInput') || {}).value.trim() || '2026',
+            language: (document.getElementById('recapScriptLang') || {}).value || 'te',
+            part_mode: (document.getElementById('recapPartMode') || {}).value || 'part1_cliffhanger',
+            target_duration: _getTargetDurationSeconds(),
+            enable_title_card: ((document.getElementById('recapOcrTitle') || {}).value === 'on'),
+          })
+        });
+        const startData = await res.json();
+        if (!res.ok || !startData.job_id) {
+          throw new Error(startData.detail || 'Could not start script generation.');
+        }
+        const jid = startData.job_id;
+        const pollTimer = setInterval(async () => {
+          try {
+            const jr = await fetch('/api/studio/jobs/' + jid);
+            const jd = await jr.json();
+            const job = jd.job || jd;
+            if (msgEl) msgEl.textContent = job.current_step || job.status;
+            if (pctEl) pctEl.textContent = (job.progress_pct || 0) + '%';
+            if (barEl) barEl.style.width = (job.progress_pct || 0) + '%';
+            if (job.status === 'completed' && job.script_result) {
+              clearInterval(pollTimer);
+              generatedScriptData = job.script_result;
+              renderGeneratedScriptUI();
+              if (btn) { btn.disabled = false; btn.textContent = 'Regenerate Script'; }
+              showToast('Script ready! Manual Narration, Captions-Only & Live Dubbing are now unlocked.');
+            } else if (job.status === 'failed') {
+              clearInterval(pollTimer);
+              if (btn) { btn.disabled = false; btn.textContent = 'Generate AI Script'; }
+              showToast(job.error || 'Script generation failed');
+            }
+          } catch (_) {}
+        }, 750);
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Generate AI Script'; }
+        showToast(err.message || 'Script error');
+      }
+    }
+
+    function downloadGeneratedScript() {
+      if (!generatedScriptData || !generatedScriptData.beats) return;
+      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_');
+      const lines = [`${movieNm} — Timed Narration Script`, '====================================================', ''];
+      generatedScriptData.beats.forEach(b => {
+        lines.push(`Scene ${b.index} [${formatTsShort(b.scene_start)} - ${formatTsShort(b.scene_end)}] (${b.chapter_label || 'Scene'})`);
+        lines.push(b.narration || '');
+        if (b.is_cliffhanger && b.cta_narration) lines.push(`[CTA]: ${b.cta_narration}`);
+        lines.push('');
+      });
+      const blob = new Blob([lines.join('\\n')], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${movieNm}_Narration_Script.txt`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function loadDubbingVideoSource() {
+      const vid = document.getElementById('dubVideoPlayer');
+      if (!vid) return;
+      const clip = (generatedScriptData && generatedScriptData.resolved_clip) || Array.from(selectedClips)[0] || '';
+      const links = _parseInputLinks();
+      const srcUrl = '/api/studio/stream-clip?name=' + encodeURIComponent(clip) + '&review_url=' + encodeURIComponent(links[0] || '');
+      if (vid.dataset.srcLoaded !== srcUrl) {
+        vid.src = srcUrl;
+        vid.dataset.srcLoaded = srcUrl;
+      }
+      syncDubTeleprompter();
+    }
+
+    function syncDubTeleprompter() {
+      const vid = document.getElementById('dubVideoPlayer');
+      const metaEl = document.getElementById('dubTeleprompterMeta');
+      const txtEl = document.getElementById('dubTeleprompterText');
+      if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) return;
+      const t = vid ? (vid.currentTime || 0) : 0;
+      const beats = generatedScriptData.beats;
+      let activeIdx = beats.findIndex(b => t >= b.scene_start && t <= b.scene_end);
+      if (activeIdx < 0) activeIdx = Math.max(0, beats.findIndex(b => b.scene_start >= t));
+      if (activeIdx < 0) activeIdx = beats.length - 1;
+      const cur = beats[activeIdx];
+      if (metaEl) metaEl.textContent = `Scene ${cur.index}/${beats.length}  |  [${formatTsShort(cur.scene_start)} - ${formatTsShort(cur.scene_end)}]`;
+      if (txtEl) txtEl.textContent = cur.narration || '';
+      beats.forEach((_, idx) => {
+        const r = document.getElementById('scriptBeatRow_' + idx);
+        if (r) r.classList.toggle('active-cue', idx === activeIdx);
+      });
+    }
+
+    function jumpDubScene(delta) {
+      const vid = document.getElementById('dubVideoPlayer');
+      if (!vid || !generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) return;
+      const beats = generatedScriptData.beats;
+      const t = vid.currentTime || 0;
+      let curIdx = beats.findIndex(b => t >= b.scene_start && t <= b.scene_end);
+      if (curIdx < 0) curIdx = 0;
+      const nextIdx = Math.max(0, Math.min(beats.length - 1, curIdx + delta));
+      vid.currentTime = Number(beats[nextIdx].scene_start || 0);
+      syncDubTeleprompter();
+    }
+
+    function toggleDubVideoOnly() {
+      const vid = document.getElementById('dubVideoPlayer');
+      if (!vid) return;
+      if (vid.paused) vid.play().catch(() => {});
+      else vid.pause();
+    }
+
+    async function toggleDubPlayRecord() {
+      const vid = document.getElementById('dubVideoPlayer');
+      const btn = document.getElementById('btnDubPlayRec');
+      const badge = document.getElementById('dubRecBadge');
+      if (!dubRecording) {
+        try {
+          dubStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          dubChunks = [];
+          const opts = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? { mimeType: 'audio/webm;codecs=opus' } : undefined;
+          dubRecorder = new MediaRecorder(dubStream, opts);
+          dubRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) dubChunks.push(ev.data); };
+          dubRecorder.onstop = async () => {
+            const blob = new Blob(dubChunks, { type: dubRecorder.mimeType || 'audio/webm' });
+            if (dubStream) dubStream.getTracks().forEach(tr => tr.stop());
+            dubStream = null;
+            if (blob.size < 400) return;
+            const takeIdx = dubTakes.length + 1;
+            const fd = new FormData();
+            fd.append('file', blob, `take_${takeIdx}.webm`);
+            fd.append('session_id', dubSessionId);
+            fd.append('take_idx', String(takeIdx));
+            try {
+              const r = await fetch('/api/studio/dubbing/upload-take', { method: 'POST', body: fd });
+              const d = await r.json();
+              if (r.ok && d.take_file) {
+                dubTakes.push({ take_file: d.take_file, url: URL.createObjectURL(blob), idx: takeIdx });
+                renderDubTakesList();
+                showToast(`Saved Dubbing Take #${takeIdx}`);
+              }
+            } catch (err) {
+              showToast('Could not upload take: ' + (err.message || err));
+            }
+          };
+          dubRecorder.start(250);
+          dubRecording = true;
+          if (vid && vid.paused) vid.play().catch(() => {});
+          if (btn) btn.textContent = 'Pause & Save Take';
+          if (badge) { badge.textContent = 'Recording Live...'; badge.style.color = '#f87171'; }
+        } catch (err) {
+          showToast('Microphone permission denied or unavailable: ' + (err.message || err));
+        }
+      } else {
+        dubRecording = false;
+        if (vid && !vid.paused) vid.pause();
+        if (dubRecorder && dubRecorder.state !== 'inactive') dubRecorder.stop();
+        if (btn) btn.textContent = 'Play & Record Take';
+        if (badge) { badge.textContent = `Idle (${dubTakes.length + 1} take saved)`; badge.style.color = 'var(--green)'; }
+      }
+    }
+
+    function renderDubTakesList() {
+      const box = document.getElementById('dubTakesList');
+      if (!box) return;
+      box.innerHTML = dubTakes.map((tk, i) => `
+        <div class="dub-take-row">
+          <span>Take #${tk.idx} (${tk.take_file})</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <audio controls src="${tk.url}" style="height:26px; width:170px;"></audio>
+            <button type="button" class="btn btn-sm" onclick="removeDubTake(${i})">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function removeDubTake(i) {
+      dubTakes.splice(i, 1);
+      renderDubTakesList();
+    }
+
+    async function mergeLiveDubbingTakes() {
+      if (!dubTakes.length) {
+        showToast('Record at least one dubbing take first.');
+        return;
+      }
+      const btn = document.getElementById('btnDubMerge');
+      if (btn) { btn.disabled = true; btn.textContent = 'Merging...'; }
+      try {
+        const res = await fetch('/api/studio/dubbing/merge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: dubSessionId, takes: dubTakes.map(t => t.take_file) })
+        });
+        const d = await res.json();
+        if (!res.ok || !d.clip_name) throw new Error(d.detail || 'Merge failed');
+        const annSel = document.getElementById('recapAnnouncerClip');
+        if (annSel) {
+          const opt = document.createElement('option');
+          opt.value = d.clip_name;
+          opt.textContent = `Merged Live Dubbing (${d.duration}s)`;
+          annSel.appendChild(opt);
+          annSel.value = d.clip_name;
+        }
+        const mBox = document.getElementById('dubMergedBox');
+        const mLbl = document.getElementById('dubMergedLabel');
+        const mAud = document.getElementById('dubMergedAudio');
+        if (mBox) mBox.style.display = 'block';
+        if (mLbl) mLbl.textContent = `Merged ${d.takes_merged} takes cleanly (${d.duration}s) — attached as project narration!`;
+        if (mAud && d.audio_url) { mAud.src = d.audio_url + '?t=' + Date.now(); }
+        refreshStep2Gate(false);
+        showToast(`Merged ${d.takes_merged} dubbing clips (${d.duration}s)!`);
+      } catch (err) {
+        showToast('Merge failed: ' + (err.message || err));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Merge All Clips & Attach'; }
       }
     }
 
@@ -1854,6 +2369,8 @@ def get_template_studio_html() -> str:
               music_track: document.getElementById('cfgAudio').value,
               target_duration: targetDurSec,
               narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
+              voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+              custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
               enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
               part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
               reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
@@ -1867,6 +2384,8 @@ def get_template_studio_html() -> str:
             review_urls: links,
             announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
             announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
+            voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+            custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
             industry: document.getElementById('movieIndustryInput').value.trim(),

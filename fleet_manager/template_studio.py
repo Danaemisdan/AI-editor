@@ -699,6 +699,8 @@ def build_variation_configs(
             "custom_intro_clip": str(mr_opts.get("custom_intro_clip") or template.get("custom_intro_clip") or "").strip(),
             "custom_outro_clip": str(mr_opts.get("custom_outro_clip") or template.get("custom_outro_clip") or "").strip(),
             "narrator_mode": str(mr_opts.get("narrator_mode") or template.get("narrator_mode") or ""),
+            "voice_id": str(mr_opts.get("voice_id") or template.get("voice_id") or "").strip(),
+            "custom_beats": mr_opts.get("custom_beats") or template.get("custom_beats") or None,
             "announcer_clip": str(mr_opts.get("announcer_clip") or template.get("announcer_clip") or "").strip(),
             "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
             "reframe_mode": str(template.get("reframe_mode") or "dynamic"),
@@ -841,20 +843,20 @@ async def run_batch_variation_job(
 
             elif vcfg.get("template_type") == "movie_recap":
                 from video_editor.llm_director import LLMDirector
-                from video_editor.movie_recap_director import render_movie_recap_video
+                from video_editor.movie_recap_director import render_movie_recap_video, dicts_to_beats
 
                 resolved_clips = [(c, resolve_clip_fn(c), media_info_fn(resolve_clip_fn(c) or "")) for c in vcfg["clips"] if resolve_clip_fn(c)]
                 if not resolved_clips:
                     raise FileNotFoundError(f"Movie file not found: {vcfg['clips'][0]}")
 
-                narr_mode = vcfg.get("narrator_mode") or "ai_voiceover"
+                narr_mode = vcfg.get("narrator_mode") or "natural"
                 ann_clip_name = vcfg.get("announcer_clip") or ""
                 announcer_path = resolve_clip_fn(ann_clip_name) if ann_clip_name else None
 
-                # If user picked Uploaded Announcer Track with 2+ clips without choosing explicitly,
+                # If user picked Uploaded / Live Dubbing Announcer Track with 2+ clips without choosing explicitly,
                 # treat the shorter/audio track as announcer and the longer video as full movie
-                if narr_mode == "uploaded_announcer" and not announcer_path and len(resolved_clips) >= 2:
-                    audio_cands = [x for x in resolved_clips if (x[2].get("media_type") == "audio" or str(x[0]).lower().endswith((".mp3", ".wav", ".m4a")))]
+                if narr_mode in ("uploaded_announcer", "live_dubbing") and not announcer_path and len(resolved_clips) >= 2:
+                    audio_cands = [x for x in resolved_clips if (x[2].get("media_type") == "audio" or str(x[0]).lower().endswith((".mp3", ".wav", ".m4a", ".webm")))]
                     if audio_cands:
                         announcer_path = audio_cands[0][1]
                     else:
@@ -863,6 +865,7 @@ async def run_batch_variation_job(
 
                 movie_cands = [x[1] for x in resolved_clips if x[1] != announcer_path]
                 movie_path = movie_cands[0] if movie_cands else resolved_clips[0][1]
+                custom_beats_obj = dicts_to_beats(vcfg["custom_beats"]) if vcfg.get("custom_beats") else None
 
                 m_track = vcfg["music_track"]
                 eff_music = (
@@ -896,10 +899,12 @@ async def run_batch_variation_job(
                     bgm_volume=float(vcfg.get("bgm_volume") or 0.085),
                     output_filename=out_name,
                     llm_director=LLMDirector(),
+                    custom_beats=custom_beats_obj,
                     temp_dir=os.path.join(temp_dir, f"recap_{job_id}_{idx + 1}"),
                     output_dir="output",
                     progress_cb=_rc_progress,
                     narrator_mode=narr_mode,
+                    voice_id=vcfg.get("voice_id") or "",
                     announcer_media_path=announcer_path,
                     control_cb=_ctrl_poll,
                 )

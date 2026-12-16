@@ -524,13 +524,27 @@ def generate_recap_beat_plan_from_cues(
     and assign camera behavior (`two_speaker_cut`, `track_pan`, `scene_wide`), binds the OCR title screen,
     and crafts serious narration beats via local LLMDirector.
     """
-    cues = [c for c in (cues or []) if not is_ad_or_bumper_text(c[2])]
+    # Deduplicate repetitive consecutive dialogue and strip short meaningless filler cues
+    _filler_re = re.compile(r"^(?:yes|no|yeah|ok|okay|hello|hi|hey|please|sorry|thank you|thanks|madam|sir|hm+|uh+|ah+|what|why)[.!?, ]*$", re.IGNORECASE)
+    filtered_cues: List[Tuple[float, float, str]] = []
+    prev_toks: set[str] = set()
+    for cs, ce, ctxt in (cues or []):
+        clean_t = re.sub(r"\s+", " ", str(ctxt or "")).strip()
+        if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t):
+            continue
+        toks = {w for w in re.findall(r"[a-z0-9\u0c00-\u0c7f\u0900-\u097f\u0b80-\u0bff]+", clean_t.lower()) if len(w) > 2}
+        if prev_toks and toks and (len(toks & prev_toks) / float(max(1, len(toks | prev_toks)))) >= 0.72:
+            continue
+        filtered_cues.append((cs, ce, clean_t))
+        if toks:
+            prev_toks = toks
+    cues = filtered_cues
     if not cues:
         # Silent or music-only video fallback: slice chronological visual scene windows cleanly
         safe_dur = max(6.0, float(duration_sec or 30.0))
         seg_n = max(3, min(16, int(safe_dur / 4.0)))
         seg_w = safe_dur / seg_n
-        cues = [(round(k * seg_w, 2), round((k + 1) * seg_w, 2), f"Key scene {k + 1} from {movie_name}") for k in range(seg_n)]
+        cues = [(round(k * seg_w, 2), round((k + 1) * seg_w, 2), f"Opening confrontation and key turning point #{k + 1} in {movie_name}") for k in range(seg_n)]
 
     end_guard = max(duration_sec * 0.92, duration_sec - 60.0) if duration_sec > 120.0 else duration_sec
     part1_end = min(end_guard, duration_sec * (0.66 if num_parts >= 2 else 0.96))
@@ -599,12 +613,17 @@ def generate_recap_beat_plan_from_cues(
             continue
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
         scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
+        # Pick the richest unique dialogue lines for fallback/LLM (never repeat robotic framing boilerplate!)
+        rich_cues = sorted(scene_cues, key=lambda c: len(c[2]), reverse=True)
+        alt_cue = rich_cues[min(idx % max(1, len(rich_cues)), len(rich_cues) - 1)][2]
+        lead_ins = ("Next,", "Soon after,", "Meanwhile,", "As the stakes rise,", "Suddenly,", "Moments later,", "Before long,")
+        clean_snippet = re.sub(r"[\"'`]+", "", alt_cue).strip()
+        fallback_line = f"{lead_ins[idx % len(lead_ins)]} {clean_snippet}" if clean_snippet else f"{lead_ins[idx % len(lead_ins)]} the story shifts to scene {idx + 1}."
         snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:420]
-        mid_cue = scene_cues[len(scene_cues) // 2]
         shot_hint = (
-            "two characters conversing in frame"
+            "two characters conversing"
             if auto_mode == "two_speaker_cut"
-            else ("focused character in motion" if auto_mode == "track_pan" else "wide story moment")
+            else ("character moving across frame" if auto_mode == "track_pan" else "dramatic scene")
         )
         chapter_specs.append({
             "idx": idx,
@@ -613,14 +632,29 @@ def generate_recap_beat_plan_from_cues(
             "auto_mode": auto_mode,
             "shot_hint": shot_hint,
             "snippet": snippet_text,
-            "fallback": f"In this {shot_hint}, events turn around: {mid_cue[2]}",
+            "scene_cues": [c[2] for c in rich_cues[:6]],
+            "fallback": fallback_line[:140],
         })
 
     if cap is not None:
         cap.release()
 
-    # 2. Batch LLM recap narration in crisp English (small SLMs are 5x sharper/faster in English),
-    # then translate 1-to-1 into natural target language (Telugu/Hindi/Tamil) with distinct per-scene lines.
+    def _is_repetitive(cand: str, prev_lines: List[str]) -> bool:
+        c_words = re.findall(r"[a-z0-9]+", (cand or "").lower())
+        if len(c_words) < 3:
+            return True
+        head4 = c_words[:4]
+        c_set = set(w for w in c_words if len(w) > 2)
+        for p in prev_lines:
+            p_words = re.findall(r"[a-z0-9]+", (p or "").lower())
+            if head4 == p_words[:4]:
+                return True
+            p_set = set(w for w in p_words if len(w) > 2)
+            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.62:
+                return True
+        return False
+
+    # 2. Batch LLM recap narration in crisp English, strictly deduplicating repeated phrases
     narrations: Dict[int, str] = {}
     has_ready_llm = bool(
         llm_director is not None
@@ -628,23 +662,21 @@ def generate_recap_beat_plan_from_cues(
     )
     if has_ready_llm and chapter_specs:
         prev_tail = ""
-        for b_start in range(0, len(chapter_specs), 8):
-            chunk = chapter_specs[b_start:b_start + 8]
+        for b_start in range(0, len(chapter_specs), 6):
+            chunk = chapter_specs[b_start:b_start + 6]
             menu = "\n".join(
                 f"{sp['idx']}: [{sp['shot_hint']}] {sp['snippet'][:240]}"
                 for sp in chunk
             )
-            prev_ctx = f"Previous chapter: {prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"Do NOT repeat anything from earlier scenes ({prev_tail}).\n" if prev_tail else ""
             sys_p = (
-                f"You are narrating a chronological movie recap of '{movie_name}' ({release_year} {industry}). "
-                "For each numbered scene below, write 1 distinct short third-person English sentence (max 16 words) "
-                "describing ONLY what happens in that specific scene based on its dialogue and framing. "
-                "Do NOT repeat sentences across scenes. "
+                f"You are narrating a fast, serious plot recap of '{movie_name}' ({release_year} {industry}). "
+                "For each numbered scene below, write 1 distinct short third-person English plot sentence (max 15 words) "
+                "describing what characters actually discover or do in THAT scene. Never repeat phrasing or opening words across scenes. "
                 'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
             )
             usr_p = f"{prev_ctx}Scenes:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(640, 75 * len(chunk)))
-            parsed_ok = False
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 80 * len(chunk)))
             try:
                 m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
                 if m_js:
@@ -652,24 +684,37 @@ def generate_recap_beat_plan_from_cues(
                     for item in (obj.get("lines") or []):
                         if isinstance(item, dict) and "i" in item and str(item.get("text") or "").strip():
                             narrations[int(item["i"])] = str(item["text"]).strip()
-                    if any(sp["idx"] in narrations for sp in chunk):
-                        parsed_ok = True
-                        last_idx = max((sp["idx"] for sp in chunk if sp["idx"] in narrations), default=chunk[-1]["idx"])
-                        prev_tail = narrations.get(last_idx, "")[:160]
+                    last_idx = max((sp["idx"] for sp in chunk if sp["idx"] in narrations), default=chunk[-1]["idx"])
+                    prev_tail = narrations.get(last_idx, "")[:120]
             except Exception:
                 pass
-            if not parsed_ok:
-                for sp in chunk:
-                    if sp["idx"] not in narrations:
-                        out_one = _llm_chat_generate(
-                            llm_director,
-                            f"Summarize this scene of '{movie_name}' in 1 concise English sentence (max 15 words).",
-                            sp["snippet"],
-                            max_tokens=55,
-                        )
-                        narrations[sp["idx"]] = (out_one.splitlines()[0].strip() if out_one else sp["fallback"])
 
-    raw_en_lines = [narrations.get(sp["idx"]) or sp["fallback"] for sp in chapter_specs]
+    # Anti-repetition verification across ALL beats before target-language translation
+    seen_en: List[str] = []
+    raw_en_lines: List[str] = []
+    for pos, sp in enumerate(chapter_specs):
+        cand = str(narrations.get(sp["idx"]) or "").strip()
+        if (not cand or _is_repetitive(cand, seen_en)) and has_ready_llm:
+            avoid_hint = f"Avoid starting with or repeating: {'; '.join(seen_en[-3:])}" if seen_en else ""
+            alt_out = _llm_chat_generate(
+                llm_director,
+                f"Summarize ONLY this unique moment of '{movie_name}' in 1 concise English sentence (max 14 words). {avoid_hint}",
+                sp["snippet"],
+                max_tokens=50,
+            )
+            if alt_out:
+                cand = alt_out.splitlines()[0].strip()
+        if not cand or _is_repetitive(cand, seen_en):
+            # Pick a distinct alternate cue from this scene's own dialogue
+            cand = sp["fallback"]
+            for alt_c in sp.get("scene_cues") or []:
+                alt_l = re.sub(r"[\"'`]+", "", str(alt_c or "")).strip()
+                if alt_l and not _is_repetitive(alt_l, seen_en):
+                    cand = alt_l[:140]
+                    break
+        seen_en.append(cand)
+        raw_en_lines.append(cand)
+
     final_lines = _translate_texts_batch(
         raw_en_lines,
         language=language,
@@ -678,7 +723,7 @@ def generate_recap_beat_plan_from_cues(
     )
 
     for pos, sp in enumerate(chapter_specs):
-        nar = final_lines[pos] if pos < len(final_lines) else (narrations.get(sp["idx"]) or sp["fallback"])
+        nar = final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos]
         is_last = (pos == len(chapter_specs) - 1)
         beats.append(RecapBeat(
             index=len(beats) + 1,
@@ -898,28 +943,154 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
     return _ffprobe_duration(clean_wav)
 
 
+VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
+    "natural": [
+        {"id": "nat_regional_male", "label": "Mohan / Regional Male (Warm Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
+        {"id": "nat_regional_female", "label": "Shruti / Regional Female (Calm Host)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+4%", "pitch": "+1Hz"},
+        {"id": "nat_andrew_ml", "label": "Andrew Multilingual (Deep Storyteller)", "voice_by_lang": {"*": "en-US-AndrewMultilingualNeural"}, "rate": "+2%", "pitch": "-3Hz"},
+        {"id": "nat_ava_ml", "label": "Ava Multilingual (Warm Clear Narrator)", "voice_by_lang": {"*": "en-US-AvaMultilingualNeural"}, "rate": "+3%", "pitch": "+0Hz"},
+        {"id": "nat_emma_ml", "label": "Emma Multilingual (Natural Documentary)", "voice_by_lang": {"*": "en-US-EmmaMultilingualNeural"}, "rate": "+4%", "pitch": "+2Hz"},
+        {"id": "nat_brian_ml", "label": "Brian Multilingual (Calm Baritone)", "voice_by_lang": {"*": "en-US-BrianMultilingualNeural"}, "rate": "+2%", "pitch": "-4Hz"},
+        {"id": "nat_william_ml", "label": "William Multilingual (Expressive Drama)", "voice_by_lang": {"*": "en-AU-WilliamMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
+    ],
+    "ai_voiceover": [
+        {"id": "ai_rush_male", "label": "CineCut AI Rush (Fast Recap Male)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianNeural"}, "rate": "+17%", "pitch": "-1Hz"},
+        {"id": "ai_hype_female", "label": "CineCut AI Spark (Punchy Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AriaNeural"}, "rate": "+16%", "pitch": "+3Hz"},
+        {"id": "ai_noir_deep", "label": "CineCut AI Noir (Dark Thriller Bass)", "voice_by_lang": {"*": "en-US-BrianMultilingualNeural"}, "rate": "+12%", "pitch": "-8Hz"},
+        {"id": "ai_trailer_epic", "label": "CineCut AI Trailer (Dramatic Heavy)", "voice_by_lang": {"*": "en-US-AndrewMultilingualNeural"}, "rate": "+9%", "pitch": "-6Hz"},
+        {"id": "ai_pulse_host", "label": "CineCut AI Pulse (Energetic Host)", "voice_by_lang": {"*": "en-US-AvaMultilingualNeural"}, "rate": "+15%", "pitch": "+4Hz"},
+        {"id": "ai_global_sharp", "label": "CineCut AI Reporter (Crisp Action)", "voice_by_lang": {"*": "ko-KR-HyunsuMultilingualNeural"}, "rate": "+14%", "pitch": "+0Hz"},
+        {"id": "ai_nova_bright", "label": "CineCut AI Nova (Bright Explainer)", "voice_by_lang": {"*": "en-US-EmmaMultilingualNeural"}, "rate": "+15%", "pitch": "+2Hz"},
+    ],
+}
+
+
+def resolve_voice_profile(voice_mode: str = "natural", voice_id: str = "", language: str = "te") -> Tuple[str, str, str]:
+    """Resolves (edge_tts_voice, rate, pitch) cleanly from mode + voice_id + target language."""
+    mode_norm = "natural" if str(voice_mode or "").strip().lower() in ("natural", "natural_studio", "studio") else "ai_voiceover"
+    catalog = VOICE_CATALOG.get(mode_norm) or VOICE_CATALOG["natural"]
+    entry = next((v for v in catalog if v["id"] == voice_id), catalog[0])
+    lang_k = str(language or "te").strip().lower()[:2]
+    v_map = entry["voice_by_lang"]
+    tts_voice = v_map.get(lang_k) or v_map.get("*") or v_map.get("en") or "te-IN-MohanNeural"
+    return tts_voice, str(entry.get("rate") or "+6%"), str(entry.get("pitch") or "-2Hz")
+
+
+def beats_to_dicts(beats: List[RecapBeat]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "index": b.index,
+            "narration": b.narration,
+            "scene_start": round(float(b.scene_start), 2),
+            "scene_end": round(float(b.scene_end), 2),
+            "shot_mode": b.shot_mode,
+            "is_title_card": bool(b.is_title_card),
+            "is_cliffhanger": bool(b.is_cliffhanger),
+            "cta_narration": b.cta_narration,
+            "chapter_label": b.chapter_label,
+        }
+        for b in (beats or [])
+    ]
+
+
+def dicts_to_beats(items: List[Dict[str, Any]]) -> List[RecapBeat]:
+    out: List[RecapBeat] = []
+    for pos, d in enumerate(items or []):
+        out.append(RecapBeat(
+            index=int(d.get("index") or (pos + 1)),
+            narration=str(d.get("narration") or "").strip(),
+            scene_start=float(d.get("scene_start") or 0.0),
+            scene_end=float(d.get("scene_end") or 6.0),
+            shot_mode=str(d.get("shot_mode") or "scene_wide"),
+            is_title_card=bool(d.get("is_title_card", pos == 0)),
+            is_cliffhanger=bool(d.get("is_cliffhanger", pos == len(items) - 1)),
+            cta_narration=str(d.get("cta_narration") or ""),
+            chapter_label=str(d.get("chapter_label") or f"Scene {pos + 1}"),
+        ))
+    return out
+
+
+def generate_recap_script_only(
+    movie_video_path: str,
+    movie_name: str,
+    industry: str = "South Korea",
+    release_year: str = "2026",
+    language: str = "te",
+    part: int = 1,
+    num_parts: int = 2,
+    target_duration: float = 265.0,
+    enable_title_ocr: bool = True,
+    llm_director: Any = None,
+    temp_dir: str = "temp/script_preview",
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> Dict[str, Any]:
+    """Runs Step 2 script generation (subtitle/Whisper extraction + OCR title + LLM recap beats)."""
+    os.makedirs(temp_dir, exist_ok=True)
+    info = _ffprobe_info(movie_video_path)
+    movie_dur = float((info.get("format") or {}).get("duration") or _ffprobe_duration(movie_video_path) or 0.0)
+    if progress_cb:
+        progress_cb(12, f"Extracting subtitles/speech from '{movie_name}'...")
+    srt_path = os.path.join(temp_dir, "extracted_script.srt")
+    cues = extract_subtitles_from_movie(movie_video_path, srt_path)
+    title_hit = None
+    if enable_title_ocr:
+        if progress_cb:
+            progress_cb(35, f"Scanning video frames for '{movie_name}' title screen...")
+        title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
+    if progress_cb:
+        progress_cb(65, "Generating chronological story script with CineCut Lite AI...")
+    beats = generate_recap_beat_plan_from_cues(
+        cues=cues,
+        duration_sec=movie_dur,
+        movie_name=movie_name,
+        industry=industry,
+        release_year=release_year,
+        title_hit=title_hit,
+        language=language,
+        part=part,
+        num_parts=num_parts,
+        target_duration=target_duration,
+        llm_director=llm_director,
+        video_path=movie_video_path,
+    )
+    if progress_cb:
+        progress_cb(100, f"Script ready ({len(beats)} timed scenes)")
+    lines_txt = [f"{movie_name} ({release_year} {industry}) — Chronological Narration Script", "=" * 64, ""]
+    for b in beats:
+        ts_str = f"[{int(b.scene_start // 60):02d}:{int(b.scene_start % 60):02d} - {int(b.scene_end // 60):02d}:{int(b.scene_end % 60):02d}]"
+        lines_txt.append(f"Scene {b.index:02d} {ts_str} ({b.chapter_label})")
+        lines_txt.append(b.narration)
+        if b.is_cliffhanger and b.cta_narration:
+            lines_txt.append(f"[CLIFFHANGER CTA]: {b.cta_narration}")
+        lines_txt.append("")
+    return {
+        "beats": beats_to_dicts(beats),
+        "script_text": "\n".join(lines_txt),
+        "movie_duration": movie_dur,
+        "title_card_hit": title_hit,
+    }
+
+
 def synthesize_beats_voiceover(
     beats: List[RecapBeat],
     temp_dir: str,
     language: str = "te",
-    rate: str = "+15%",
-    pitch: str = "-2Hz",
+    rate: str = "",
+    pitch: str = "",
+    voice_mode: str = "natural",
+    voice_id: str = "",
     progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> float:
     """
-    Synthesizes realistic, fast, clear storytelling Edge TTS audio for every beat,
+    Synthesizes realistic Natural Studio or AI-Generated Edge TTS audio for every beat,
     computes exact durations & synced word lists, and returns total timeline length.
     """
     import edge_tts  # noqa: F401
     os.makedirs(temp_dir, exist_ok=True)
-    voice_map = {
-        "te": "te-IN-MohanNeural",
-        "hi": "hi-IN-MadhurNeural",
-        "ta": "ta-IN-ValluvarNeural",
-        "en": "en-US-GuyNeural",
-    }
-    voice = voice_map.get(language, "te-IN-MohanNeural")
-    fallback_voice = "en-US-JennyNeural" if language == "en" else "en-US-GuyNeural"
+    voice, prof_rate, prof_pitch = resolve_voice_profile(voice_mode=voice_mode, voice_id=voice_id, language=language)
+    rate = rate or prof_rate
+    pitch = pitch or prof_pitch
+    fallback_voice = "en-US-AndrewMultilingualNeural" if language != "en" else "en-US-GuyNeural"
 
     async def _tts_with_fallback(text_str: str, mp3_out: str, r_str: str, p_str: str) -> None:
         last_exc = None
@@ -1581,7 +1752,8 @@ def render_movie_recap_video(
     temp_dir: str = "temp/hope_recap",
     output_dir: str = "output",
     progress_cb: Optional[Callable[[int, str], None]] = None,
-    narrator_mode: str = "ai_voiceover",
+    narrator_mode: str = "natural",
+    voice_id: str = "",
     announcer_media_path: Optional[str] = None,
     control_cb: Optional[Callable[[], str]] = None,
 ) -> Dict[str, Any]:
@@ -1643,6 +1815,7 @@ def render_movie_recap_video(
     _wait_if_paused_or_stop()
 
     use_uploaded_announcer = bool(announcer_media_path and os.path.exists(announcer_media_path))
+    is_teleprompter_only = (str(narrator_mode or "").strip().lower() == "teleprompter_captions")
     padded_wavs: List[str] = []
     master_vo_wav = os.path.join(temp_dir, "master_vo.wav")
 
@@ -1653,6 +1826,24 @@ def render_movie_recap_video(
                 if b.is_title_card:
                     b.scene_start = max(0.0, float(title_hit["start"]))
                     b.scene_end = float(title_hit["end"])
+        if use_uploaded_announcer:
+            ann_dur = max(6.0, float(_ffprobe_duration(announcer_media_path) or 60.0))
+            per_slot = ann_dur / float(max(1, len(beats)))
+            cur_t = 0.0
+            for b in beats:
+                b.audio_dur = max(2.0, per_slot - 0.14)
+                b.words = _build_word_timings(b.narration, b.audio_dur, start_offset=cur_t)
+                cur_t += per_slot
+            total_vo_dur = round(cur_t, 3)
+            run_ffmpeg(
+                [
+                    "ffmpeg", "-y", "-i", announcer_media_path,
+                    "-vn", "-t", f"{total_vo_dur:.3f}",
+                    "-af", f"apad=whole_dur={total_vo_dur:.3f},dynaudnorm=f=150:g=11",
+                    "-ar", "44100", "-ac", "2", master_vo_wav,
+                ],
+                capture_output=True, check=True,
+            )
     elif use_uploaded_announcer:
         if progress_cb:
             progress_cb(16, "Transcribing announcer video/audio & matching movie scenes...")
@@ -1699,9 +1890,26 @@ def render_movie_recap_video(
     if not beats:
         raise RuntimeError("Could not extract any dialogue or scene beats from the provided media.")
 
-    if not use_uploaded_announcer:
+    if is_teleprompter_only:
+        # Captions-only teleprompter video: no AI voiceover, silent beat slots timed for reading cleanly
+        cur_t = 0.0
+        for i, b in enumerate(beats):
+            words_cnt = max(4, len((b.narration or "").split()))
+            b.audio_dur = max(2.6, min(6.8, round(words_cnt * 0.44, 2)))
+            b.words = _build_word_timings(b.narration, b.audio_dur, start_offset=cur_t)
+            cur_t += b.audio_dur + 0.14
+        total_vo_dur = round(cur_t, 3)
+        run_ffmpeg(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+                "-t", f"{max(1.0, total_vo_dur):.3f}", "-ar", "44100", "-ac", "2", master_vo_wav,
+            ],
+            capture_output=True, check=True,
+        )
+    elif not use_uploaded_announcer:
         total_vo_dur = synthesize_beats_voiceover(
-            beats, temp_dir=temp_dir, language=language, rate=rate, progress_cb=progress_cb,
+            beats, temp_dir=temp_dir, language=language, rate=(rate if rate != "+15%" else ""),
+            voice_mode=narrator_mode, voice_id=voice_id, progress_cb=progress_cb,
         )
         logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s")
 
