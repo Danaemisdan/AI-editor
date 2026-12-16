@@ -97,7 +97,7 @@ def install_win_llama_server(dest_dir: str) -> bool:
     import urllib.request
     os.makedirs(dest_dir, exist_ok=True)
     srv_exe = os.path.join(dest_dir, "llama-server.exe")
-    if os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 100000:
+    if os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 4096:
         return True
     pinned_url = "https://github.com/ggml-org/llama.cpp/releases/download/b13360/llama-b13360-bin-win-cpu-x64.zip"
     dl_url = None
@@ -123,11 +123,13 @@ def install_win_llama_server(dest_dir: str) -> bool:
             bn = os.path.basename(member)
             if not bn:
                 continue
-            if bn.lower() == "llama-server.exe" or (bn.lower().endswith(".dll") and (bn.lower().startswith(("ggml", "llama", "libomp", "mtmd")))):
+            low = bn.lower()
+            keep_dll = low.endswith(".dll") and (low.startswith(("ggml", "libomp", "mtmd")) or low in ("llama.dll", "llama-common.dll", "llama-server-impl.dll"))
+            if low == "llama-server.exe" or keep_dll:
                 out_p = os.path.join(dest_dir, bn)
                 with zf.open(member) as src_f, open(out_p, "wb") as dst_f:
                     dst_f.write(src_f.read())
-        return os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 100000
+        return os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 4096
     except Exception as exc:
         print(f"[CI] Warning: could not bundle llama-server.exe: {exc}")
         return False
