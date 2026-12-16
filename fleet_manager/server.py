@@ -2225,6 +2225,7 @@ class BatchGenerateRequest(BaseModel):
     announcer_url: Optional[str] = ""
     voice_id: Optional[str] = ""
     script_tone: Optional[str] = "viral_hook"
+    lang_mix: Optional[str] = "natural_mix"
     custom_beats: Optional[List[Dict[str, Any]]] = None
 
 
@@ -2238,6 +2239,7 @@ class GenerateScriptRequest(BaseModel):
     language: Optional[str] = "te"
     part_mode: Optional[str] = "part1_cliffhanger"
     script_tone: Optional[str] = "viral_hook"
+    lang_mix: Optional[str] = "natural_mix"
     target_duration: Optional[float] = 265.0
     enable_title_card: Optional[bool] = True
 
@@ -3326,6 +3328,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "announcer_clip": resolved_announcer_clip,
                 "voice_id": req.voice_id or base_tpl.get("voice_id", ""),
                 "script_tone": req.script_tone or base_tpl.get("script_tone", "viral_hook"),
+                "lang_mix": req.lang_mix or base_tpl.get("lang_mix", "natural_mix"),
                 "custom_beats": req.custom_beats or base_tpl.get("custom_beats") or None,
             }
 
@@ -3805,13 +3808,17 @@ async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
         language=lang,
     )
     samples = {
-        "te": "ఈరోజు మనం చూడబోయే సినిమాలో ప్రతి సన్నివేశం ఉత్కంఠను కలిగిస్తుంది.",
+        "te": (
+            "హలో ఫ్రెండ్స్, ఈ scene లో hero secret room లోకి వెళ్లి emergency file చూస్తాడు."
+            if voice.startswith("hima_te:")
+            else "ఈరోజు మనం చూడబోయే సినిమా కథలో ప్రతి సన్నివేశం ఎంతో ఆసక్తిగా ఉంటుంది."
+        ),
         "hi": "आज की इस कहानी का हर मोड़ आपको हैरान कर देगा।",
         "ta": "இந்த கதையில் அடுத்தடுத்து நடக்கும் திருப்பங்கள் உங்களை ஆச்சரியப்படுத்தும்.",
         "en": "Every scene in this story pulls us deeper into an unforgettable mystery.",
     }
     sample_txt = samples.get(lang, samples["en"])
-    key = hashlib.md5(f"v2|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
+    key = hashlib.md5(f"v3|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
     out_mp3 = f"voice_prev_{key}.mp3"
     out_path = os.path.join(TEMP_DIR, out_mp3)
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 256:
@@ -3903,6 +3910,7 @@ async def api_studio_generate_script(req: GenerateScriptRequest, request: Reques
                 temp_dir=os.path.join(TEMP_DIR, job_id),
                 progress_cb=_prog,
                 script_tone=(req.script_tone or "viral_hook").strip(),
+                lang_mix=(req.lang_mix or "natural_mix").strip(),
             )
             res["resolved_clip"] = os.path.basename(movie_path)
             job["script_result"] = res

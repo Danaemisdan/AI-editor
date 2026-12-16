@@ -701,6 +701,7 @@ def build_variation_configs(
             "narrator_mode": str(mr_opts.get("narrator_mode") or template.get("narrator_mode") or ""),
             "voice_id": str(mr_opts.get("voice_id") or template.get("voice_id") or "").strip(),
             "script_tone": str(mr_opts.get("script_tone") or template.get("script_tone") or "viral_hook").strip(),
+            "lang_mix": str(mr_opts.get("lang_mix") or template.get("lang_mix") or "natural_mix").strip(),
             "custom_beats": mr_opts.get("custom_beats") or template.get("custom_beats") or None,
             "announcer_clip": str(mr_opts.get("announcer_clip") or template.get("announcer_clip") or "").strip(),
             "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
@@ -909,6 +910,7 @@ async def run_batch_variation_job(
                     announcer_media_path=announcer_path,
                     control_cb=_ctrl_poll,
                     script_tone=vcfg.get("script_tone") or "viral_hook",
+                    lang_mix=vcfg.get("lang_mix") or "natural_mix",
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
                 saved_rec = export_and_register_saved_work(

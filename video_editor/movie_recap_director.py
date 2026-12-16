@@ -432,32 +432,83 @@ def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry
     return ""
 
 
-def _prepare_tts_pronunciation(text: str, language: str = "te") -> str:
+_KEEP_ENGLISH_WORDS = {
+    "secret", "emergency", "phone", "call", "basement", "room", "office", "police", "agent",
+    "monster", "alien", "spaceship", "trap", "escape", "plan", "twist", "climax", "shock",
+    "surprise", "evidence", "clue", "file", "files", "security", "camera", "alarm", "guard",
+    "boss", "mission", "hero", "villain", "sniper", "target", "hospital", "doctor", "station",
+    "message", "video", "bomb", "gun", "knife", "blood", "killer", "murder", "team", "lab",
+    "laboratory", "code", "vault", "glass", "window", "corridor", "family", "friend", "truth",
+    "problem", "tension", "fight", "danger", "truck", "car", "airport", "train", "night",
+    "suspect", "investigate", "investigation", "warning", "accident", "attack", "robot", "virus",
+    "part", "movie", "story", "friend", "friends", "door", "chase", "follow", "help", "save",
+}
+
+
+def _naturalize_telugu_conversational(s: str, lang_mix: str = "natural_mix") -> str:
+    """Polishes bookish Google Translate Telugu into natural spoken Telugu storyteller flow."""
+    if not s:
+        return s
+    # Replace stiff literary verbs/conjunctions with everyday conversational Telugu
+    smooth_pairs = [
+        ("విచ్ఛిన్నం చేస్తుంది", "పగలగొడుతుంది"),
+        ("విచ్ఛిన్నం చేశాడు", "పగలగొట్టాడు"),
+        ("విచ్ఛిన్నం చేశారు", "పగలగొట్టారు"),
+        ("మరియు ", ", ఇంకా "),
+        ("వినిపించాడు", "వింటాడు"),
+        ("గుర్తించాడు", "చూస్తాడు"),
+    ]
+    for old_w, new_w in smooth_pairs:
+        s = s.replace(old_w, new_w)
+    if lang_mix == "natural_mix":
+        # Convert remaining bookish Telugu nouns back to everyday English words Telugu speakers naturally use
+        loan_pairs = [
+            ("అత్యవసర", "emergency"),
+            ("రహస్య", "secret"),
+            ("ప్రయోగశాల", "lab"),
+            ("ఆసుపత్రి", "hospital"),
+            ("భద్రతా", "security"),
+            ("ప్రణాళిక", "plan"),
+            ("సందేశం", "message"),
+            ("ఆధారం", "clue"),
+            ("ఆధారాలు", "clues"),
+            ("నిజాన్ని", "truth ని"),
+            ("సమస్య", "problem"),
+            ("ప్రమాదం", "danger"),
+        ]
+        for old_t, new_e in loan_pairs:
+            s = s.replace(old_t, new_e)
+        s = re.sub(r"([\u0c00-\u0c7f])([A-Za-z])", r"\1 \2", s)
+        s = re.sub(r"([A-Za-z])([\u0c00-\u0c7f])", r"\1 \2", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _prepare_tts_pronunciation(text: str, language: str = "te", lang_mix: str = "natural_mix") -> str:
     """
-    Normalizes Telugu/Indic Unicode joiners, mixed English words, and spacing
-    so native voices spell every syllable cleanly without bilingual phoneme slurring.
+    Normalizes Telugu/Indic Unicode joiners and mixed English words cleanly
+    for crystal-clear speech in both Natural Mixed (`natural_mix`) and Pure (`pure_native`) modes.
     """
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     if not s:
         return ""
     lang_k = str(language or "te").strip().lower()[:2]
     if lang_k == "te":
-        # Convert virama+ZWNJ into clean space so TTS pronounces loanwords syllable-by-syllable cleanly
         s = re.sub(r"\u0c4d[\u200c\u200d]", "\u0c4d ", s)
         s = re.sub(r"[\u200c\u200d]", "", s)
-        repls = [
-            (r"\bSUBSCRIBE\b", "సబ్ స్క్రైబ్"),
-            (r"\bPart[\s\-]*2\b", "పార్ట్ టూ"),
-            (r"\bPart[\s\-]*1\b", "పార్ట్ వన్"),
-            (r"\bSouth Korea\b", "సౌత్ కొరియా"),
-            (r"\bIndia\b", "ఇండియా"),
-            (r"\bUSA\b", "యూ ఎస్ ఏ"),
-            (r"\bUK\b", "యూ కే"),
-            (r"(\d{4})లో", r"\1 లో"),
-            (r"\.\.\.", ", "),
-        ]
-        for pat, rep in repls:
-            s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+        if lang_mix == "pure_native":
+            repls = [
+                (r"\bSUBSCRIBE\b", "సబ్ స్క్రైబ్"),
+                (r"\bPart[\s\-]*2\b", "పార్ట్ టూ"),
+                (r"\bPart[\s\-]*1\b", "పార్ట్ వన్"),
+                (r"\bSouth Korea\b", "సౌత్ కొరియా"),
+                (r"\bIndia\b", "ఇండియా"),
+                (r"\bUSA\b", "యూ ఎస్ ఏ"),
+                (r"\bUK\b", "యూ కే"),
+            ]
+            for pat, rep in repls:
+                s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+        s = re.sub(r"(\d{4})లో", r"\1 లో", s)
+        s = re.sub(r"\.\.\.", ", ", s)
     elif lang_k in ("hi", "ta"):
         s = re.sub(r"[\u200c\u200d]", " ", s)
         s = re.sub(r"\.\.\.", ", ", s)
@@ -480,12 +531,14 @@ def _translate_texts_batch(
     language: str,
     llm_director: Any = None,
     movie_name: str = "",
+    lang_mix: str = "natural_mix",
 ) -> List[str]:
     """
-    Translates crisp English AI scene summaries into natural target narration (e.g. Telugu/Hindi/Tamil)
-    concurrently in 1-to-1 alignment, falling back to local LLM or original line when offline.
+    Translates crisp English AI scene summaries into natural target narration (e.g. Telugu+English Mix or Pure Telugu)
+    concurrently in 1-to-1 alignment, preserving everyday English words when `lang_mix == 'natural_mix'`.
     """
     lang_norm = str(language or "en").strip().lower()[:2]
+    mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
     cleaned_inputs = [_clean_english_plot_line(t) or str(t or "").strip() for t in texts]
     if not cleaned_inputs or lang_norm in ("", "en", "au"):
         return cleaned_inputs
@@ -495,28 +548,45 @@ def _translate_texts_batch(
         clean_src = re.sub(r"\s+", " ", str(src or "")).strip()
         if not clean_src:
             return i, clean_src
-        # Skip if already predominantly in target script (e.g., Telugu block U+0C00-U+0C7F)
         if lang_norm == "te" and sum(1 for c in clean_src if "\u0c00" <= c <= "\u0c7f") >= 4:
-            return i, _prepare_tts_pronunciation(clean_src, "te")
+            res = _naturalize_telugu_conversational(clean_src, lang_mix=mix_norm) if mix_norm == "natural_mix" else clean_src
+            return i, _prepare_tts_pronunciation(res, "te", lang_mix=mix_norm)
         try:
+            saved_toks: List[str] = []
+            q_txt = clean_src
+            if lang_norm == "te" and mix_norm == "natural_mix":
+                def _mask_en(m):
+                    w = m.group(0)
+                    if w.lower() in _KEEP_ENGLISH_WORDS:
+                        k = len(saved_toks)
+                        saved_toks.append(w)
+                        return f"XENG{k}X"
+                    return w
+                q_txt = re.sub(r"\b[A-Za-z]+\b", _mask_en, clean_src)
             url = (
                 "https://translate.googleapis.com/translate_a/single"
                 f"?client=gtx&sl=auto&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                + urllib.parse.quote(clean_src)
+                + urllib.parse.quote(q_txt)
             )
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=6) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+            if saved_toks:
+                for k, orig_w in enumerate(saved_toks):
+                    out = re.sub(rf"X\s*ENG\s*{k}\s*X", orig_w, out, flags=re.IGNORECASE)
             if out:
-                return i, _prepare_tts_pronunciation(out, lang_norm)
+                if lang_norm == "te":
+                    out = _naturalize_telugu_conversational(out, lang_mix=mix_norm)
+                return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
         except Exception:
             pass
         if lang_norm == "te" and llm_director is not None:
             alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
             if alt:
-                return i, _prepare_tts_pronunciation(alt, "te")
-        return i, _prepare_tts_pronunciation(clean_src, lang_norm)
+                alt = _naturalize_telugu_conversational(alt, lang_mix=mix_norm)
+                return i, _prepare_tts_pronunciation(alt, "te", lang_mix=mix_norm)
+        return i, _prepare_tts_pronunciation(clean_src, lang_norm, lang_mix=mix_norm)
 
     out_list = list(cleaned_inputs)
     workers = max(1, min(4, len(cleaned_inputs)))
@@ -664,6 +734,7 @@ def generate_recap_beat_plan_from_cues(
     llm_director: Any = None,
     video_path: Optional[str] = None,
     script_tone: str = "viral_hook",
+    lang_mix: str = "natural_mix",
 ) -> List[RecapBeat]:
     """
     Autonomous movie recap script + frame-by-frame visual matcher.
@@ -732,18 +803,19 @@ def generate_recap_beat_plan_from_cues(
                     title_s, title_e = p_t, min(duration_sec, p_t + 5.5)
                     break
 
+    mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
     yr_tag = f"{release_year.strip()} లో " if str(release_year or "").strip() else ""
-    ind_tag = f"{_prepare_tts_pronunciation(industry.strip(), language)} నుండి వచ్చిన " if str(industry or "").strip() else ""
+    ind_str = industry.strip() if mix_norm == "natural_mix" else _prepare_tts_pronunciation(industry.strip(), language, lang_mix="pure_native")
+    ind_tag = f"{ind_str} నుండి వచ్చిన " if str(industry or "").strip() else ""
     en_meta = " ".join(x for x in [str(release_year or "").strip(), str(industry or "").strip()] if x)
     en_prefix = f"{en_meta} film " if en_meta else "movie "
-    intro_line = _prepare_tts_pronunciation(
-        (
-            f"ఈరోజు మనం చెప్పుకోబోతున్న {yr_tag}{ind_tag}సినిమా కథ, {movie_name}."
-            if language == "te"
-            else f"Today we are recapping the {en_prefix}{movie_name}."
-        ),
-        language=language,
-    )
+    if language == "te" and mix_norm == "natural_mix":
+        intro_raw = f"హలో ఫ్రెండ్స్, ఈరోజు మనం చూడబోయే {yr_tag}{ind_tag}movie story, {movie_name}."
+    elif language == "te":
+        intro_raw = f"ఈరోజు మనం చెప్పుకోబోతున్న {yr_tag}{ind_tag}సినిమా కథ, {movie_name}."
+    else:
+        intro_raw = f"Today we are recapping the {en_prefix}{movie_name}."
+    intro_line = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
     beats.append(RecapBeat(
         index=1,
         narration=intro_line,
@@ -886,11 +958,17 @@ def generate_recap_beat_plan_from_cues(
         language=language,
         llm_director=llm_director,
         movie_name=movie_name,
+        lang_mix=mix_norm,
     )
 
     for pos, sp in enumerate(chapter_specs):
-        nar = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language)
+        nar = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language, lang_mix=mix_norm)
         is_last = (pos == len(chapter_specs) - 1)
+        cta_te = (
+            "Next ఏం జరుగుతుందో చూడాలంటే, Part 2 కోసం ఇప్పుడే subscribe చేసి bell icon click చేయండి."
+            if mix_norm == "natural_mix"
+            else "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే సబ్ స్క్రైబ్ చేసి బెల్ ఐకాన్ నొక్కండి."
+        )
         beats.append(RecapBeat(
             index=len(beats) + 1,
             narration=nar,
@@ -899,7 +977,7 @@ def generate_recap_beat_plan_from_cues(
             shot_mode=sp["auto_mode"],
             is_cliffhanger=is_last,
             cta_narration=(
-                "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే సబ్ స్క్రైబ్ చేసి బెల్ ఐకాన్ నొక్కండి."
+                cta_te
                 if (is_last and language == "te")
                 else ("Subscribe now with the bell icon to see what happens in Part 2!" if is_last else "")
             ),
@@ -1111,20 +1189,20 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
 
 VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "natural": [
-        {"id": "nat_regional_male", "label": "Mohan Native Male (Crystal Clear Story)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_regional_female", "label": "Shruti Native Female (Warm Clear Host)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_google_studio", "label": "Google Native Studio (Natural Pronunciation)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "en": "gtts:en"}, "rate": "+2%", "pitch": "+0Hz"},
-        {"id": "nat_mohan_story", "label": "Mohan Deep Storyteller (Calm Cinema)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
-        {"id": "nat_shruti_calm", "label": "Shruti Crisp Documentary (Clear Spelling)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-EmmaMultilingualNeural"}, "rate": "-3%", "pitch": "-1Hz"},
-        {"id": "nat_mohan_crisp", "label": "Mohan Slow & Clear (Syllable Precision)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-IN-PrabhatNeural"}, "rate": "-4%", "pitch": "+1Hz"},
+        {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianMultilingualNeural"}, "rate": "+2%", "pitch": "+0Hz"},
+        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-EmmaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+2%", "pitch": "+0Hz"},
     ],
     "ai_voiceover": [
-        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Balanced Native)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianNeural"}, "rate": "+7%", "pitch": "+0Hz"},
-        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Clear Native)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AriaNeural"}, "rate": "+7%", "pitch": "+1Hz"},
-        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Native Expressive)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "en": "gtts:en"}, "rate": "+8%", "pitch": "+0Hz"},
-        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Native Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+5%", "pitch": "-3Hz"},
-        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Female Native)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+9%", "pitch": "+2Hz"},
-        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Native Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+10%", "pitch": "-1Hz"},
+        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianNeural"}, "rate": "+7%", "pitch": "+0Hz"},
+        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Shruti Studio)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AriaNeural"}, "rate": "+7%", "pitch": "+1Hz"},
+        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Google Native)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "en": "gtts:en"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Mohan Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+5%", "pitch": "-3Hz"},
+        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Shruti Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+9%", "pitch": "+2Hz"},
+        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Mohan Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+10%", "pitch": "-1Hz"},
     ],
 }
 
@@ -1149,14 +1227,26 @@ async def synthesize_single_tts_audio(
     language: str = "te",
 ) -> None:
     """
-    Synthesizes crystal-clear speech cleanly via Google Native TTS (`gtts:<lang>`) or Edge-TTS
-    strictly with native language speakers and pronunciation preprocessing.
+    Synthesizes realistic speech cleanly via Offline Hima Human TTS (`hima_te:<Voice>`),
+    Google Native TTS (`gtts:<lang>`), or Edge-TTS with automatic native fallbacks.
     """
     import edge_tts
 
-    clean_txt = _prepare_tts_pronunciation(text_str, language=language) or str(text_str or "").strip()
+    has_en_mix = any("a" <= ch.lower() <= "z" for ch in str(text_str or ""))
+    clean_txt = _prepare_tts_pronunciation(text_str, language=language, lang_mix=("natural_mix" if has_en_mix else "pure_native")) or str(text_str or "").strip()
     if not clean_txt:
         return
+
+    if voice.startswith("hima_te:"):
+        h_voice = voice.split(":", 1)[1] or "Srinivas"
+        try:
+            from video_editor.hima_tts_engine import synthesize_hima_telugu
+            ok_h = await asyncio.to_thread(synthesize_hima_telugu, clean_txt, mp3_out, h_voice, rate)
+            if ok_h:
+                return
+        except Exception as exc:
+            logger.warning("Hima Human TTS fallback triggered (%s): %s", h_voice, exc)
+        voice = "te-IN-MohanNeural" if h_voice in ("Srinivas", "Karthik", "Pranay") else "te-IN-ShrutiNeural"
 
     def _download_gtts_sync(q_text: str, lang_c: str, out_p: str, rate_str: str) -> bool:
         # Split sentences cleanly at <= 180 chars so Google TTS endpoint never truncates
@@ -1287,6 +1377,7 @@ def generate_recap_script_only(
     temp_dir: str = "temp/script_preview",
     progress_cb: Optional[Callable[[int, str], None]] = None,
     script_tone: str = "viral_hook",
+    lang_mix: str = "natural_mix",
 ) -> Dict[str, Any]:
     """Runs Step 2 script generation (subtitle/Whisper extraction + OCR title + frame-aware LLM recap beats)."""
     os.makedirs(temp_dir, exist_ok=True)
@@ -1317,6 +1408,7 @@ def generate_recap_script_only(
         llm_director=llm_director,
         video_path=movie_video_path,
         script_tone=script_tone,
+        lang_mix=lang_mix,
     )
     if progress_cb:
         progress_cb(100, f"Script ready ({len(beats)} timed scenes)")
@@ -2006,6 +2098,7 @@ def render_movie_recap_video(
     announcer_media_path: Optional[str] = None,
     control_cb: Optional[Callable[[], str]] = None,
     script_tone: str = "viral_hook",
+    lang_mix: str = "natural_mix",
 ) -> Dict[str, Any]:
     """
     Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
@@ -2136,6 +2229,7 @@ def render_movie_recap_video(
             llm_director=llm_director,
             video_path=movie_video_path,
             script_tone=script_tone,
+            lang_mix=lang_mix,
         )
 
     if not beats:

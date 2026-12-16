@@ -491,7 +491,14 @@ def get_template_studio_html() -> str:
                     <option value="en">English</option>
                   </select>
                 </div>
-                <div class="field" style="min-width:185px; flex:1.2;">
+                <div class="field" style="min-width:170px; flex:1.1;">
+                  <label for="recapLangMix">Telugu Words Style</label>
+                  <select id="recapLangMix">
+                    <option value="natural_mix">Natural Mix (Telugu + English Words)</option>
+                    <option value="pure_native">Pure Telugu (No English Words)</option>
+                  </select>
+                </div>
+                <div class="field" style="min-width:175px; flex:1.15;">
                   <label for="recapScriptTone">Script Virality &amp; Frame Style</label>
                   <select id="recapScriptTone">
                     <option value="viral_hook">High-Retention Viral Hook (Suspense)</option>
@@ -522,8 +529,8 @@ def get_template_studio_html() -> str:
               <div class="field">
                 <label for="recapNarratorMode">Voiceover / Narration Method</label>
                 <select id="recapNarratorMode" onchange="onNarratorModeChanged()">
-                  <option value="natural">Natural Studio Voices (6 Native Voices)</option>
-                  <option value="ai_voiceover">AI Generated Voices (6 Native Recap Voices)</option>
+                  <option value="natural">Real Human Voices (6 Natural Telugu Voices)</option>
+                  <option value="ai_voiceover">AI Generated Voices (6 Crisp Studio Voices)</option>
                   <option value="teleprompter_captions" disabled>Teleprompter Captions Only (No AI Voice — Generate Script First)</option>
                   <option value="uploaded_announcer" disabled>Manual Narration Upload (Generate Script First)</option>
                   <option value="live_dubbing" disabled>Live Teleprompter Dubbing Studio (Generate Script First)</option>
@@ -1979,20 +1986,20 @@ def get_template_studio_html() -> str:
     let dubRecording = false;
     let voiceCatalog = {
       natural: [
-        { id: 'nat_regional_male', label: 'Mohan Native Male (Crystal Clear Story)' },
-        { id: 'nat_regional_female', label: 'Shruti Native Female (Warm Clear Host)' },
-        { id: 'nat_google_studio', label: 'Google Native Studio (Natural Pronunciation)' },
-        { id: 'nat_mohan_story', label: 'Mohan Deep Storyteller (Calm Cinema)' },
-        { id: 'nat_shruti_calm', label: 'Shruti Crisp Documentary (Clear Spelling)' },
-        { id: 'nat_mohan_crisp', label: 'Mohan Slow & Clear (Syllable Precision)' }
+        { id: 'nat_srinivas', label: 'Srinivas (Real Human Male — Natural Spoken)' },
+        { id: 'nat_bhavana', label: 'Bhavana (Real Human Female — Warm Host)' },
+        { id: 'nat_karthik', label: 'Karthik (Real Human Male — Calm Storyteller)' },
+        { id: 'nat_lakshmi', label: 'Lakshmi (Real Human Female — Clear Narration)' },
+        { id: 'nat_pranay', label: 'Pranay (Real Human Male — Deep Cinema)' },
+        { id: 'nat_sravani', label: 'Sravani (Real Human Female — Expressive)' }
       ],
       ai_voiceover: [
-        { id: 'ai_recap_male', label: 'CineCut AI Recap Male (Balanced Native)' },
-        { id: 'ai_recap_female', label: 'CineCut AI Story Female (Clear Native)' },
-        { id: 'ai_google_brisk', label: 'CineCut AI Brisk (Native Expressive)' },
-        { id: 'ai_thriller_male', label: 'CineCut AI Thriller (Deep Native Tone)' },
-        { id: 'ai_bright_female', label: 'CineCut AI Spark (Upbeat Female Native)' },
-        { id: 'ai_express_male', label: 'CineCut AI Express (Fast Native Recap)' }
+        { id: 'ai_recap_male', label: 'CineCut AI Recap Male (Mohan Studio)' },
+        { id: 'ai_recap_female', label: 'CineCut AI Story Female (Shruti Studio)' },
+        { id: 'ai_google_brisk', label: 'CineCut AI Brisk (Google Native)' },
+        { id: 'ai_thriller_male', label: 'CineCut AI Thriller (Deep Mohan Tone)' },
+        { id: 'ai_bright_female', label: 'CineCut AI Spark (Upbeat Shruti Female)' },
+        { id: 'ai_express_male', label: 'CineCut AI Express (Fast Mohan Recap)' }
       ]
     };
 
@@ -2164,6 +2171,7 @@ def get_template_studio_html() -> str:
             language: (document.getElementById('recapScriptLang') || {}).value || 'te',
             part_mode: (document.getElementById('recapPartMode') || {}).value || 'part1_cliffhanger',
             script_tone: (document.getElementById('recapScriptTone') || {}).value || 'viral_hook',
+            lang_mix: (document.getElementById('recapLangMix') || {}).value || 'natural_mix',
             target_duration: _getTargetDurationSeconds(),
             enable_title_card: ((document.getElementById('recapOcrTitle') || {}).value === 'on'),
           })
@@ -2503,6 +2511,7 @@ def get_template_studio_html() -> str:
               narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
               voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
               script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
+              lang_mix: isRecap && document.getElementById('recapLangMix') ? document.getElementById('recapLangMix').value : 'natural_mix',
               custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
               enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
               part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
@@ -2519,6 +2528,7 @@ def get_template_studio_html() -> str:
             announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
             voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
             script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
+            lang_mix: isRecap && document.getElementById('recapLangMix') ? document.getElementById('recapLangMix').value : 'natural_mix',
             custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),

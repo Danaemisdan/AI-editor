@@ -57,6 +57,17 @@ def _resolve_gguf_file() -> str:
     return ""
 
 
+def _resolve_hima_files() -> list:
+    from video_editor.hima_tts_engine import ensure_hima_model_downloaded, _HIMA_REQUIRED_FILES
+    hdir = ensure_hima_model_downloaded()
+    out = []
+    for rel in _HIMA_REQUIRED_FILES:
+        fp = os.path.join(hdir, rel)
+        if os.path.isfile(fp):
+            out.append((fp, f"assets/models/hima_te_int8/{rel}"))
+    return out
+
+
 def _resolve_mlx_files() -> list:
     for repo_dir in ("models--mlx-community--Qwen3-0.6B-4bit", "models--mlx-community--Qwen2.5-0.5B-Instruct-4bit", "models--mlx-community--Llama-3.2-3B-Instruct-4bit"):
         snaps_root = os.path.expanduser(f"~/.cache/huggingface/hub/{repo_dir}/snapshots")
@@ -223,8 +234,8 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.13</string>
-  <key>CFBundleShortVersionString</key><string>1.0.13</string>
+  <key>CFBundleVersion</key><string>1.0.14</string>
+  <key>CFBundleShortVersionString</key><string>1.0.14</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -286,7 +297,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         if os.path.isfile(cfg_p):
             cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
             cfg_d["commit_sha"] = sha
-            cfg_d["version"] = "1.0.13"
+            cfg_d["version"] = "1.0.14"
             with open(cfg_p, "w", encoding="utf-8") as cfp:
                 _json.dump(cfg_d, cfp, indent=2)
     except Exception:
@@ -336,7 +347,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         print(f"[PACKAGED] {lin_tgz} ({os.path.getsize(lin_tgz)/(1024*1024):.1f} MB)")
 
     # 3. macOS ZIP + DMG: Pure native `CineCut Studio.app` (signed with Developer ID + auto-notarized if keychain profile ready)
-    mlx_extra = [(p, f"assets/models/cinecut_ai_mlx/{fn}") for p, fn in _resolve_mlx_files()]
+    mlx_extra = [(p, f"assets/models/cinecut_ai_mlx/{fn}") for p, fn in _resolve_mlx_files()] + _resolve_hima_files()
     mac_app = os.path.abspath(os.path.join("temp", "CineCut Studio.app"))
     sign_id = _build_macos_app_bundle(stage, mac_app, mlx_extra)
     mac_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.zip")
