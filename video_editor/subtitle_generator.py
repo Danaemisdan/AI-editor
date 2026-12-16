@@ -67,7 +67,59 @@ PRESETS = {
         "outline_width": 3.5,
         "uppercase": False,
         "words_per_batch": 4,
-    }
+    },
+    "netflix_bar": {
+        "font_name": "Arial",
+        "font_size": 54,
+        "primary_color": "&H00FFFFFF",
+        "highlight_color": "&H00FFFFFF",
+        "outline_color": "&H00000000",
+        "back_color": "&H9909090B",
+        "border_style": 3,
+        "outline_width": 2.5,
+        "uppercase": False,
+        "words_per_batch": 4,
+    },
+    "neon_crimson": {
+        "font_name": "Impact",
+        "font_size": 62,
+        "primary_color": "&H00FFFFFF",
+        "highlight_color": "&H004444EF",  # Crimson Red (#EF4444 in BGR)
+        "outline_color": "&H00000000",
+        "outline_width": 5.5,
+        "uppercase": True,
+        "words_per_batch": 3,
+    },
+    "emerald_pulse": {
+        "font_name": "Arial Black",
+        "font_size": 60,
+        "primary_color": "&H00FFFFFF",
+        "highlight_color": "&H0080DE4A",  # Bright Emerald (#4ADE80 in BGR)
+        "outline_color": "&H00000000",
+        "outline_width": 4.8,
+        "uppercase": False,
+        "words_per_batch": 3,
+    },
+    "royal_purple": {
+        "font_name": "Impact",
+        "font_size": 62,
+        "primary_color": "&H00FAF5FF",
+        "highlight_color": "&H00F755A8",  # Violet Pop (#A855F7 in BGR)
+        "outline_color": "&H0012071F",
+        "outline_width": 5.0,
+        "uppercase": True,
+        "words_per_batch": 3,
+    },
+    "outline_mono": {
+        "font_name": "Helvetica Neue",
+        "font_size": 58,
+        "primary_color": "&H00FFFFFF",
+        "highlight_color": "&H00D4D4D8",
+        "outline_color": "&H00000000",
+        "outline_width": 6.0,
+        "uppercase": False,
+        "words_per_batch": 3,
+    },
 }
 
 # Known ASR phonetic misrecognitions for Slum Art Foundation footage
@@ -106,6 +158,8 @@ class SubtitleGenerator:
         self.highlight_color = cfg.get("highlight_color") or base_preset["highlight_color"]
         self.outline_color = cfg.get("outline_color") or base_preset["outline_color"]
         self.outline_width = float(cfg.get("outline_width") or base_preset["outline_width"])
+        self.back_color = cfg.get("back_color") or base_preset.get("back_color", "&HC0000000")
+        self.border_style = int(cfg.get("border_style") or base_preset.get("border_style", 1))
         self.uppercase = cfg.get("uppercase", base_preset.get("uppercase", True))
         self.position = cfg.get("position", "smart")  # "smart", "bottom", "top", "middle"
         self.margin_v = int(cfg.get("margin_v", 350))
@@ -417,8 +471,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{eff_font},{eff_font_size},{self.primary_color},&H000000FF,{self.outline_color},&HC0000000,-1,0,0,0,100,100,{eff_spacing},0,1,{eff_outline},{eff_shadow},{alignment},72,72,{margin_v},1
-Style: Highlight,{eff_font},{eff_font_size},{self.highlight_color},&H000000FF,{self.outline_color},&HC0000000,-1,0,0,0,110,110,{eff_spacing},0,1,{eff_outline + 1.2},{eff_shadow + 0.4},{alignment},72,72,{margin_v},1
+Style: Default,{eff_font},{eff_font_size},{self.primary_color},&H000000FF,{self.outline_color},{self.back_color},-1,0,0,0,100,100,{eff_spacing},0,{self.border_style},{eff_outline},{eff_shadow},{alignment},72,72,{margin_v},1
+Style: Highlight,{eff_font},{eff_font_size},{self.highlight_color},&H000000FF,{self.outline_color},{self.back_color},-1,0,0,0,110,110,{eff_spacing},0,{self.border_style},{eff_outline + 1.2},{eff_shadow + 0.4},{alignment},72,72,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

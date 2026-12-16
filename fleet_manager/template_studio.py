@@ -663,7 +663,7 @@ def build_variation_configs(
             "caption_preset": v_preset,
             "caption_position": v_pos,
             "caption_scale": float(template.get("caption_scale") or 1.0),
-            "caption_mode": str(template.get("caption_mode") or "speech_only"),
+            "caption_mode": ("none" if v_preset == "none" else str(template.get("caption_mode") or "speech_only")),
             "pacing_mode": v_pacing,
             "target_duration": float(template.get("target_duration") or (60.0 if tpl_type == "movie_review" else 24.0)),
             "music_track": v_music,
@@ -700,6 +700,7 @@ def build_variation_configs(
             "custom_outro_clip": str(mr_opts.get("custom_outro_clip") or template.get("custom_outro_clip") or "").strip(),
             "narrator_mode": str(mr_opts.get("narrator_mode") or template.get("narrator_mode") or ""),
             "voice_id": str(mr_opts.get("voice_id") or template.get("voice_id") or "").strip(),
+            "script_tone": str(mr_opts.get("script_tone") or template.get("script_tone") or "viral_hook").strip(),
             "custom_beats": mr_opts.get("custom_beats") or template.get("custom_beats") or None,
             "announcer_clip": str(mr_opts.get("announcer_clip") or template.get("announcer_clip") or "").strip(),
             "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
@@ -907,6 +908,7 @@ async def run_batch_variation_job(
                     voice_id=vcfg.get("voice_id") or "",
                     announcer_media_path=announcer_path,
                     control_cb=_ctrl_poll,
+                    script_tone=vcfg.get("script_tone") or "viral_hook",
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
                 saved_rec = export_and_register_saved_work(

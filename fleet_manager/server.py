@@ -2224,6 +2224,7 @@ class BatchGenerateRequest(BaseModel):
     announcer_clip: Optional[str] = ""
     announcer_url: Optional[str] = ""
     voice_id: Optional[str] = ""
+    script_tone: Optional[str] = "viral_hook"
     custom_beats: Optional[List[Dict[str, Any]]] = None
 
 
@@ -2236,6 +2237,7 @@ class GenerateScriptRequest(BaseModel):
     release_year: Optional[str] = "2026"
     language: Optional[str] = "te"
     part_mode: Optional[str] = "part1_cliffhanger"
+    script_tone: Optional[str] = "viral_hook"
     target_duration: Optional[float] = 265.0
     enable_title_card: Optional[bool] = True
 
@@ -3323,6 +3325,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "custom_outro_clip": resolved_outro_clip,
                 "announcer_clip": resolved_announcer_clip,
                 "voice_id": req.voice_id or base_tpl.get("voice_id", ""),
+                "script_tone": req.script_tone or base_tpl.get("script_tone", "viral_hook"),
                 "custom_beats": req.custom_beats or base_tpl.get("custom_beats") or None,
             }
 
@@ -3899,6 +3902,7 @@ async def api_studio_generate_script(req: GenerateScriptRequest, request: Reques
                 llm_director=LLMDirector(),
                 temp_dir=os.path.join(TEMP_DIR, job_id),
                 progress_cb=_prog,
+                script_tone=(req.script_tone or "viral_hook").strip(),
             )
             res["resolved_clip"] = os.path.basename(movie_path)
             job["script_result"] = res

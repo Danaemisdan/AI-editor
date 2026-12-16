@@ -555,6 +555,7 @@ def _auto_pick_visual_shot(
     )[:3]
 
     best_score = -1.0
+    best_vis_ctx = "clear scene"
     for c in ranked:
         t_probe = max(0.0, min(duration_sec - 4.0, c[0]))
         cap.set(cv2.CAP_PROP_POS_MSEC, t_probe * 1000.0)
@@ -615,6 +616,9 @@ def _auto_pick_visual_shot(
             best_s = max(0.0, t_probe - 0.5)
             best_e = min(duration_sec, t_probe + 8.5)
             best_mode = mode
+            mood = "dark tense setting" if luma < 72.0 else ("bright daylight setting" if luma > 135.0 else "dramatic indoor scene")
+            act = "high-energy chase/action" if mot >= 9.0 else ("two-character confrontation" if len(cands) >= 2 else ("intense close reaction" if cands else "wide story reveal"))
+            best_vis_ctx = f"{mood}, {act}"
 
     # Ensure the chosen scene start never walks back into an ad/censor slate or black bumper
     if cap is not None and cap.isOpened():
@@ -627,6 +631,23 @@ def _auto_pick_visual_shot(
                 break
             probe_s += 0.5
     return best_s, best_e, best_mode
+
+
+def _describe_chapter_visual(cap: Optional[cv2.VideoCapture], ts: float, auto_mode: str) -> str:
+    """Fast frame mood + pacing tag helper for AI viral script grounding."""
+    if cap is None or not cap.isOpened():
+        return "key plot moment"
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(ts)) * 1000.0)
+        ok, fr = cap.read()
+        if not ok or fr is None:
+            return "key plot moment"
+        luma = float(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY).mean())
+        mood = "dark suspenseful moment" if luma < 72.0 else ("bright open moment" if luma > 135.0 else "tense dramatic encounter")
+        act = "confrontation between two leads" if auto_mode == "two_speaker_cut" else ("fast-moving event" if auto_mode == "track_pan" else "pivotal story turn")
+        return f"{mood}, {act}"
+    except Exception:
+        return "key plot moment"
 
 
 def generate_recap_beat_plan_from_cues(
@@ -642,6 +663,7 @@ def generate_recap_beat_plan_from_cues(
     target_duration: float = 265.0,
     llm_director: Any = None,
     video_path: Optional[str] = None,
+    script_tone: str = "viral_hook",
 ) -> List[RecapBeat]:
     """
     Autonomous movie recap script + frame-by-frame visual matcher.
@@ -745,6 +767,7 @@ def generate_recap_beat_plan_from_cues(
             mid_w = max(4.0, min(duration_sec - 8.0, (w0 + w1) * 0.5))
             sub_cues = [(mid_w, min(duration_sec, mid_w + 7.5), f"Crucial visual confrontation in '{movie_name}' around minute {int(mid_w // 60) + 1}")]
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
+        vis_ctx = _describe_chapter_visual(cap, (scene_s + scene_e) * 0.5, auto_mode)
         scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
         # Clean leading filler & pick richest unique dialogue lines
         cleaned_cues = [(_clean_english_plot_line(c[2]) or c[2]) for c in scene_cues]
@@ -753,17 +776,16 @@ def generate_recap_beat_plan_from_cues(
         lead_ins = ("Next,", "Soon after,", "Meanwhile,", "As tension builds,", "Suddenly,", "Moments later,", "Before long,")
         fallback_line = f"{lead_ins[idx % len(lead_ins)]} {alt_cue}" if alt_cue else f"{lead_ins[idx % len(lead_ins)]} a tense turning point unfolds in scene {idx + 1}."
         snippet_text = " | ".join(cleaned_cues[:10])[:420]
-        shot_hint = (
-            "two-person conversation"
-            if auto_mode == "two_speaker_cut"
-            else ("active action beat" if auto_mode == "track_pan" else "key plot beat")
+        arc_role = (
+            "OPENING VIRAL HOOK" if idx == 0
+            else (("MID-STORY CLIFFHANGER TWIST" if num_parts >= 2 else "FINAL CLIMAX REVEAL") if idx >= max(1, num_beats - 3) else "RISING STORY BEAT")
         )
         chapter_specs.append({
             "idx": idx,
             "scene_s": scene_s,
             "scene_e": scene_e,
             "auto_mode": auto_mode,
-            "shot_hint": shot_hint,
+            "shot_hint": f"{arc_role} | {vis_ctx}",
             "snippet": snippet_text,
             "scene_cues": rich_cues[:6],
             "fallback": _clean_english_plot_line(fallback_line)[:140],
@@ -803,11 +825,21 @@ def generate_recap_beat_plan_from_cues(
                 for sp in chunk
             )
             prev_ctx = f"Previous chapter event: {prev_tail}\n" if prev_tail else ""
+            tone_norm = str(script_tone or "viral_hook").strip().lower()
+            tone_guide = (
+                "Write with high-retention viral hooks, curiosity gaps, and escalating stakes so viewers stay glued until the final twist."
+                if tone_norm == "viral_hook"
+                else (
+                    "Write crisp, punchy fast-paced thriller twists emphasizing sudden shocks and danger."
+                    if tone_norm == "fast_thriller"
+                    else "Write serious, grounded, emotionally faithful scene-by-scene storytelling."
+                )
+            )
             sys_p = (
-                f"You are writing a clear chronological movie recap of '{movie_name}' ({release_year} {industry}). "
-                "For each numbered scene below, write 1 simple active-voice English sentence (max 13 words): "
-                "Hero/character + clear action + what happens. NEVER quote greetings ('Yes', 'Okay', 'Hello'), dialogue quotes, or camera movement. "
-                "Every scene must describe a distinct new story progression. "
+                f"You are writing a high-retention movie recap of '{movie_name}' ({release_year} {industry}). {tone_guide} "
+                "For each numbered scene below, write 1 simple active-voice English sentence (max 14 words) matching BOTH the visual moment and dialogue: "
+                "Hero/character + clear action + what happens. NEVER quote greetings ('Yes', 'Okay', 'Hello'), dialogue quotes, or mention cameras/frames. "
+                "Every scene must advance a distinct plot point. "
                 'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
             )
             usr_p = f"{plot_note}{prev_ctx}Scenes:\n{menu}"
@@ -1254,8 +1286,9 @@ def generate_recap_script_only(
     llm_director: Any = None,
     temp_dir: str = "temp/script_preview",
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    script_tone: str = "viral_hook",
 ) -> Dict[str, Any]:
-    """Runs Step 2 script generation (subtitle/Whisper extraction + OCR title + LLM recap beats)."""
+    """Runs Step 2 script generation (subtitle/Whisper extraction + OCR title + frame-aware LLM recap beats)."""
     os.makedirs(temp_dir, exist_ok=True)
     info = _ffprobe_info(movie_video_path)
     movie_dur = float((info.get("format") or {}).get("duration") or _ffprobe_duration(movie_video_path) or 0.0)
@@ -1269,7 +1302,7 @@ def generate_recap_script_only(
             progress_cb(35, f"Scanning video frames for '{movie_name}' title screen...")
         title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
     if progress_cb:
-        progress_cb(65, "Generating chronological story script with CineCut Lite AI...")
+        progress_cb(65, "Generating viral frame-synced story script with CineCut Lite AI...")
     beats = generate_recap_beat_plan_from_cues(
         cues=cues,
         duration_sec=movie_dur,
@@ -1283,10 +1316,21 @@ def generate_recap_script_only(
         target_duration=target_duration,
         llm_director=llm_director,
         video_path=movie_video_path,
+        script_tone=script_tone,
     )
     if progress_cb:
         progress_cb(100, f"Script ready ({len(beats)} timed scenes)")
-    lines_txt = [f"{movie_name} ({release_year} {industry}) — Chronological Narration Script", "=" * 64, ""]
+
+    def _srt_ts(sec: float) -> str:
+        t = max(0.0, float(sec))
+        h = int(t // 3600)
+        m = int((t % 3600) // 60)
+        s = int(t % 60)
+        ms = int(round((t - int(t)) * 1000)) % 1000
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    lines_txt = [f"{movie_name} ({release_year} {industry}) — Viral Chronological Narration Script ({script_tone})", "=" * 72, ""]
+    srt_lines: List[str] = []
     for b in beats:
         ts_str = f"[{int(b.scene_start // 60):02d}:{int(b.scene_start % 60):02d} - {int(b.scene_end // 60):02d}:{int(b.scene_end % 60):02d}]"
         lines_txt.append(f"Scene {b.index:02d} {ts_str} ({b.chapter_label})")
@@ -1294,9 +1338,11 @@ def generate_recap_script_only(
         if b.is_cliffhanger and b.cta_narration:
             lines_txt.append(f"[CLIFFHANGER CTA]: {b.cta_narration}")
         lines_txt.append("")
+        srt_lines.append(f"{b.index}\n{_srt_ts(b.scene_start)} --> {_srt_ts(max(b.scene_start + 1.0, b.scene_end))}\n{b.narration}\n")
     return {
         "beats": beats_to_dicts(beats),
         "script_text": "\n".join(lines_txt),
+        "srt_text": "\n".join(srt_lines),
         "movie_duration": movie_dur,
         "title_card_hit": title_hit,
     }
@@ -1959,6 +2005,7 @@ def render_movie_recap_video(
     voice_id: str = "",
     announcer_media_path: Optional[str] = None,
     control_cb: Optional[Callable[[], str]] = None,
+    script_tone: str = "viral_hook",
 ) -> Dict[str, Any]:
     """
     Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
@@ -2088,6 +2135,7 @@ def render_movie_recap_video(
             target_duration=target_duration,
             llm_director=llm_director,
             video_path=movie_video_path,
+            script_tone=script_tone,
         )
 
     if not beats:
@@ -2224,25 +2272,26 @@ def render_movie_recap_video(
         except OSError:
             pass
 
-    # Generate two-layer ASS subtitles (bottom shelf + cliffhanger CTA above blur & Subscribe/Bell)
+    burn_captions = (str(caption_preset or "slumart").strip().lower() != "none")
     ass_path = os.path.join(temp_dir, "recap_captions.ass")
-    _generate_recap_ass_subtitles(
-        beats,
-        ass_path,
-        language=language,
-        target_w=target_w,
-        target_h=target_h,
-        caption_preset=caption_preset,
-        caption_position=caption_position,
-        caption_scale=caption_scale,
-    )
+    if burn_captions:
+        _generate_recap_ass_subtitles(
+            beats,
+            ass_path,
+            language=language,
+            target_w=target_w,
+            target_h=target_h,
+            caption_preset=caption_preset,
+            caption_position=caption_position,
+            caption_scale=caption_scale,
+        )
 
     safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", movie_name).strip("_") or "Movie"
     out_name = output_filename or f"{safe_name}_Part{part}_{language.upper()}_Recap.mp4"
     final_out = os.path.join(output_dir, out_name)
 
     if progress_cb:
-        progress_cb(90, "Burning Telugu subtitles & mastering audio...")
+        progress_cb(90, "Mastering audio & exporting clean video..." if not burn_captions else "Burning subtitles & mastering audio...")
 
     use_bgm = bool(music_track and music_track != "none" and os.path.exists(music_track) and bgm_volume > 0.005)
     stitched_abs = os.path.abspath(stitched_vid)
@@ -2254,10 +2303,12 @@ def render_movie_recap_video(
 
     v_fin_args = HardwareOptimizer.get_fast_h264_args(intermediate=False)
     if use_bgm:
-        # Serious thriller BGM looped smoothly, ducked behind clear voiceover, fading out cleanly + burned ASS captions
+        # Serious thriller BGM looped smoothly, ducked behind clear voiceover, fading out cleanly (+ optional burned ASS captions)
         fade_out_st = max(1.0, (mux_dur or total_vo_dur) - 1.5)
+        v_chain = f"[0:v]ass='{ass_name}'[vout];" if burn_captions else ""
+        v_map = "[vout]" if burn_captions else "0:v:0"
         fc_mix = (
-            f"[0:v]ass='{ass_name}'[vout];"
+            f"{v_chain}"
             f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11,volume=1.35[vo];"
             f"[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={bgm_volume:.3f},"
             f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm];"
@@ -2266,14 +2317,13 @@ def render_movie_recap_video(
         fin_prefix = [
             "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
             "-stream_loop", "-1", "-i", music_abs, "-filter_complex", fc_mix,
-            "-map", "[vout]", "-map", "[aout]",
+            "-map", v_map, "-map", "[aout]",
         ]
     else:
-        fin_prefix = [
-            "ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs,
-            "-vf", f"ass='{ass_name}'", "-af", "dynaudnorm=f=150:g=11,volume=1.3",
-            "-map", "0:v:0", "-map", "1:a:0",
-        ]
+        fin_prefix = ["ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs]
+        if burn_captions:
+            fin_prefix.extend(["-vf", f"ass='{ass_name}'"])
+        fin_prefix.extend(["-af", "dynaudnorm=f=150:g=11,volume=1.3", "-map", "0:v:0", "-map", "1:a:0"])
     fin_tail = ["-c:a", "aac", "-b:a", "192k"]
     if mux_dur > 0.5:
         fin_tail.extend(["-t", f"{mux_dur + 0.10:.3f}"])

@@ -1573,13 +1573,14 @@ def render_movie_review_short(
             "has_speech": len(timeline_words) > 0,
         } if (timeline_words or timeline_segments) else None
 
+        eff_cp = str(caption_preset or "hormozi").strip().lower()
         final_res = editor.process_video(
             input_video_path=assembled,
             music_track=eff_music,
             watermark_path=watermark_path,
             enable_blur_in=True,
             enable_fades=True,
-            caption_preset=caption_preset or "hormozi",
+            caption_preset=("hormozi" if eff_cp == "none" else eff_cp),
             caption_font="Impact",
             caption_position=caption_position or "smart",
             caption_scale=float(caption_scale or 1.0),
@@ -1589,7 +1590,7 @@ def render_movie_review_short(
             sfx_cues=troll_sfx_cues,
             bgm_volume=0.0 if eff_music is None else (bgm_volume or 0.12),
             separate_dialogue_music=bool(eff_music is not None),
-            caption_mode="speech_only",
+            caption_mode=("none" if eff_cp == "none" else "speech_only"),
             language=detected_lang,
             script_style=script_style,
             output_filename=output_filename,

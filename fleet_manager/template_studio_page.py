@@ -482,8 +482,8 @@ def get_template_studio_html() -> str:
             <!-- Step 2A: Script Language + Generate Script Before Step 3 -->
             <div style="padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); margin-bottom:12px;">
               <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap;">
-                <div class="field" style="min-width:160px; flex:1;">
-                  <label for="recapScriptLang">Script &amp; Voiceover Language</label>
+                <div class="field" style="min-width:140px; flex:1;">
+                  <label for="recapScriptLang">Script &amp; Voice Language</label>
                   <select id="recapScriptLang" onchange="syncRecapScriptLang(this.value)">
                     <option value="te">Telugu (తెలుగు)</option>
                     <option value="hi">Hindi (हिन्दी)</option>
@@ -491,9 +491,18 @@ def get_template_studio_html() -> str:
                     <option value="en">English</option>
                   </select>
                 </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                  <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script()">Generate AI Script</button>
-                  <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript()" style="display:none;">Download Script (.txt)</button>
+                <div class="field" style="min-width:185px; flex:1.2;">
+                  <label for="recapScriptTone">Script Virality &amp; Frame Style</label>
+                  <select id="recapScriptTone">
+                    <option value="viral_hook">High-Retention Viral Hook (Suspense)</option>
+                    <option value="serious_story">Serious Chronological Storyteller</option>
+                    <option value="fast_thriller">Fast Action &amp; Twist Breakdown</option>
+                  </select>
+                </div>
+                <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+                  <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script(false)">Generate AI Script</button>
+                  <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
+                  <button type="button" class="btn btn-sm" id="btnDownloadSrt" onclick="downloadGeneratedScript('srt')">Download .SRT</button>
                 </div>
               </div>
               <div id="scriptGenStatusWrap" style="display:none; margin-top:10px;">
@@ -589,7 +598,13 @@ def get_template_studio_html() -> str:
               </div>
               <div id="dubTakesList" style="display:flex; flex-direction:column; gap:6px; margin-top:10px;"></div>
               <div id="dubMergedBox" style="display:none; margin-top:10px; padding:9px; border:1px solid rgba(34,197,94,0.45); border-radius:8px; background:#09090b;">
-                <div style="font-size:12px; font-weight:600; color:var(--green); margin-bottom:5px;" id="dubMergedLabel">Merged dubbing track ready!</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                  <div style="font-size:12px; font-weight:600; color:var(--green);" id="dubMergedLabel">Merged dubbing track ready!</div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-sm" onclick="downloadDubbedAudio()">Download Dub Audio (.wav)</button>
+                    <button type="button" class="btn btn-sm" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
+                  </div>
+                </div>
                 <audio id="dubMergedAudio" controls style="width:100%; height:32px;"></audio>
               </div>
             </div>
@@ -664,13 +679,26 @@ def get_template_studio_html() -> str:
               </select>
             </div>
             <div class="field">
-              <label for="cfgPreset">Caption Preset</label>
-              <select id="cfgPreset">
+              <label for="cfgCaptionsToggle">Captions Mode (With or Without)</label>
+              <select id="cfgCaptionsToggle" onchange="onCaptionsToggleChanged()">
+                <option value="on">With Styled Captions</option>
+                <option value="off">Without Captions (Clean Video)</option>
+              </select>
+            </div>
+            <div class="field" id="cfgPresetWrap">
+              <label for="cfgPreset">Caption Look Preset (10 Looks)</label>
+              <select id="cfgPreset" onchange="onPresetChanged()">
                 <option value="slumart">Creator Gold Pop</option>
                 <option value="hormozi">Punchy Bold Yellow</option>
-                <option value="mrbeast">High-Pop Comic</option>
-                <option value="tiktok">Clean Minimal</option>
+                <option value="mrbeast">High-Pop Comic Cyan</option>
+                <option value="tiktok">Clean Minimal Box</option>
                 <option value="cinematic">Film Serif Soft</option>
+                <option value="netflix_bar">Netflix Cinema Box</option>
+                <option value="neon_crimson">Thriller Neon Red</option>
+                <option value="emerald_pulse">Viral Emerald Pulse</option>
+                <option value="royal_purple">Midnight Violet Pop</option>
+                <option value="outline_mono">Heavy Mono Ink</option>
+                <option value="none">No Captions (Clean Video)</option>
               </select>
             </div>
             <div class="field">
@@ -946,7 +974,8 @@ def get_template_studio_html() -> str:
     function renderInstantCaptionOverlay() {
       const lang = (document.getElementById('cfgLanguage') || {}).value || 'te';
       const script = (document.getElementById('cfgScript') || {}).value || 'native';
-      const preset = (document.getElementById('cfgPreset') || {}).value || 'slumart';
+      const capToggle = (document.getElementById('cfgCaptionsToggle') || {}).value || 'on';
+      const preset = (capToggle === 'off') ? 'none' : ((document.getElementById('cfgPreset') || {}).value || 'slumart');
       const scale = parseFloat((document.getElementById('cfgCapSize') || {}).value || '1.0') || 1.0;
       const pos = (document.getElementById('cfgPos') || {}).value || 'bottom';
       const aspect = (document.getElementById('cfgAspect') || {}).value || '9:16';
@@ -960,6 +989,15 @@ def get_template_studio_html() -> str:
       canvas.classList.remove('ratio-9-16', 'ratio-1-1', 'ratio-16-9');
       canvas.classList.add(aspect === '16:9' ? 'ratio-16-9' : (aspect === '1:1' ? 'ratio-1-1' : 'ratio-9-16'));
 
+      if (preset === 'none') {
+        layer.style.display = 'none';
+        const subEl = document.getElementById('previewStatusSub');
+        if (subEl && subEl.textContent !== 'Extracting frame...') {
+          subEl.textContent = 'Live preview ready (' + aspect + ' · Clean No Captions)';
+        }
+        return;
+      }
+      layer.style.display = 'flex';
       layer.style.alignItems = pos === 'top' ? 'flex-start' : (pos === 'middle' ? 'center' : 'flex-end');
       layer.style.paddingTop = pos === 'top' ? '12%' : '8%';
       layer.style.paddingBottom = (pos === 'bottom' || pos === 'smart') ? '13%' : '8%';
@@ -970,13 +1008,14 @@ def get_template_studio_html() -> str:
       const basePx = aspect === '16:9' ? 17 : 14;
       pill.style.fontSize = Math.round(basePx * scale) + 'px';
 
-      // Match backend caption preset styles instantaneously (0ms)
+      // Match all 10 backend caption preset styles cleanly (0ms)
       pill.style.fontFamily = preset === 'cinematic' ? 'Georgia, serif' : 'Inter, Arial, sans-serif';
-      pill.style.fontWeight = preset === 'cinematic' ? '600' : (preset === 'tiktok' ? '700' : '800');
-      pill.style.textTransform = (preset === 'hormozi' || preset === 'mrbeast') && (lang === 'en' || script === 'romanized') ? 'uppercase' : 'none';
+      pill.style.fontWeight = preset === 'cinematic' ? '600' : (preset === 'tiktok' || preset === 'netflix_bar' ? '700' : '800');
+      pill.style.textTransform = ['hormozi', 'mrbeast', 'neon_crimson', 'royal_purple'].includes(preset) && (lang === 'en' || script === 'romanized') ? 'uppercase' : 'none';
+      pill.style.border = 'none';
       if (preset === 'slumart' || preset === 'hormozi') {
         pill.style.color = '#FACC15';
-        pill.style.background = 'rgba(0,0,0,0.42)';
+        pill.style.background = 'rgba(0,0,0,0.45)';
         pill.style.padding = '4px 10px';
         pill.style.borderRadius = '6px';
         pill.style.textShadow = '0 2px 4px #000, 0 0 2px #000';
@@ -992,6 +1031,36 @@ def get_template_studio_html() -> str:
         pill.style.padding = '4px 10px';
         pill.style.borderRadius = '6px';
         pill.style.textShadow = 'none';
+      } else if (preset === 'netflix_bar') {
+        pill.style.color = '#FFFFFF';
+        pill.style.background = 'rgba(9,9,11,0.88)';
+        pill.style.padding = '5px 14px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = 'none';
+      } else if (preset === 'neon_crimson') {
+        pill.style.color = '#FFFFFF';
+        pill.style.background = 'rgba(20,5,8,0.65)';
+        pill.style.padding = '4px 10px';
+        pill.style.borderRadius = '6px';
+        pill.style.textShadow = '0 0 8px #EF4444, 0 2px 4px #000';
+      } else if (preset === 'emerald_pulse') {
+        pill.style.color = '#4ADE80';
+        pill.style.background = 'rgba(4,20,12,0.58)';
+        pill.style.padding = '4px 10px';
+        pill.style.borderRadius = '6px';
+        pill.style.textShadow = '0 2px 6px #000';
+      } else if (preset === 'royal_purple') {
+        pill.style.color = '#E879F9';
+        pill.style.background = 'rgba(18,7,31,0.68)';
+        pill.style.padding = '4px 10px';
+        pill.style.borderRadius = '6px';
+        pill.style.textShadow = '0 2px 6px #000';
+      } else if (preset === 'outline_mono') {
+        pill.style.color = '#FFFFFF';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000';
       } else {
         pill.style.color = '#FEF3C7';
         pill.style.background = 'transparent';
@@ -1004,6 +1073,29 @@ def get_template_studio_html() -> str:
       if (subEl && subEl.textContent !== 'Extracting frame...') {
         subEl.textContent = 'Live preview ready (' + aspect + ' · ' + Math.round(scale * 100) + '%)';
       }
+    }
+
+    function onCaptionsToggleChanged() {
+      const t = (document.getElementById('cfgCaptionsToggle') || {}).value || 'on';
+      const pEl = document.getElementById('cfgPreset');
+      const wrap = document.getElementById('cfgPresetWrap');
+      if (t === 'off') {
+        if (pEl) { pEl.dataset.prevPreset = pEl.value !== 'none' ? pEl.value : (pEl.dataset.prevPreset || 'slumart'); pEl.value = 'none'; }
+        if (wrap) wrap.style.opacity = '0.45';
+      } else {
+        if (pEl && pEl.value === 'none') { pEl.value = pEl.dataset.prevPreset || 'slumart'; }
+        if (wrap) wrap.style.opacity = '1';
+      }
+      renderInstantCaptionOverlay();
+    }
+
+    function onPresetChanged() {
+      const pEl = document.getElementById('cfgPreset');
+      const tEl = document.getElementById('cfgCaptionsToggle');
+      if (pEl && tEl) {
+        tEl.value = (pEl.value === 'none') ? 'off' : 'on';
+      }
+      onCaptionsToggleChanged();
     }
 
     function getStep2ValidationError() {
@@ -1830,7 +1922,11 @@ def get_template_studio_html() -> str:
         document.getElementById('recapNarratorMode').value = (nm === 'ai_voiceover' ? 'ai_voiceover' : 'natural');
       }
       document.getElementById('cfgScript').value = t.script_style || 'native';
-      document.getElementById('cfgPreset').value = t.caption_preset || 'slumart';
+      const cpVal = ((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : ((document.getElementById('cfgPreset') || {}).value || 'slumart');
+      document.getElementById('cfgPreset').value = cpVal;
+      if (document.getElementById('cfgCaptionsToggle')) {
+        document.getElementById('cfgCaptionsToggle').value = (cpVal === 'none') ? 'off' : 'on';
+      }
       document.getElementById('cfgCapSize').value = String(t.caption_scale || '1.0');
       document.getElementById('cfgPos').value = t.caption_position || (isRecap ? 'bottom' : 'smart');
       document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
@@ -2029,7 +2125,9 @@ def get_template_studio_html() -> str:
       generatedScriptData.beats[idx].narration = String(val || '').trim();
     }
 
-    async function generateStep2Script() {
+    let lastMergedAudioUrl = '';
+
+    async function generateStep2Script(autoDownloadFmt) {
       const clips = Array.from(selectedClips);
       const links = _parseInputLinks();
       const movieNm = (document.getElementById('movieTitleInput') || {}).value.trim();
@@ -2048,7 +2146,7 @@ def get_template_studio_html() -> str:
       const barEl = document.getElementById('scriptGenBar');
       if (btn) { btn.disabled = true; btn.textContent = 'Generating Script...'; }
       if (wrap) wrap.style.display = 'block';
-      if (msgEl) msgEl.textContent = 'Starting script generation...';
+      if (msgEl) msgEl.textContent = 'Analyzing video frames & story arc...';
       if (pctEl) pctEl.textContent = '5%';
       if (barEl) barEl.style.width = '5%';
 
@@ -2065,6 +2163,7 @@ def get_template_studio_html() -> str:
             release_year: (document.getElementById('movieYearInput') || {}).value.trim() || '2026',
             language: (document.getElementById('recapScriptLang') || {}).value || 'te',
             part_mode: (document.getElementById('recapPartMode') || {}).value || 'part1_cliffhanger',
+            script_tone: (document.getElementById('recapScriptTone') || {}).value || 'viral_hook',
             target_duration: _getTargetDurationSeconds(),
             enable_title_card: ((document.getElementById('recapOcrTitle') || {}).value === 'on'),
           })
@@ -2087,7 +2186,8 @@ def get_template_studio_html() -> str:
               generatedScriptData = job.script_result;
               renderGeneratedScriptUI();
               if (btn) { btn.disabled = false; btn.textContent = 'Regenerate Script'; }
-              showToast('Script ready! Manual Narration, Captions-Only & Live Dubbing are now unlocked.');
+              showToast('Script ready! Download (.txt / .srt), Captions-Only, or Dub Live.');
+              if (autoDownloadFmt) downloadGeneratedScript(autoDownloadFmt);
             } else if (job.status === 'failed') {
               clearInterval(pollTimer);
               if (btn) { btn.disabled = false; btn.textContent = 'Generate AI Script'; }
@@ -2101,20 +2201,54 @@ def get_template_studio_html() -> str:
       }
     }
 
-    function downloadGeneratedScript() {
-      if (!generatedScriptData || !generatedScriptData.beats) return;
+    function downloadGeneratedScript(fmt) {
+      if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
+        showToast('Generating script first — download will start once ready...');
+        generateStep2Script(fmt || 'txt');
+        return;
+      }
+      const modeFmt = (fmt === 'srt') ? 'srt' : 'txt';
       const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_');
-      const lines = [`${movieNm} — Timed Narration Script`, '====================================================', ''];
-      generatedScriptData.beats.forEach(b => {
-        lines.push(`Scene ${b.index} [${formatTsShort(b.scene_start)} - ${formatTsShort(b.scene_end)}] (${b.chapter_label || 'Scene'})`);
-        lines.push(b.narration || '');
-        if (b.is_cliffhanger && b.cta_narration) lines.push(`[CTA]: ${b.cta_narration}`);
-        lines.push('');
-      });
-      const blob = new Blob([lines.join('\\n')], { type: 'text/plain;charset=utf-8' });
+      let outContent = '';
+      if (modeFmt === 'srt') {
+        const toSrtTs = (sec) => {
+          const t = Math.max(0, Number(sec) || 0);
+          const h = String(Math.floor(t / 3600)).padStart(2, '0');
+          const m = String(Math.floor((t % 3600) / 60)).padStart(2, '0');
+          const s = String(Math.floor(t % 60)).padStart(2, '0');
+          return `${h}:${m}:${s},000`;
+        };
+        outContent = generatedScriptData.beats.map((b, i) =>
+          `${i + 1}\\n${toSrtTs(b.scene_start)} --> ${toSrtTs(Math.max((Number(b.scene_start) || 0) + 1.5, Number(b.scene_end) || 5))}\\n${b.narration || ''}\\n`
+        ).join('\\n');
+      } else {
+        const lines = [`${movieNm} — Timed Narration Script`, '====================================================', ''];
+        generatedScriptData.beats.forEach(b => {
+          lines.push(`Scene ${b.index} [${formatTsShort(b.scene_start)} - ${formatTsShort(b.scene_end)}] (${b.chapter_label || 'Scene'})`);
+          lines.push(b.narration || '');
+          if (b.is_cliffhanger && b.cta_narration) lines.push(`[CTA]: ${b.cta_narration}`);
+          lines.push('');
+        });
+        outContent = lines.join('\\n');
+      }
+      const blob = new Blob([outContent], { type: 'text/plain;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `${movieNm}_Narration_Script.txt`;
+      a.download = `${movieNm}_Narration_Script.${modeFmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function downloadDubbedAudio() {
+      if (!lastMergedAudioUrl) {
+        showToast('Merge your dubbing takes first.');
+        return;
+      }
+      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_');
+      const a = document.createElement('a');
+      a.href = lastMergedAudioUrl;
+      a.download = `${movieNm}_Live_Dubbing.wav`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2268,7 +2402,7 @@ def get_template_studio_html() -> str:
         const mAud = document.getElementById('dubMergedAudio');
         if (mBox) mBox.style.display = 'block';
         if (mLbl) mLbl.textContent = `Merged ${d.takes_merged} takes cleanly (${d.duration}s) — attached as project narration!`;
-        if (mAud && d.audio_url) { mAud.src = d.audio_url + '?t=' + Date.now(); }
+        if (mAud && d.audio_url) { lastMergedAudioUrl = d.audio_url; mAud.src = d.audio_url + '?t=' + Date.now(); }
         refreshStep2Gate(false);
         showToast(`Merged ${d.takes_merged} dubbing clips (${d.duration}s)!`);
       } catch (err) {
@@ -2360,7 +2494,7 @@ def get_template_studio_html() -> str:
           body: JSON.stringify({
             template_id: activeTplId,
             template_overrides: {
-              caption_preset: document.getElementById('cfgPreset').value,
+              caption_preset: ((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : document.getElementById('cfgPreset').value,
               caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
               caption_position: document.getElementById('cfgPos').value,
               aspect_ratio: document.getElementById('cfgAspect').value,
@@ -2368,6 +2502,7 @@ def get_template_studio_html() -> str:
               target_duration: targetDurSec,
               narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
               voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+              script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
               custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
               enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
               part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
@@ -2383,6 +2518,7 @@ def get_template_studio_html() -> str:
             announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
             announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
             voice_id: isRecap && document.getElementById('recapVoiceId') ? document.getElementById('recapVoiceId').value : '',
+            script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
             custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
@@ -2530,6 +2666,8 @@ def get_template_studio_html() -> str:
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary btn-sm" onclick="saveRenderedByIdx(${i}, false)">Download MP4</button>
                 <button type="button" class="btn btn-sm" onclick="saveRenderedByIdx(${i}, true)">Save As...</button>
+                <button type="button" class="btn btn-sm" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
+                ${lastMergedAudioUrl ? '<button type="button" class="btn btn-sm" onclick="downloadDubbedAudio()">Download Dub (.wav)</button>' : ''}
                 <button type="button" class="btn btn-sm" onclick="openRenderedByIdx(${i})">Open Folder</button>
               </div>
               <div id="dlStatus_${i}" style="font-size:11.5px; color:var(--green); margin-top:6px;"></div>
