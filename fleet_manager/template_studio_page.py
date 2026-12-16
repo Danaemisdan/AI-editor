@@ -513,8 +513,8 @@ def get_template_studio_html() -> str:
               <div class="field">
                 <label for="recapNarratorMode">Voiceover / Narration Method</label>
                 <select id="recapNarratorMode" onchange="onNarratorModeChanged()">
-                  <option value="natural">Natural Studio Voices (7 Expressive Voices)</option>
-                  <option value="ai_voiceover">AI Generated Voices (7 Fast Recap Voices)</option>
+                  <option value="natural">Natural Studio Voices (6 Native Voices)</option>
+                  <option value="ai_voiceover">AI Generated Voices (6 Native Recap Voices)</option>
                   <option value="teleprompter_captions" disabled>Teleprompter Captions Only (No AI Voice — Generate Script First)</option>
                   <option value="uploaded_announcer" disabled>Manual Narration Upload (Generate Script First)</option>
                   <option value="live_dubbing" disabled>Live Teleprompter Dubbing Studio (Generate Script First)</option>
@@ -1883,22 +1883,20 @@ def get_template_studio_html() -> str:
     let dubRecording = false;
     let voiceCatalog = {
       natural: [
-        { id: 'nat_regional_male', label: 'Mohan / Regional Male (Warm Studio)' },
-        { id: 'nat_regional_female', label: 'Shruti / Regional Female (Calm Host)' },
-        { id: 'nat_andrew_ml', label: 'Andrew Multilingual (Deep Storyteller)' },
-        { id: 'nat_ava_ml', label: 'Ava Multilingual (Warm Clear Narrator)' },
-        { id: 'nat_emma_ml', label: 'Emma Multilingual (Natural Documentary)' },
-        { id: 'nat_brian_ml', label: 'Brian Multilingual (Calm Baritone)' },
-        { id: 'nat_william_ml', label: 'William Multilingual (Expressive Drama)' }
+        { id: 'nat_regional_male', label: 'Mohan Native Male (Crystal Clear Story)' },
+        { id: 'nat_regional_female', label: 'Shruti Native Female (Warm Clear Host)' },
+        { id: 'nat_google_studio', label: 'Google Native Studio (Natural Pronunciation)' },
+        { id: 'nat_mohan_story', label: 'Mohan Deep Storyteller (Calm Cinema)' },
+        { id: 'nat_shruti_calm', label: 'Shruti Crisp Documentary (Clear Spelling)' },
+        { id: 'nat_mohan_crisp', label: 'Mohan Slow & Clear (Syllable Precision)' }
       ],
       ai_voiceover: [
-        { id: 'ai_rush_male', label: 'CineCut AI Rush (Fast Recap Male)' },
-        { id: 'ai_hype_female', label: 'CineCut AI Spark (Punchy Female)' },
-        { id: 'ai_noir_deep', label: 'CineCut AI Noir (Dark Thriller Bass)' },
-        { id: 'ai_trailer_epic', label: 'CineCut AI Trailer (Dramatic Heavy)' },
-        { id: 'ai_pulse_host', label: 'CineCut AI Pulse (Energetic Host)' },
-        { id: 'ai_global_sharp', label: 'CineCut AI Reporter (Crisp Action)' },
-        { id: 'ai_nova_bright', label: 'CineCut AI Nova (Bright Explainer)' }
+        { id: 'ai_recap_male', label: 'CineCut AI Recap Male (Balanced Native)' },
+        { id: 'ai_recap_female', label: 'CineCut AI Story Female (Clear Native)' },
+        { id: 'ai_google_brisk', label: 'CineCut AI Brisk (Native Expressive)' },
+        { id: 'ai_thriller_male', label: 'CineCut AI Thriller (Deep Native Tone)' },
+        { id: 'ai_bright_female', label: 'CineCut AI Spark (Upbeat Female Native)' },
+        { id: 'ai_express_male', label: 'CineCut AI Express (Fast Native Recap)' }
       ]
     };
 

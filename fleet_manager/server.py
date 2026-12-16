@@ -3793,8 +3793,7 @@ async def api_studio_voice_catalog(request: Request):
 async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
     _require_studio_access(request)
     import hashlib
-    import edge_tts
-    from video_editor.movie_recap_director import resolve_voice_profile
+    from video_editor.movie_recap_director import resolve_voice_profile, synthesize_single_tts_audio
 
     lang = str(req.language or "te").strip().lower()[:2]
     voice, rate, pitch = resolve_voice_profile(
@@ -3809,12 +3808,12 @@ async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
         "en": "Every scene in this story pulls us deeper into an unforgettable mystery.",
     }
     sample_txt = samples.get(lang, samples["en"])
-    key = hashlib.md5(f"{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
+    key = hashlib.md5(f"v2|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
     out_mp3 = f"voice_prev_{key}.mp3"
     out_path = os.path.join(TEMP_DIR, out_mp3)
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 256:
         try:
-            await edge_tts.Communicate(sample_txt, voice=voice, rate=rate, pitch=pitch).save(out_path)
+            await synthesize_single_tts_audio(sample_txt, out_path, voice=voice, rate=rate, pitch=pitch, language=lang)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Voice preview error: {exc}")
     return {"status": "success", "audio_url": f"/media/{out_mp3}", "voice": voice, "rate": rate, "pitch": pitch}

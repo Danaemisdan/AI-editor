@@ -120,30 +120,83 @@ def extract_subtitles_from_movie(
             )
 
     if not os.path.exists(out_srt_path) or os.path.getsize(out_srt_path) < 80:
-        logger.warning("No embedded subtitle stream found; falling back to Whisper ASR transcription.")
+        logger.warning("No embedded subtitle stream found; sampling distributed audio across full video...")
         try:
             from video_editor.audio_transcriber import AudioTranscriber
             tr = AudioTranscriber(model_size=None)
-            tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True, max_duration_sec=600.0)
-            segs = tx.get("segments") or []
-            if segs:
-                return [
-                    (float(s.get("start") or 0.0), float(s.get("end") or 2.0), str(s.get("text") or "").strip())
-                    for s in segs if str(s.get("text") or "").strip()
-                ]
-            words = tx.get("words") or []
-            cues = []
-            buf, b0, b1 = [], None, None
-            for w in words:
-                if b0 is None:
-                    b0 = float(w.get("start") or 0.0)
-                buf.append(str(w.get("word") or ""))
-                b1 = float(w.get("end") or (b0 + 1.0))
-                if len(buf) >= 9 or (b1 - b0 >= 4.0):
-                    cues.append((b0, b1, " ".join(buf).strip()))
+            vid_dur = _ffprobe_duration(video_path)
+            cues: List[Tuple[float, float, str]] = []
+            if vid_dur > 240.0:
+                # Sample 18 evenly spaced 15s windows across 2%-92% so full 2.5h movies get complete story coverage
+                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.92 - 16.0), 18))
+                tmp_slice_dir = os.path.join(os.path.dirname(os.path.abspath(out_srt_path)), "asr_slices")
+                os.makedirs(tmp_slice_dir, exist_ok=True)
+
+                def _asr_one_slice(idx_t: Tuple[int, float]) -> List[Tuple[float, float, str]]:
+                    s_idx, s_t = idx_t
+                    slice_wav = os.path.join(tmp_slice_dir, f"slice_{s_idx:02d}.wav")
+                    run_ffmpeg(
+                        [
+                            "ffmpeg", "-y", "-ss", f"{float(s_t):.2f}", "-i", video_path,
+                            "-t", "15.0", "-vn", "-ac", "1", "-ar", "16000",
+                            "-af", "highpass=f=80,lowpass=f=7500,volume=1.35",
+                            "-c:a", "pcm_s16le", slice_wav,
+                        ],
+                        capture_output=True, check=False,
+                    )
+                    if not os.path.isfile(slice_wav) or os.path.getsize(slice_wav) < 4000:
+                        return []
+                    tx_s = tr.transcribe_with_words(slice_wav, language=None, fast_scan=True)
+                    try:
+                        os.remove(slice_wav)
+                    except OSError:
+                        pass
+                    out_s: List[Tuple[float, float, str]] = []
+                    for sg in (tx_s.get("segments") or []):
+                        txt_s = str(sg.get("text") or "").strip()
+                        if txt_s:
+                            out_s.append((round(float(s_t) + float(sg.get("start") or 0.0), 2), round(float(s_t) + float(sg.get("end") or 2.0), 2), txt_s))
+                    return out_s
+
+                for i_sl, st_sl in enumerate(sample_starts):
+                    cues.extend(_asr_one_slice((i_sl, float(st_sl))))
+                cues.sort(key=lambda c: c[0])
+            else:
+                tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True)
+                segs = tx.get("segments") or []
+                if segs:
+                    cues = [
+                        (float(s.get("start") or 0.0), float(s.get("end") or 2.0), str(s.get("text") or "").strip())
+                        for s in segs if str(s.get("text") or "").strip()
+                    ]
+                else:
+                    words = tx.get("words") or []
                     buf, b0, b1 = [], None, None
-            if buf and b0 is not None:
-                cues.append((b0, b1 or b0 + 2.0, " ".join(buf).strip()))
+                    for w in words:
+                        if b0 is None:
+                            b0 = float(w.get("start") or 0.0)
+                        buf.append(str(w.get("word") or ""))
+                        b1 = float(w.get("end") or (b0 + 1.0))
+                        if len(buf) >= 9 or (b1 - b0 >= 4.0):
+                            cues.append((b0, b1, " ".join(buf).strip()))
+                            buf, b0, b1 = [], None, None
+                    if buf and b0 is not None:
+                        cues.append((b0, b1 or b0 + 2.0, " ".join(buf).strip()))
+
+            # Cache extracted ASR cues cleanly to SRT so repeated renders or script->export skip re-transcribing
+            if cues:
+                try:
+                    def _fmt_srt(ts: float) -> str:
+                        h = int(ts // 3600)
+                        m = int((ts % 3600) // 60)
+                        sec = int(ts % 60)
+                        ms = int(round((ts - int(ts)) * 1000)) % 1000
+                        return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+                    with open(out_srt_path, "w", encoding="utf-8") as sf:
+                        for idx_c, (cs, ce, ctxt) in enumerate(cues, 1):
+                            sf.write(f"{idx_c}\n{_fmt_srt(max(0.0, cs))} --> {_fmt_srt(max(cs + 0.5, ce))}\n{ctxt}\n\n")
+                except OSError:
+                    pass
             return cues
         except Exception as e:
             logger.error(f"Subtitle extraction fallback failed: {e}")
@@ -346,6 +399,82 @@ def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_n
     return english_line
 
 
+_PLOT_CACHE: Dict[str, str] = {}
+
+
+def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry: str = "") -> str:
+    """Fetches concise verified plot outline from Wikipedia (when online) so LLM grounds characters & arc."""
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name or clean_name.lower() in ("movie", "test", "video"):
+        return ""
+    cache_k = f"{clean_name}|{release_year}|{industry}".lower()
+    if cache_k in _PLOT_CACHE:
+        return _PLOT_CACHE[cache_k]
+    for q in (f"{clean_name} {release_year} film", f"{clean_name} film", clean_name):
+        try:
+            u = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=" + urllib.parse.quote(q)
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=4) as r:
+                hits = (json.loads(r.read().decode("utf-8")).get("query") or {}).get("search") or []
+            for h in hits:
+                title = str(h.get("title") or "")
+                if clean_name.lower() in title.lower():
+                    eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=1800&format=json&titles=" + urllib.parse.quote(title)
+                    with urllib.request.urlopen(urllib.request.Request(eu, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=4) as er:
+                        pages = (json.loads(er.read().decode("utf-8")).get("query") or {}).get("pages") or {}
+                    for p in pages.values():
+                        ext = re.sub(r"\s+", " ", str(p.get("extract") or "")).strip()
+                        if len(ext) > 120:
+                            _PLOT_CACHE[cache_k] = ext[:900]
+                            return _PLOT_CACHE[cache_k]
+        except Exception:
+            pass
+    _PLOT_CACHE[cache_k] = ""
+    return ""
+
+
+def _prepare_tts_pronunciation(text: str, language: str = "te") -> str:
+    """
+    Normalizes Telugu/Indic Unicode joiners, mixed English words, and spacing
+    so native voices spell every syllable cleanly without bilingual phoneme slurring.
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s:
+        return ""
+    lang_k = str(language or "te").strip().lower()[:2]
+    if lang_k == "te":
+        # Convert virama+ZWNJ into clean space so TTS pronounces loanwords syllable-by-syllable cleanly
+        s = re.sub(r"\u0c4d[\u200c\u200d]", "\u0c4d ", s)
+        s = re.sub(r"[\u200c\u200d]", "", s)
+        repls = [
+            (r"\bSUBSCRIBE\b", "సబ్ స్క్రైబ్"),
+            (r"\bPart[\s\-]*2\b", "పార్ట్ టూ"),
+            (r"\bPart[\s\-]*1\b", "పార్ట్ వన్"),
+            (r"\bSouth Korea\b", "సౌత్ కొరియా"),
+            (r"\bIndia\b", "ఇండియా"),
+            (r"\bUSA\b", "యూ ఎస్ ఏ"),
+            (r"\bUK\b", "యూ కే"),
+            (r"(\d{4})లో", r"\1 లో"),
+            (r"\.\.\.", ", "),
+        ]
+        for pat, rep in repls:
+            s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+    elif lang_k in ("hi", "ta"):
+        s = re.sub(r"[\u200c\u200d]", " ", s)
+        s = re.sub(r"\.\.\.", ", ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _clean_english_plot_line(text: str) -> str:
+    s = re.sub(r"[\"'`]+", "", str(text or "")).strip()
+    s = re.sub(
+        r"^(?:yes\s+madam|yes\s+sir|no\s+sir|yes|no|yeah|ok|okay|hello|hi|hey|wait|please|sorry|thank\s+you|thanks|well|um+|uh+)[.,!:\-\s]+",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip()
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _translate_texts_batch(
     texts: List[str],
     language: str,
@@ -357,12 +486,9 @@ def _translate_texts_batch(
     concurrently in 1-to-1 alignment, falling back to local LLM or original line when offline.
     """
     lang_norm = str(language or "en").strip().lower()[:2]
-    if not texts or lang_norm in ("", "en", "au"):
-        return list(texts)
-
-    import urllib.parse
-    import urllib.request
-    from concurrent.futures import ThreadPoolExecutor
+    cleaned_inputs = [_clean_english_plot_line(t) or str(t or "").strip() for t in texts]
+    if not cleaned_inputs or lang_norm in ("", "en", "au"):
+        return cleaned_inputs
 
     def _tr_one(idx_txt: Tuple[int, str]) -> Tuple[int, str]:
         i, src = idx_txt
@@ -371,7 +497,7 @@ def _translate_texts_batch(
             return i, clean_src
         # Skip if already predominantly in target script (e.g., Telugu block U+0C00-U+0C7F)
         if lang_norm == "te" and sum(1 for c in clean_src if "\u0c00" <= c <= "\u0c7f") >= 4:
-            return i, clean_src
+            return i, _prepare_tts_pronunciation(clean_src, "te")
         try:
             url = (
                 "https://translate.googleapis.com/translate_a/single"
@@ -383,19 +509,19 @@ def _translate_texts_batch(
                 data = json.loads(resp.read().decode("utf-8"))
             out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
             if out:
-                return i, out
+                return i, _prepare_tts_pronunciation(out, lang_norm)
         except Exception:
             pass
         if lang_norm == "te" and llm_director is not None:
             alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
             if alt:
-                return i, alt
-        return i, clean_src
+                return i, _prepare_tts_pronunciation(alt, "te")
+        return i, _prepare_tts_pronunciation(clean_src, lang_norm)
 
-    out_list = list(texts)
-    workers = max(1, min(4, len(texts)))
+    out_list = list(cleaned_inputs)
+    workers = max(1, min(4, len(cleaned_inputs)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for i, res_txt in pool.map(_tr_one, list(enumerate(texts))):
+        for i, res_txt in pool.map(_tr_one, list(enumerate(cleaned_inputs))):
             out_list[i] = res_txt
     return out_list
 
@@ -584,14 +710,17 @@ def generate_recap_beat_plan_from_cues(
                     title_s, title_e = p_t, min(duration_sec, p_t + 5.5)
                     break
 
-    yr_tag = f"{release_year.strip()}లో " if str(release_year or "").strip() else ""
-    ind_tag = f"{industry.strip()} నుండి వచ్చిన " if str(industry or "").strip() else ""
+    yr_tag = f"{release_year.strip()} లో " if str(release_year or "").strip() else ""
+    ind_tag = f"{_prepare_tts_pronunciation(industry.strip(), language)} నుండి వచ్చిన " if str(industry or "").strip() else ""
     en_meta = " ".join(x for x in [str(release_year or "").strip(), str(industry or "").strip()] if x)
     en_prefix = f"{en_meta} film " if en_meta else "movie "
-    intro_line = (
-        f"ఈరోజు మనం రీక్యాప్ చేయబోతున్న {yr_tag}{ind_tag}సినిమా పేరు... {movie_name}!"
-        if language == "te"
-        else f"Today we are recapping the {en_prefix}{movie_name}."
+    intro_line = _prepare_tts_pronunciation(
+        (
+            f"ఈరోజు మనం చెప్పుకోబోతున్న {yr_tag}{ind_tag}సినిమా కథ, {movie_name}."
+            if language == "te"
+            else f"Today we are recapping the {en_prefix}{movie_name}."
+        ),
+        language=language,
     )
     beats.append(RecapBeat(
         index=1,
@@ -603,6 +732,8 @@ def generate_recap_beat_plan_from_cues(
         chapter_label="Title Card",
     ))
 
+    plot_ctx = _fetch_public_plot_context(movie_name, release_year, industry)
+
     # 1. Select exact visual shot & matching dialogue window for every chapter first
     chapter_specs: List[Dict[str, Any]] = []
     for idx in range(num_beats - 2):
@@ -610,20 +741,22 @@ def generate_recap_beat_plan_from_cues(
         w1 = w0 + step
         sub_cues = [c for c in cues if w0 <= c[0] < w1]
         if not sub_cues:
-            continue
+            # Visual action / quiet chapter fallback: anchor scene window cleanly around midpoint without dropping chapter
+            mid_w = max(4.0, min(duration_sec - 8.0, (w0 + w1) * 0.5))
+            sub_cues = [(mid_w, min(duration_sec, mid_w + 7.5), f"Crucial visual confrontation in '{movie_name}' around minute {int(mid_w // 60) + 1}")]
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
         scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
-        # Pick the richest unique dialogue lines for fallback/LLM (never repeat robotic framing boilerplate!)
-        rich_cues = sorted(scene_cues, key=lambda c: len(c[2]), reverse=True)
-        alt_cue = rich_cues[min(idx % max(1, len(rich_cues)), len(rich_cues) - 1)][2]
-        lead_ins = ("Next,", "Soon after,", "Meanwhile,", "As the stakes rise,", "Suddenly,", "Moments later,", "Before long,")
-        clean_snippet = re.sub(r"[\"'`]+", "", alt_cue).strip()
-        fallback_line = f"{lead_ins[idx % len(lead_ins)]} {clean_snippet}" if clean_snippet else f"{lead_ins[idx % len(lead_ins)]} the story shifts to scene {idx + 1}."
-        snippet_text = " | ".join(c[2] for c in scene_cues[:10])[:420]
+        # Clean leading filler & pick richest unique dialogue lines
+        cleaned_cues = [(_clean_english_plot_line(c[2]) or c[2]) for c in scene_cues]
+        rich_cues = sorted(cleaned_cues, key=lambda s: len(s), reverse=True)
+        alt_cue = rich_cues[min(idx % max(1, len(rich_cues)), len(rich_cues) - 1)] if rich_cues else ""
+        lead_ins = ("Next,", "Soon after,", "Meanwhile,", "As tension builds,", "Suddenly,", "Moments later,", "Before long,")
+        fallback_line = f"{lead_ins[idx % len(lead_ins)]} {alt_cue}" if alt_cue else f"{lead_ins[idx % len(lead_ins)]} a tense turning point unfolds in scene {idx + 1}."
+        snippet_text = " | ".join(cleaned_cues[:10])[:420]
         shot_hint = (
-            "two characters conversing"
+            "two-person conversation"
             if auto_mode == "two_speaker_cut"
-            else ("character moving across frame" if auto_mode == "track_pan" else "dramatic scene")
+            else ("active action beat" if auto_mode == "track_pan" else "key plot beat")
         )
         chapter_specs.append({
             "idx": idx,
@@ -632,8 +765,8 @@ def generate_recap_beat_plan_from_cues(
             "auto_mode": auto_mode,
             "shot_hint": shot_hint,
             "snippet": snippet_text,
-            "scene_cues": [c[2] for c in rich_cues[:6]],
-            "fallback": fallback_line[:140],
+            "scene_cues": rich_cues[:6],
+            "fallback": _clean_english_plot_line(fallback_line)[:140],
         })
 
     if cap is not None:
@@ -654,7 +787,7 @@ def generate_recap_beat_plan_from_cues(
                 return True
         return False
 
-    # 2. Batch LLM recap narration in crisp English, strictly deduplicating repeated phrases
+    # 2. Batch LLM recap narration in plain active third-person English (grounded in full-movie plot if available)
     narrations: Dict[int, str] = {}
     has_ready_llm = bool(
         llm_director is not None
@@ -662,20 +795,22 @@ def generate_recap_beat_plan_from_cues(
     )
     if has_ready_llm and chapter_specs:
         prev_tail = ""
+        plot_note = f"Verified storyline context: {plot_ctx[:600]}\n" if plot_ctx else ""
         for b_start in range(0, len(chapter_specs), 6):
             chunk = chapter_specs[b_start:b_start + 6]
             menu = "\n".join(
                 f"{sp['idx']}: [{sp['shot_hint']}] {sp['snippet'][:240]}"
                 for sp in chunk
             )
-            prev_ctx = f"Do NOT repeat anything from earlier scenes ({prev_tail}).\n" if prev_tail else ""
+            prev_ctx = f"Previous chapter event: {prev_tail}\n" if prev_tail else ""
             sys_p = (
-                f"You are narrating a fast, serious plot recap of '{movie_name}' ({release_year} {industry}). "
-                "For each numbered scene below, write 1 distinct short third-person English plot sentence (max 15 words) "
-                "describing what characters actually discover or do in THAT scene. Never repeat phrasing or opening words across scenes. "
+                f"You are writing a clear chronological movie recap of '{movie_name}' ({release_year} {industry}). "
+                "For each numbered scene below, write 1 simple active-voice English sentence (max 13 words): "
+                "Hero/character + clear action + what happens. NEVER quote greetings ('Yes', 'Okay', 'Hello'), dialogue quotes, or camera movement. "
+                "Every scene must describe a distinct new story progression. "
                 'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
             )
-            usr_p = f"{prev_ctx}Scenes:\n{menu}"
+            usr_p = f"{plot_note}{prev_ctx}Scenes:\n{menu}"
             raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 80 * len(chunk)))
             try:
                 m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
@@ -683,7 +818,7 @@ def generate_recap_beat_plan_from_cues(
                     obj = json.loads(m_js.group(0))
                     for item in (obj.get("lines") or []):
                         if isinstance(item, dict) and "i" in item and str(item.get("text") or "").strip():
-                            narrations[int(item["i"])] = str(item["text"]).strip()
+                            narrations[int(item["i"])] = _clean_english_plot_line(str(item["text"]))
                     last_idx = max((sp["idx"] for sp in chunk if sp["idx"] in narrations), default=chunk[-1]["idx"])
                     prev_tail = narrations.get(last_idx, "")[:120]
             except Exception:
@@ -693,22 +828,21 @@ def generate_recap_beat_plan_from_cues(
     seen_en: List[str] = []
     raw_en_lines: List[str] = []
     for pos, sp in enumerate(chapter_specs):
-        cand = str(narrations.get(sp["idx"]) or "").strip()
+        cand = _clean_english_plot_line(narrations.get(sp["idx"]) or "")
         if (not cand or _is_repetitive(cand, seen_en)) and has_ready_llm:
-            avoid_hint = f"Avoid starting with or repeating: {'; '.join(seen_en[-3:])}" if seen_en else ""
+            avoid_hint = f"Do NOT repeat: {'; '.join(seen_en[-3:])}" if seen_en else ""
             alt_out = _llm_chat_generate(
                 llm_director,
-                f"Summarize ONLY this unique moment of '{movie_name}' in 1 concise English sentence (max 14 words). {avoid_hint}",
+                f"Write 1 simple active-voice plot sentence (max 12 words) describing this unique event of '{movie_name}'. No greetings or quotes. {avoid_hint}",
                 sp["snippet"],
                 max_tokens=50,
             )
             if alt_out:
-                cand = alt_out.splitlines()[0].strip()
+                cand = _clean_english_plot_line(alt_out.splitlines()[0])
         if not cand or _is_repetitive(cand, seen_en):
-            # Pick a distinct alternate cue from this scene's own dialogue
             cand = sp["fallback"]
             for alt_c in sp.get("scene_cues") or []:
-                alt_l = re.sub(r"[\"'`]+", "", str(alt_c or "")).strip()
+                alt_l = _clean_english_plot_line(str(alt_c or ""))
                 if alt_l and not _is_repetitive(alt_l, seen_en):
                     cand = alt_l[:140]
                     break
@@ -723,7 +857,7 @@ def generate_recap_beat_plan_from_cues(
     )
 
     for pos, sp in enumerate(chapter_specs):
-        nar = final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos]
+        nar = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language)
         is_last = (pos == len(chapter_specs) - 1)
         beats.append(RecapBeat(
             index=len(beats) + 1,
@@ -733,7 +867,7 @@ def generate_recap_beat_plan_from_cues(
             shot_mode=sp["auto_mode"],
             is_cliffhanger=is_last,
             cta_narration=(
-                "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే SUBSCRIBE చేసి బెల్ ఐకాన్ నొక్కండి!"
+                "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే సబ్ స్క్రైబ్ చేసి బెల్ ఐకాన్ నొక్కండి."
                 if (is_last and language == "te")
                 else ("Subscribe now with the bell icon to see what happens in Part 2!" if is_last else "")
             ),
@@ -945,35 +1079,132 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
 
 VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "natural": [
-        {"id": "nat_regional_male", "label": "Mohan / Regional Male (Warm Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
-        {"id": "nat_regional_female", "label": "Shruti / Regional Female (Calm Host)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+4%", "pitch": "+1Hz"},
-        {"id": "nat_andrew_ml", "label": "Andrew Multilingual (Deep Storyteller)", "voice_by_lang": {"*": "en-US-AndrewMultilingualNeural"}, "rate": "+2%", "pitch": "-3Hz"},
-        {"id": "nat_ava_ml", "label": "Ava Multilingual (Warm Clear Narrator)", "voice_by_lang": {"*": "en-US-AvaMultilingualNeural"}, "rate": "+3%", "pitch": "+0Hz"},
-        {"id": "nat_emma_ml", "label": "Emma Multilingual (Natural Documentary)", "voice_by_lang": {"*": "en-US-EmmaMultilingualNeural"}, "rate": "+4%", "pitch": "+2Hz"},
-        {"id": "nat_brian_ml", "label": "Brian Multilingual (Calm Baritone)", "voice_by_lang": {"*": "en-US-BrianMultilingualNeural"}, "rate": "+2%", "pitch": "-4Hz"},
-        {"id": "nat_william_ml", "label": "William Multilingual (Expressive Drama)", "voice_by_lang": {"*": "en-AU-WilliamMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
+        {"id": "nat_regional_male", "label": "Mohan Native Male (Crystal Clear Story)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_regional_female", "label": "Shruti Native Female (Warm Clear Host)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_google_studio", "label": "Google Native Studio (Natural Pronunciation)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "en": "gtts:en"}, "rate": "+2%", "pitch": "+0Hz"},
+        {"id": "nat_mohan_story", "label": "Mohan Deep Storyteller (Calm Cinema)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianMultilingualNeural"}, "rate": "+3%", "pitch": "-2Hz"},
+        {"id": "nat_shruti_calm", "label": "Shruti Crisp Documentary (Clear Spelling)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-EmmaMultilingualNeural"}, "rate": "-3%", "pitch": "-1Hz"},
+        {"id": "nat_mohan_crisp", "label": "Mohan Slow & Clear (Syllable Precision)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-IN-PrabhatNeural"}, "rate": "-4%", "pitch": "+1Hz"},
     ],
     "ai_voiceover": [
-        {"id": "ai_rush_male", "label": "CineCut AI Rush (Fast Recap Male)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianNeural"}, "rate": "+17%", "pitch": "-1Hz"},
-        {"id": "ai_hype_female", "label": "CineCut AI Spark (Punchy Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AriaNeural"}, "rate": "+16%", "pitch": "+3Hz"},
-        {"id": "ai_noir_deep", "label": "CineCut AI Noir (Dark Thriller Bass)", "voice_by_lang": {"*": "en-US-BrianMultilingualNeural"}, "rate": "+12%", "pitch": "-8Hz"},
-        {"id": "ai_trailer_epic", "label": "CineCut AI Trailer (Dramatic Heavy)", "voice_by_lang": {"*": "en-US-AndrewMultilingualNeural"}, "rate": "+9%", "pitch": "-6Hz"},
-        {"id": "ai_pulse_host", "label": "CineCut AI Pulse (Energetic Host)", "voice_by_lang": {"*": "en-US-AvaMultilingualNeural"}, "rate": "+15%", "pitch": "+4Hz"},
-        {"id": "ai_global_sharp", "label": "CineCut AI Reporter (Crisp Action)", "voice_by_lang": {"*": "ko-KR-HyunsuMultilingualNeural"}, "rate": "+14%", "pitch": "+0Hz"},
-        {"id": "ai_nova_bright", "label": "CineCut AI Nova (Bright Explainer)", "voice_by_lang": {"*": "en-US-EmmaMultilingualNeural"}, "rate": "+15%", "pitch": "+2Hz"},
+        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Balanced Native)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-BrianNeural"}, "rate": "+7%", "pitch": "+0Hz"},
+        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Clear Native)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-US-AriaNeural"}, "rate": "+7%", "pitch": "+1Hz"},
+        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Native Expressive)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "en": "gtts:en"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Native Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+5%", "pitch": "-3Hz"},
+        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Female Native)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+9%", "pitch": "+2Hz"},
+        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Native Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+10%", "pitch": "-1Hz"},
     ],
 }
 
 
 def resolve_voice_profile(voice_mode: str = "natural", voice_id: str = "", language: str = "te") -> Tuple[str, str, str]:
-    """Resolves (edge_tts_voice, rate, pitch) cleanly from mode + voice_id + target language."""
+    """Resolves (voice_id_or_gtts, rate, pitch) strictly using NATIVE regional speakers per language."""
     mode_norm = "natural" if str(voice_mode or "").strip().lower() in ("natural", "natural_studio", "studio") else "ai_voiceover"
     catalog = VOICE_CATALOG.get(mode_norm) or VOICE_CATALOG["natural"]
     entry = next((v for v in catalog if v["id"] == voice_id), catalog[0])
     lang_k = str(language or "te").strip().lower()[:2]
     v_map = entry["voice_by_lang"]
-    tts_voice = v_map.get(lang_k) or v_map.get("*") or v_map.get("en") or "te-IN-MohanNeural"
-    return tts_voice, str(entry.get("rate") or "+6%"), str(entry.get("pitch") or "-2Hz")
+    tts_voice = v_map.get(lang_k) or v_map.get("en") or "te-IN-MohanNeural"
+    return tts_voice, str(entry.get("rate") or "+4%"), str(entry.get("pitch") or "+0Hz")
+
+
+async def synthesize_single_tts_audio(
+    text_str: str,
+    mp3_out: str,
+    voice: str,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+    language: str = "te",
+) -> None:
+    """
+    Synthesizes crystal-clear speech cleanly via Google Native TTS (`gtts:<lang>`) or Edge-TTS
+    strictly with native language speakers and pronunciation preprocessing.
+    """
+    import edge_tts
+
+    clean_txt = _prepare_tts_pronunciation(text_str, language=language) or str(text_str or "").strip()
+    if not clean_txt:
+        return
+
+    def _download_gtts_sync(q_text: str, lang_c: str, out_p: str, rate_str: str) -> bool:
+        # Split sentences cleanly at <= 180 chars so Google TTS endpoint never truncates
+        chunks: List[str] = []
+        cur = ""
+        for tok in re.split(r"(?<=[.!?,।\s])\s*", q_text):
+            if len(cur) + len(tok) + 1 <= 175:
+                cur = f"{cur} {tok}".strip()
+            else:
+                if cur:
+                    chunks.append(cur)
+                cur = tok
+        if cur:
+            chunks.append(cur)
+        raw_blobs: List[bytes] = []
+        for ch in chunks:
+            u = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=" + urllib.parse.quote(lang_c) + "&q=" + urllib.parse.quote(ch)
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=10) as resp:
+                b = resp.read()
+                if b and len(b) > 200:
+                    raw_blobs.append(b)
+        if not raw_blobs:
+            return False
+        tmp_raw = out_p + ".graw.mp3"
+        with open(tmp_raw, "wb") as fp:
+            for b in raw_blobs:
+                fp.write(b)
+        # Optional speed adjust (+8% etc.) via ffmpeg atempo
+        m_r = re.match(r"([+-]?\d+)%", str(rate_str or "0%"))
+        pct = int(m_r.group(1)) if m_r else 0
+        tempo = max(0.85, min(1.20, 1.0 + pct / 100.0))
+        if abs(tempo - 1.0) > 0.03:
+            run_ffmpeg(["ffmpeg", "-y", "-i", tmp_raw, "-af", f"atempo={tempo:.2f}", "-c:a", "libmp3lame", "-b:a", "128k", out_p], capture_output=True, check=False)
+            if os.path.exists(tmp_raw):
+                os.remove(tmp_raw)
+        else:
+            os.replace(tmp_raw, out_p)
+        return os.path.exists(out_p) and os.path.getsize(out_p) > 256
+
+    lang_k = str(language or "te").strip().lower()[:2]
+    native_fallback = {
+        "te": "te-IN-MohanNeural",
+        "hi": "hi-IN-MadhurNeural",
+        "ta": "ta-IN-ValluvarNeural",
+        "en": "en-US-AndrewMultilingualNeural",
+    }.get(lang_k, "te-IN-MohanNeural")
+
+    if voice.startswith("gtts:"):
+        g_lang = voice.split(":", 1)[1] or lang_k
+        try:
+            ok_g = await asyncio.to_thread(_download_gtts_sync, clean_txt, g_lang, mp3_out, rate)
+            if ok_g:
+                return
+        except Exception:
+            pass
+        voice = native_fallback
+
+    last_exc = None
+    for v_cand in (voice, native_fallback):
+        try:
+            await edge_tts.Communicate(clean_txt, voice=v_cand, rate=rate, pitch=pitch).save(mp3_out)
+            if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
+                return
+        except Exception as exc:
+            last_exc = exc
+            continue
+    try:
+        import sys as _sys
+        if _sys.platform == "darwin":
+            aiff_tmp = mp3_out + ".aiff"
+            subprocess.run(["say", "-o", aiff_tmp, clean_txt], check=True)
+            subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", aiff_tmp, mp3_out], check=True)
+            if os.path.exists(aiff_tmp):
+                os.remove(aiff_tmp)
+            if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
+                return
+    except Exception:
+        pass
+    if last_exc:
+        raise last_exc
 
 
 def beats_to_dicts(beats: List[RecapBeat]) -> List[Dict[str, Any]]:
@@ -1085,38 +1316,10 @@ def synthesize_beats_voiceover(
     Synthesizes realistic Natural Studio or AI-Generated Edge TTS audio for every beat,
     computes exact durations & synced word lists, and returns total timeline length.
     """
-    import edge_tts  # noqa: F401
     os.makedirs(temp_dir, exist_ok=True)
     voice, prof_rate, prof_pitch = resolve_voice_profile(voice_mode=voice_mode, voice_id=voice_id, language=language)
     rate = rate or prof_rate
     pitch = pitch or prof_pitch
-    fallback_voice = "en-US-AndrewMultilingualNeural" if language != "en" else "en-US-GuyNeural"
-
-    async def _tts_with_fallback(text_str: str, mp3_out: str, r_str: str, p_str: str) -> None:
-        last_exc = None
-        for v_cand in (voice, fallback_voice):
-            try:
-                await edge_tts.Communicate(text_str, voice=v_cand, rate=r_str, pitch=p_str).save(mp3_out)
-                if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
-                    return
-            except Exception as exc:
-                last_exc = exc
-                continue
-        # Offline OS fallback if network/Edge TTS is unavailable
-        try:
-            import sys as _sys
-            if _sys.platform == "darwin":
-                aiff_tmp = mp3_out + ".aiff"
-                subprocess.run(["say", "-o", aiff_tmp, text_str], check=True)
-                subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", aiff_tmp, mp3_out], check=True)
-                if os.path.exists(aiff_tmp):
-                    os.remove(aiff_tmp)
-                if os.path.exists(mp3_out) and os.path.getsize(mp3_out) > 256:
-                    return
-        except Exception:
-            pass
-        if last_exc:
-            raise last_exc
 
     async def _run_all():
         sem = asyncio.Semaphore(4)
@@ -1127,7 +1330,7 @@ def synthesize_beats_voiceover(
             async with sem:
                 raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
                 clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
-                await _tts_with_fallback(beat.narration, raw_mp3, rate, pitch)
+                await synthesize_single_tts_audio(beat.narration, raw_mp3, voice, rate, pitch, language=language)
                 dur = await asyncio.to_thread(_trim_silence_and_measure, raw_mp3, clean_wav)
                 beat.audio_path = clean_wav
                 beat.audio_dur = dur
@@ -1135,7 +1338,7 @@ def synthesize_beats_voiceover(
                 if beat.is_cliffhanger and beat.cta_narration:
                     cta_raw = os.path.join(temp_dir, f"vo_cta_raw_{i:02d}.mp3")
                     cta_wav = os.path.join(temp_dir, f"vo_cta_{i:02d}.wav")
-                    await _tts_with_fallback(beat.cta_narration, cta_raw, "+12%", pitch)
+                    await synthesize_single_tts_audio(beat.cta_narration, cta_raw, voice, "+8%", pitch, language=language)
                     cta_dur = await asyncio.to_thread(_trim_silence_and_measure, cta_raw, cta_wav)
                     beat.cta_audio_path = cta_wav
                     beat.cta_audio_dur = cta_dur
