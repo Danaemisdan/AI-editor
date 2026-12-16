@@ -99,23 +99,24 @@ def install_win_llama_server(dest_dir: str) -> bool:
     srv_exe = os.path.join(dest_dir, "llama-server.exe")
     if os.path.isfile(srv_exe) and os.path.getsize(srv_exe) > 100000:
         return True
+    pinned_url = "https://github.com/ggml-org/llama.cpp/releases/download/b13360/llama-b13360-bin-win-cpu-x64.zip"
+    dl_url = None
     try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5",
-            headers={"User-Agent": "CineCut-Studio-Builder"},
-        )
-        with urllib.request.urlopen(req, timeout=20) as r:
+        headers = {"User-Agent": "CineCut-Studio-Builder"}
+        gh_tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+        if gh_tok:
+            headers["Authorization"] = f"Bearer {gh_tok}"
+        req = urllib.request.Request("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=3", headers=headers)
+        with urllib.request.urlopen(req, timeout=12) as r:
             rels = json.loads(r.read().decode("utf-8"))
+        dl_url = next(
+            (a.get("browser_download_url") for rel in rels for a in rel.get("assets", []) if a.get("name", "").endswith("-bin-win-cpu-x64.zip")),
+            None,
+        )
+    except Exception:
         dl_url = None
-        for rel in rels:
-            for a in rel.get("assets", []):
-                if a.get("name", "").endswith("-bin-win-cpu-x64.zip"):
-                    dl_url = a.get("browser_download_url")
-                    break
-            if dl_url:
-                break
-        if not dl_url:
-            return False
+    dl_url = dl_url or pinned_url
+    try:
         with urllib.request.urlopen(urllib.request.Request(dl_url, headers={"User-Agent": "CineCut-Studio-Builder"}), timeout=120) as rz:
             zf = zipfile.ZipFile(io.BytesIO(rz.read()))
         for member in zf.namelist():
