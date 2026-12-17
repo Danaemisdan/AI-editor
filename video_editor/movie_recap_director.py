@@ -127,10 +127,14 @@ def extract_subtitles_from_movie(
             vid_dur = _ffprobe_duration(video_path)
             cues: List[Tuple[float, float, str]] = []
             if vid_dur > 240.0:
-                # Sample 18 evenly spaced 15s windows across 2%-92% so full 2.5h movies get complete story coverage
-                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.92 - 16.0), 18))
+                # Sample 24 evenly spaced 14s windows across 2%-93% for fuller plot coverage
+                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.93 - 15.0), 24))
                 tmp_slice_dir = os.path.join(os.path.dirname(os.path.abspath(out_srt_path)), "asr_slices")
                 os.makedirs(tmp_slice_dir, exist_ok=True)
+                _halluc_re = re.compile(
+                    r"^(?:thank\s*you(?:\s+for\s+watching)?|thanks(?:\s+for\s+watching)?|subscribe|amara\.org|subtitles\s+by|captions\s+by|you|the|mbc|applause|music)[.!?\s]*$",
+                    re.IGNORECASE,
+                )
 
                 def _asr_one_slice(idx_t: Tuple[int, float]) -> List[Tuple[float, float, str]]:
                     s_idx, s_t = idx_t
@@ -138,7 +142,7 @@ def extract_subtitles_from_movie(
                     run_ffmpeg(
                         [
                             "ffmpeg", "-y", "-ss", f"{float(s_t):.2f}", "-i", video_path,
-                            "-t", "15.0", "-vn", "-ac", "1", "-ar", "16000",
+                            "-t", "14.0", "-vn", "-ac", "1", "-ar", "16000",
                             "-af", "highpass=f=80,lowpass=f=7500,volume=1.35",
                             "-c:a", "pcm_s16le", slice_wav,
                         ],
@@ -153,13 +157,23 @@ def extract_subtitles_from_movie(
                         pass
                     out_s: List[Tuple[float, float, str]] = []
                     for sg in (tx_s.get("segments") or []):
-                        txt_s = str(sg.get("text") or "").strip()
-                        if txt_s:
-                            out_s.append((round(float(s_t) + float(sg.get("start") or 0.0), 2), round(float(s_t) + float(sg.get("end") or 2.0), 2), txt_s))
+                        txt_s = re.sub(r"\s+", " ", str(sg.get("text") or "")).strip()
+                        if not txt_s or len(txt_s) < 6 or _halluc_re.match(txt_s):
+                            continue
+                        # Drop degenerate Whisper loops like "no no no no" or "go go go"
+                        words_s = txt_s.lower().split()
+                        if len(words_s) >= 3 and len(set(words_s)) <= 2:
+                            continue
+                        out_s.append((round(float(s_t) + float(sg.get("start") or 0.0), 2), round(float(s_t) + float(sg.get("end") or 2.0), 2), txt_s))
                     return out_s
 
+                seen_slice_keys: set[str] = set()
                 for i_sl, st_sl in enumerate(sample_starts):
-                    cues.extend(_asr_one_slice((i_sl, float(st_sl))))
+                    for item in _asr_one_slice((i_sl, float(st_sl))):
+                        sig = re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", item[2].lower())[:48]
+                        if sig and sig not in seen_slice_keys:
+                            seen_slice_keys.add(sig)
+                            cues.append(item)
                 cues.sort(key=lambda c: c[0])
             else:
                 tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True)
@@ -400,16 +414,17 @@ def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_n
 
 
 _PLOT_CACHE: Dict[str, str] = {}
+_PLOT_SENTENCES_CACHE: Dict[str, List[str]] = {}
 
 
-def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry: str = "") -> str:
-    """Fetches concise verified plot outline from Wikipedia (when online) so LLM grounds characters & arc."""
+def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", industry: str = "") -> List[str]:
+    """Extracts chronological Plot section sentences from Wikipedia so long movies have non-repeating story beats."""
     clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
     if not clean_name or clean_name.lower() in ("movie", "test", "video"):
-        return ""
+        return []
     cache_k = f"{clean_name}|{release_year}|{industry}".lower()
-    if cache_k in _PLOT_CACHE:
-        return _PLOT_CACHE[cache_k]
+    if cache_k in _PLOT_SENTENCES_CACHE:
+        return _PLOT_SENTENCES_CACHE[cache_k]
     for q in (f"{clean_name} {release_year} film", f"{clean_name} film", clean_name):
         try:
             u = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=" + urllib.parse.quote(q)
@@ -418,18 +433,52 @@ def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry
             for h in hits:
                 title = str(h.get("title") or "")
                 if clean_name.lower() in title.lower():
-                    eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exchars=1800&format=json&titles=" + urllib.parse.quote(title)
-                    with urllib.request.urlopen(urllib.request.Request(eu, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=4) as er:
+                    eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=" + urllib.parse.quote(title)
+                    with urllib.request.urlopen(urllib.request.Request(eu, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=5) as er:
                         pages = (json.loads(er.read().decode("utf-8")).get("query") or {}).get("pages") or {}
                     for p in pages.values():
-                        ext = re.sub(r"\s+", " ", str(p.get("extract") or "")).strip()
-                        if len(ext) > 120:
-                            _PLOT_CACHE[cache_k] = ext[:900]
-                            return _PLOT_CACHE[cache_k]
+                        raw_ext = str(p.get("extract") or "").strip()
+                        if len(raw_ext) < 160:
+                            continue
+                        m_plot = re.search(r"==+\s*(?:Plot|Premise|Synopsis|Story)\s*==+\s*(.*?)(?:\n==+[^=]|\Z)", raw_ext, re.DOTALL | re.IGNORECASE)
+                        body = (m_plot.group(1) if m_plot else raw_ext)
+                        body = re.sub(r"\s+", " ", re.sub(r"==+[^=]+==+", " ", body)).strip()
+                        raw_sents = re.split(r"(?<=[.!?])\s+", body)
+                        sents: List[str] = []
+                        for rs in raw_sents:
+                            rs_c = re.sub(r"\s+", " ", rs).strip()
+                            if len(rs_c) > 180 and "; " in rs_c:
+                                parts_sc = [p_sc.strip() for p_sc in rs_c.split("; ") if len(p_sc.strip()) >= 26]
+                                sents.extend(parts_sc)
+                            else:
+                                sents.append(rs_c)
+                        clean_sents = [
+                            s for s in sents
+                            if 24 <= len(s) <= 220
+                            and "box office" not in s.lower()
+                            and "starring" not in s.lower()
+                            and "directed by" not in s.lower()
+                            and "music was composed" not in s.lower()
+                            and "released on" not in s.lower()
+                        ]
+                        if len(clean_sents) >= 4:
+                            _PLOT_SENTENCES_CACHE[cache_k] = clean_sents[:60]
+                            _PLOT_CACHE[cache_k] = " ".join(clean_sents[:10])[:1100]
+                            return _PLOT_SENTENCES_CACHE[cache_k]
         except Exception:
             pass
-    _PLOT_CACHE[cache_k] = ""
-    return ""
+    _PLOT_SENTENCES_CACHE[cache_k] = []
+    return []
+
+
+def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry: str = "") -> str:
+    """Fetches concise verified plot outline from Wikipedia (when online) so LLM grounds characters & arc."""
+    sents = _fetch_public_plot_sentences(movie_name, release_year, industry)
+    if sents:
+        return " ".join(sents[:8])[:900]
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    cache_k = f"{clean_name}|{release_year}|{industry}".lower()
+    return _PLOT_CACHE.get(cache_k, "")
 
 
 _KEEP_ENGLISH_WORDS = {
@@ -568,45 +617,51 @@ def _translate_texts_batch(
         if lang_norm in ("te", "hi", "ta", "ml", "kn") and sum(1 for c in clean_src if ord(c) > 255) >= 4:
             res = _naturalize_indic_conversational(clean_src, language=lang_norm, lang_mix=mix_norm) if mix_norm == "natural_mix" else clean_src
             return i, _prepare_tts_pronunciation(res, lang_norm, lang_mix=mix_norm)
-        try:
-            saved_toks: List[str] = []
-            q_txt = clean_src
-            if lang_norm in ("te", "hi", "ta", "ml", "kn") and mix_norm == "natural_mix":
-                def _mask_en(m):
-                    w = m.group(0)
-                    if w.lower() in _KEEP_ENGLISH_WORDS:
-                        k = len(saved_toks)
-                        saved_toks.append(w)
-                        return f"XENG{k}X"
-                    return w
-                q_txt = re.sub(r"\b[A-Za-z]+\b", _mask_en, clean_src)
-            url = (
-                "https://translate.googleapis.com/translate_a/single"
-                f"?client=gtx&sl=auto&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                + urllib.parse.quote(q_txt)
-            )
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
-            if saved_toks:
-                for k, orig_w in enumerate(saved_toks):
-                    out = re.sub(rf"X\s*ENG\s*{k}\s*X", orig_w, out, flags=re.IGNORECASE)
-            if out:
-                if lang_norm in ("te", "hi", "ta", "ml", "kn"):
-                    out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
-                return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
-        except Exception:
-            pass
+        for _attempt in range(2):
+            try:
+                saved_toks: List[str] = []
+                q_txt = clean_src
+                if lang_norm in ("te", "hi", "ta", "ml", "kn") and mix_norm == "natural_mix":
+                    def _mask_en(m):
+                        w = m.group(0)
+                        if w.lower() in _KEEP_ENGLISH_WORDS:
+                            k = len(saved_toks)
+                            saved_toks.append(w)
+                            return f"XENG{k}X"
+                        return w
+                    q_txt = re.sub(r"\b[A-Za-z]+\b", _mask_en, clean_src)
+                src_lang_param = "en" if (sum(1 for ch in clean_src if ord(ch) < 256) >= len(clean_src) * 0.85) else "auto"
+                url = (
+                    "https://translate.googleapis.com/translate_a/single"
+                    f"?client=gtx&sl={src_lang_param}&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
+                    + urllib.parse.quote(q_txt)
+                )
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+                if saved_toks:
+                    for k, orig_w in enumerate(saved_toks):
+                        out = re.sub(rf"X\s*ENG\s*{k}\s*X", orig_w, out, flags=re.IGNORECASE)
+                # Retry if API echoed back pure ASCII English when an Indic script was requested
+                if out and lang_norm in ("te", "hi", "ta", "ml", "kn") and not any(ord(ch) > 255 for ch in out):
+                    time.sleep(0.35)
+                    continue
+                if out:
+                    if lang_norm in ("te", "hi", "ta", "ml", "kn"):
+                        out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
+                    return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
+            except Exception:
+                time.sleep(0.35)
         if lang_norm == "te" and llm_director is not None:
             alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
-            if alt:
+            if alt and any("\u0c00" <= c <= "\u0c7f" for c in alt):
                 alt = _naturalize_telugu_conversational(alt, lang_mix=mix_norm)
                 return i, _prepare_tts_pronunciation(alt, "te", lang_mix=mix_norm)
         return i, _prepare_tts_pronunciation(clean_src, lang_norm, lang_mix=mix_norm)
 
     out_list = list(cleaned_inputs)
-    workers = max(1, min(4, len(cleaned_inputs)))
+    workers = max(1, min(2, len(cleaned_inputs)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for i, res_txt in pool.map(_tr_one, list(enumerate(cleaned_inputs))):
             out_list[i] = res_txt
@@ -863,31 +918,98 @@ def generate_recap_beat_plan_from_cues(
         chapter_label="Title Card",
     ))
 
-    plot_ctx = _fetch_public_plot_context(movie_name, release_year, industry)
+    plot_sentences = _fetch_public_plot_sentences(movie_name, release_year, industry)
+    plot_ctx = " ".join(plot_sentences[:8])[:900] if plot_sentences else _fetch_public_plot_context(movie_name, release_year, industry)
 
-    # 1. Select exact visual shot & matching dialogue window for every chapter first
+    # 1. Select exact visual shot & non-overlapping unique dialogue/plot anchors per chapter
+    total_chaps = max(1, num_beats - 2)
     chapter_specs: List[Dict[str, Any]] = []
-    for idx in range(num_beats - 2):
+    used_cue_sigs: set[str] = set()
+    used_plot_idxs: set[int] = set()
+    non_generic_cues = [
+        c for c in cues
+        if "crucial visual confrontation" not in c[2].lower() and "key turning point" not in c[2].lower()
+    ]
+    for idx in range(total_chaps):
         w0 = start_t + idx * step
         w1 = w0 + step
-        sub_cues = [c for c in cues if w0 <= c[0] < w1]
+        sub_cues = [c for c in non_generic_cues if w0 <= c[0] < w1]
+        if not sub_cues and non_generic_cues:
+            # Expand search radius cleanly around chapter midpoint using unused dialogue cues
+            mid_w = (w0 + w1) * 0.5
+            sub_cues = sorted(
+                [c for c in non_generic_cues if re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", c[2].lower())[:40] not in used_cue_sigs],
+                key=lambda c: abs(c[0] - mid_w),
+            )[:4]
         if not sub_cues:
-            # Visual action / quiet chapter fallback: anchor scene window cleanly around midpoint without dropping chapter
             mid_w = max(4.0, min(duration_sec - 8.0, (w0 + w1) * 0.5))
-            sub_cues = [(mid_w, min(duration_sec, mid_w + 7.5), f"Crucial visual confrontation in '{movie_name}' around minute {int(mid_w // 60) + 1}")]
+            sub_cues = [(mid_w, min(duration_sec, mid_w + 7.5), "")]
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
         vis_ctx = _describe_chapter_visual(cap, (scene_s + scene_e) * 0.5, auto_mode)
-        scene_cues = [c for c in sub_cues if (scene_s - 8.0) <= c[0] <= (scene_e + 8.0)] or sub_cues[:8]
-        # Clean leading filler & pick richest unique dialogue lines
-        cleaned_cues = [(_clean_english_plot_line(c[2]) or c[2]) for c in scene_cues]
+        scene_cues = [c for c in sub_cues if (scene_s - 10.0) <= c[0] <= (scene_e + 10.0)] or sub_cues[:8]
+
+        cleaned_cues: List[str] = []
+        for c in scene_cues:
+            cl = _clean_english_plot_line(c[2]) or c[2]
+            if not cl or len(cl) < 8:
+                continue
+            csig = re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", cl.lower())[:40]
+            if csig and csig not in used_cue_sigs and cl not in cleaned_cues:
+                cleaned_cues.append(cl)
         rich_cues = sorted(cleaned_cues, key=lambda s: len(s), reverse=True)
-        alt_cue = rich_cues[min(idx % max(1, len(rich_cues)), len(rich_cues) - 1)] if rich_cues else ""
-        lead_ins = ("Next,", "Soon after,", "Meanwhile,", "As tension builds,", "Suddenly,", "Moments later,", "Before long,")
-        fallback_line = f"{lead_ins[idx % len(lead_ins)]} {alt_cue}" if alt_cue else f"{lead_ins[idx % len(lead_ins)]} a tense turning point unfolds in scene {idx + 1}."
-        snippet_text = " | ".join(cleaned_cues[:10])[:420]
+        for rc in rich_cues[:2]:
+            used_cue_sigs.add(re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", rc.lower())[:40])
+
+        # Chronological Wikipedia plot beat paired deterministically with chapter progress
+        plot_anchor = ""
+        if plot_sentences:
+            pref_p = min(len(plot_sentences) - 1, int((idx / float(total_chaps)) * len(plot_sentences)))
+            for off in range(len(plot_sentences)):
+                cand_pi = (pref_p + off) % len(plot_sentences)
+                if cand_pi not in used_plot_idxs:
+                    used_plot_idxs.add(cand_pi)
+                    plot_anchor = plot_sentences[cand_pi][:150]
+                    break
+
+        lead_ins = (
+            "At first,", "Right after,", "Soon after,", "Meanwhile,", "Behind closed doors,",
+            "Later on,", "Without warning,", "As stakes escalate,", "Back on the trail,",
+            "Moments later,", "Before anyone expects,", "Just as escape seems close,",
+            "Deep into the night,", "At the breaking point,",
+        )
+        visual_story_fallbacks = [
+            f"{movie_name} opens into a quiet calm before everything changes unexpectedly.",
+            f"A suspicious clue draws attention inside an unfamiliar neighborhood.",
+            f"Two rivals lock eyes across a crowded room, sparking silent hostility.",
+            f"An urgent warning arrives just seconds before danger closes in.",
+            f"A heated argument breaks out over a risky decision nobody agrees on.",
+            f"Shadows move across the corridor as someone searches for answers.",
+            f"A shocking betrayal turns an ordinary ally into a dangerous enemy.",
+            f"Under relentless rain and pressure, a desperate escape plan begins.",
+            f"Hidden evidence surfaces that proves the official story was a lie.",
+            f"A high-speed pursuit forces the lead to leap without looking back.",
+            f"Bad news shakes the family while enemies quietly tighten their grip.",
+            f"A bold bluff buys precious seconds against overwhelming odds.",
+            f"An unexpected ally steps out of nowhere to change the balance.",
+            f"Alarm bells ring out as security locks down every single exit.",
+            f"Old wounds resurface during an emotional midnight confrontation.",
+            f"A daring counterattack catches the mastermind completely off guard.",
+            f"Everything hangs by a thread as the final countdown accelerates.",
+            f"A stunning reversal reveals who was pulling the strings from day one.",
+        ]
+        alt_cue = rich_cues[0] if rich_cues else ""
+        if plot_anchor:
+            fallback_line = plot_anchor
+        elif alt_cue:
+            fallback_line = f"{lead_ins[idx % len(lead_ins)]} {alt_cue}"
+        else:
+            fallback_line = visual_story_fallbacks[idx % len(visual_story_fallbacks)]
+
+        snippet_parts = ([plot_anchor] if plot_anchor else []) + cleaned_cues[:8]
+        snippet_text = " | ".join(snippet_parts)[:460] or fallback_line
         arc_role = (
             "OPENING VIRAL HOOK" if idx == 0
-            else (("MID-STORY CLIFFHANGER TWIST" if num_parts >= 2 else "FINAL CLIMAX REVEAL") if idx >= max(1, num_beats - 3) else "RISING STORY BEAT")
+            else (("MID-STORY CLIFFHANGER TWIST" if num_parts >= 2 else "FINAL CLIMAX REVEAL") if idx >= max(1, total_chaps - 1) else "RISING STORY BEAT")
         )
         chapter_specs.append({
             "idx": idx,
@@ -896,25 +1018,61 @@ def generate_recap_beat_plan_from_cues(
             "auto_mode": auto_mode,
             "shot_hint": f"{arc_role} | {vis_ctx}",
             "snippet": snippet_text,
+            "plot_anchor": plot_anchor,
             "scene_cues": rich_cues[:6],
-            "fallback": _clean_english_plot_line(fallback_line)[:140],
+            "fallback": _clean_english_plot_line(fallback_line)[:150],
         })
 
     if cap is not None:
         cap.release()
 
+    _STOP_WORDS = {
+        "the", "a", "an", "in", "on", "at", "to", "of", "for", "with", "and", "or", "but", "as",
+        "is", "are", "was", "were", "be", "been", "this", "that", "it", "he", "she", "they", "his",
+        "her", "their", "next", "soon", "after", "meanwhile", "suddenly", "later", "moments", "then",
+        "hero", "character", "scene", "event", "story", "movie",
+    }
+    _BANNED_TROPE_PHRASES = (
+        "turning point unfolds",
+        "crucial visual confrontation",
+        "tense confrontation breaks",
+        "uncovers a hidden",
+        "shocking truth emerges",
+        "stakes suddenly escalate",
+        "new challenges",
+        "new responsibilities",
+        "new trials",
+        "new journey",
+        "new adventure",
+        "shift the story",
+        "shifts the story",
+        "around minute",
+        "key plot moment",
+        "key plot",
+        "path is redefined",
+        "faces a new challenge",
+    )
+
     def _is_repetitive(cand: str, prev_lines: List[str]) -> bool:
-        c_words = re.findall(r"[a-z0-9]+", (cand or "").lower())
-        if len(c_words) < 3:
+        clow = (cand or "").lower().strip()
+        c_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", clow)
+        if len(c_all) < 3:
             return True
-        head4 = c_words[:4]
-        c_set = set(w for w in c_words if len(w) > 2)
-        for p in prev_lines:
-            p_words = re.findall(r"[a-z0-9]+", (p or "").lower())
-            if head4 == p_words[:4]:
+        c_set = {w for w in c_all if len(w) > 2 and w not in _STOP_WORDS}
+        if len(c_set) < 2:
+            return True
+        # Reject vague AI cliché sentences immediately (even on 1st or 2nd use!)
+        for trope in _BANNED_TROPE_PHRASES:
+            if trope in clow:
                 return True
-            p_set = set(w for w in p_words if len(w) > 2)
-            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.62:
+        head3 = c_all[:3]
+        for p in prev_lines:
+            p_low = (p or "").lower()
+            p_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", p_low)
+            if head3 == p_all[:3]:
+                return True
+            p_set = {w for w in p_all if len(w) > 2 and w not in _STOP_WORDS}
+            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.42:
                 return True
         return False
 
@@ -965,28 +1123,53 @@ def generate_recap_beat_plan_from_cues(
             except Exception:
                 pass
 
-    # Anti-repetition verification across ALL beats before target-language translation
+    # Anti-repetition verification across ALL beats before AND after translation
     seen_en: List[str] = []
     raw_en_lines: List[str] = []
     for pos, sp in enumerate(chapter_specs):
-        cand = _clean_english_plot_line(narrations.get(sp["idx"]) or "")
-        if (not cand or _is_repetitive(cand, seen_en)) and has_ready_llm:
-            avoid_hint = f"Do NOT repeat: {'; '.join(seen_en[-3:])}" if seen_en else ""
-            alt_out = _llm_chat_generate(
-                llm_director,
-                f"Write 1 simple active-voice plot sentence (max 12 words) describing this unique event of '{movie_name}'. No greetings or quotes. {avoid_hint}",
-                sp["snippet"],
-                max_tokens=50,
-            )
-            if alt_out:
-                cand = _clean_english_plot_line(alt_out.splitlines()[0])
-        if not cand or _is_repetitive(cand, seen_en):
-            cand = sp["fallback"]
+        cand = ""
+        # 1. Prefer concrete chronological Plot sentence when available & unique!
+        if sp.get("plot_anchor"):
+            pa = _clean_english_plot_line(sp["plot_anchor"])
+            if pa and not _is_repetitive(pa, seen_en):
+                cand = pa[:160]
+        # 2. Otherwise inspect concrete LLM scene summary (only if non-cliché & unique)
+        if not cand:
+            llm_c = _clean_english_plot_line(narrations.get(sp["idx"]) or "")
+            if llm_c and not _is_repetitive(llm_c, seen_en):
+                cand = llm_c
+        # 3. Otherwise try unused actual scene dialogue or unused global plot sentence
+        if not cand:
             for alt_c in sp.get("scene_cues") or []:
                 alt_l = _clean_english_plot_line(str(alt_c or ""))
                 if alt_l and not _is_repetitive(alt_l, seen_en):
                     cand = alt_l[:140]
                     break
+        if not cand:
+            for ps in plot_sentences:
+                ps_c = _clean_english_plot_line(ps)
+                if ps_c and not _is_repetitive(ps_c, seen_en):
+                    cand = ps_c[:160]
+                    break
+        if not cand and has_ready_llm and sp.get("snippet"):
+            avoid_hint = f"NEVER repeat words or tropes from: {'; '.join(seen_en[-5:])}" if seen_en else ""
+            alt_out = _llm_chat_generate(
+                llm_director,
+                f"Write 1 concrete action sentence (max 14 words) about '{movie_name}'. Avoid vague phrases like 'new challenge/journey/story shifts'. {avoid_hint}",
+                sp["snippet"],
+                max_tokens=55,
+            )
+            if alt_out:
+                alt_ln = _clean_english_plot_line(alt_out.splitlines()[0])
+                if alt_ln and not _is_repetitive(alt_ln, seen_en):
+                    cand = alt_ln
+        if not cand:
+            cand = sp["fallback"]
+            if _is_repetitive(cand, seen_en):
+                for vf in visual_story_fallbacks:
+                    if not _is_repetitive(vf, seen_en):
+                        cand = vf
+                        break
         seen_en.append(cand)
         raw_en_lines.append(cand)
 
@@ -997,6 +1180,39 @@ def generate_recap_beat_plan_from_cues(
         movie_name=movie_name,
         lang_mix=mix_norm,
     )
+
+    # Final safety pass: detect & rewrite any post-translation collisions in Indic/English scripts
+    def _trigram_set(txt: str) -> set[str]:
+        clean = re.sub(r"\s+", " ", (txt or "").lower()).strip()
+        if len(clean) < 4:
+            return {clean} if clean else set()
+        return {clean[i:i + 4] for i in range(len(clean) - 3)}
+
+    seen_final: List[str] = []
+    for pos, fl in enumerate(list(final_lines)):
+        fl_c = re.sub(r"\s+", " ", str(fl or "")).strip()
+        fl_tri = _trigram_set(fl_c)
+        is_dup = False
+        for pf in seen_final:
+            pf_tri = _trigram_set(pf)
+            if fl_tri and pf_tri and (len(fl_tri & pf_tri) / float(max(1, len(fl_tri | pf_tri)))) >= 0.56:
+                is_dup = True
+                break
+        if is_dup:
+            sp = chapter_specs[pos]
+            alt_en = ""
+            for c_alt in (sp.get("scene_cues") or []) + plot_sentences:
+                ca_c = _clean_english_plot_line(str(c_alt or ""))
+                if ca_c and not _is_repetitive(ca_c, seen_en):
+                    alt_en = ca_c[:140]
+                    break
+            if alt_en:
+                re_tr = _translate_texts_batch([alt_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm)
+                if re_tr and re_tr[0]:
+                    fl_c = re_tr[0]
+                    seen_en.append(alt_en)
+        final_lines[pos] = fl_c
+        seen_final.append(fl_c)
 
     cta_by_lang = {
         ("te", "natural_mix"): "Next ఏం జరుగుతుందో చూడాలంటే, Part 2 కోసం ఇప్పుడే subscribe చేసి bell icon click చేయండి.",

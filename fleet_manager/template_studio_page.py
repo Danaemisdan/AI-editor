@@ -534,7 +534,14 @@ def get_template_studio_html() -> str:
                 <div class="bar"><div id="scriptGenBar" style="width:0%;"></div></div>
               </div>
               <div id="generatedScriptBox" style="display:none; margin-top:10px;">
-                <div style="font-size:11.5px; color:var(--green); margin-bottom:6px;">Script Ready — You can edit any scene line below, download it, choose an AI/Natural Voice, export Teleprompter Captions Only, or Dub Live!</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                  <div style="font-size:11.5px; color:var(--green);">Script Ready — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!</div>
+                  <button type="button" class="btn btn-sm" onclick="downloadGeneratedScript('txt', true)" title="Choose exact save folder">Save As...</button>
+                </div>
+                <div id="scriptExportStatus" style="display:none; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:7px 10px; border-radius:7px; border:1px solid rgba(34,197,94,0.45); background:rgba(34,197,94,0.08); margin-bottom:8px; font-size:11.5px;">
+                  <span id="scriptExportPathTxt" style="color:var(--green); word-break:break-all;"></span>
+                  <button type="button" class="btn btn-sm" onclick="revealExportedScript()">Show in Folder</button>
+                </div>
                 <div class="script-beat-list" id="scriptBeatList"></div>
               </div>
             </div>
@@ -2488,14 +2495,27 @@ def get_template_studio_html() -> str:
       }
     }
 
-    function downloadGeneratedScript(fmt) {
+    let lastScriptSavedPath = '';
+
+    async function revealExportedScript() {
+      if (!lastScriptSavedPath) return;
+      try {
+        await fetch('/api/studio/saves/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: lastScriptSavedPath })
+        });
+      } catch (_) {}
+    }
+
+    async function downloadGeneratedScript(fmt, saveAsDialog) {
       if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
         showToast('Generating script first — download will start once ready...');
         generateStep2Script(fmt || 'txt');
         return;
       }
       const modeFmt = (fmt === 'srt') ? 'srt' : 'txt';
-      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_');
+      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'Movie';
       let outContent = '';
       if (modeFmt === 'srt') {
         const toSrtTs = (sec) => {
@@ -2518,27 +2538,62 @@ def get_template_studio_html() -> str:
         });
         outContent = lines.join('\\n');
       }
-      const blob = new Blob([outContent], { type: 'text/plain;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${movieNm}_Narration_Script.${modeFmt}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+
+      const fname = `${movieNm}_Narration_Script.${modeFmt}`;
+      try {
+        const res = await fetch('/api/studio/script/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: fname, content: outContent, save_as: Boolean(saveAsDialog) })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'cancelled') return;
+        if (res.ok && data.saved_path) {
+          lastScriptSavedPath = data.saved_path;
+          const stBox = document.getElementById('scriptExportStatus');
+          const stTxt = document.getElementById('scriptExportPathTxt');
+          if (stBox) stBox.style.display = 'flex';
+          if (stTxt) stTxt.textContent = `Downloaded to: ${data.saved_path}`;
+          showToast(`Script saved to ${data.saved_path}`);
+          if (!window.pywebview && data.download_url) {
+            const a = document.createElement('a');
+            a.href = data.download_url;
+            a.download = data.filename || fname;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }
+          return;
+        }
+        showToast((data && data.detail) || 'Could not export script');
+      } catch (err) {
+        showToast('Script download error: ' + (err && err.message ? err.message : err));
+      }
     }
 
-    function downloadDubbedAudio() {
+    async function downloadDubbedAudio() {
       if (!lastMergedAudioUrl) {
         showToast('Merge your dubbing takes first.');
         return;
       }
-      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_');
-      const a = document.createElement('a');
-      a.href = lastMergedAudioUrl;
-      a.download = `${movieNm}_Live_Dubbing.wav`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'Movie';
+      const fname = `${movieNm}_Live_Dubbing.wav`;
+      try {
+        const res = await fetch('/api/studio/dubbing/export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audio_url: lastMergedAudioUrl, filename: fname })
+        });
+        const data = await res.json();
+        if (res.ok && data.saved_path) {
+          lastScriptSavedPath = data.saved_path;
+          showToast(`Dubbing audio saved to ${data.saved_path}`);
+          return;
+        }
+        showToast((data && data.detail) || 'Could not save dubbed audio');
+      } catch (err) {
+        showToast('Dub download error: ' + (err && err.message ? err.message : err));
+      }
     }
 
     function loadDubbingVideoSource() {

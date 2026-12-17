@@ -3943,6 +3943,121 @@ async def api_studio_scout_troll(req: TrollScoutRequest, request: Request):
     return {"status": "success", "troll": entry}
 
 
+class ScriptExportRequest(BaseModel):
+    filename: Optional[str] = "CineCut_Narration_Script.txt"
+    content: str = ""
+    save_as: bool = False
+
+
+class DubExportRequest(BaseModel):
+    audio_url: str = ""
+    filename: Optional[str] = "CineCut_Live_Dubbing.wav"
+
+
+def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
+    try:
+        if sys.platform == "darwin":
+            safe_dir = initial_dir.replace('"', '\\"')
+            safe_name = default_name.replace('"', '\\"')
+            out = subprocess.check_output(
+                ["osascript", "-e", f'POSIX path of (choose file name with prompt "Save Script File" default location (POSIX file "{safe_dir}") default name "{safe_name}")'],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            return out
+        if sys.platform.startswith("win"):
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.SaveFileDialog; "
+                f"$d.InitialDirectory = '{initial_dir}'; $d.FileName = '{default_name}'; "
+                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"
+            )
+            out = subprocess.check_output(["powershell", "-NoProfile", "-Command", ps], text=True, stderr=subprocess.DEVNULL).strip()
+            return out
+    except Exception:
+        pass
+    return ""
+
+
+@app.post("/api/studio/script/export")
+async def api_studio_export_script(req: ScriptExportRequest, request: Request):
+    _require_studio_access(request)
+    from fastapi.responses import JSONResponse
+    raw_txt = str(req.content or "")
+    if not raw_txt.strip():
+        raise HTTPException(status_code=400, detail="Script content is empty.")
+    safe_fn = os.path.basename(str(req.filename or "CineCut_Narration_Script.txt")).replace(" ", "_")
+    safe_fn = re.sub(r"[^A-Za-z0-9_.\-]", "_", safe_fn) or "CineCut_Narration_Script.txt"
+
+    downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+    os.makedirs(downloads_dir, exist_ok=True)
+    dest_path = os.path.join(downloads_dir, safe_fn)
+    if req.save_as:
+        picked = await asyncio.to_thread(_pick_native_save_file_dialog, safe_fn, downloads_dir)
+        if not picked:
+            return {"status": "cancelled"}
+        dest_path = picked
+
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    with open(dest_path, "w", encoding="utf-8-sig") as fp:
+        fp.write(raw_txt)
+
+    os.makedirs(TEMP_DIR, exist_ok=True)
+    temp_copy = os.path.join(TEMP_DIR, safe_fn)
+    with open(temp_copy, "w", encoding="utf-8-sig") as tfp:
+        tfp.write(raw_txt)
+
+    return {
+        "status": "success",
+        "filename": safe_fn,
+        "saved_path": dest_path,
+        "download_url": f"/api/studio/script/download/{urllib.parse.quote(safe_fn)}",
+    }
+
+
+@app.get("/api/studio/script/download/{filename}")
+async def api_studio_download_script_file(filename: str, request: Request):
+    _require_studio_access(request)
+    from fastapi.responses import FileResponse
+    safe_fn = os.path.basename(filename or "")
+    cand = os.path.join(TEMP_DIR, safe_fn)
+    if not os.path.isfile(cand):
+        cand = os.path.join(os.path.expanduser("~"), "Downloads", safe_fn)
+    if not safe_fn or not os.path.isfile(cand):
+        raise HTTPException(status_code=404, detail="Exported script file not found")
+    return FileResponse(
+        cand,
+        media_type="text/plain; charset=utf-8",
+        filename=safe_fn,
+        headers={"Content-Disposition": f'attachment; filename="{safe_fn}"'},
+    )
+
+
+@app.post("/api/studio/dubbing/export")
+async def api_studio_export_dub_audio(req: DubExportRequest, request: Request):
+    _require_studio_access(request)
+    import shutil
+    bn = os.path.basename(str(req.audio_url or "").split("?", 1)[0])
+    if not bn:
+        raise HTTPException(status_code=400, detail="No merged dubbing audio file found.")
+    src = os.path.join(TEMP_DIR, bn)
+    if not os.path.isfile(src):
+        src = os.path.join(MEDIA_DIR, bn)
+    if not os.path.isfile(src):
+        raise HTTPException(status_code=404, detail="Merged dubbing file not found.")
+    safe_fn = re.sub(r"[^A-Za-z0-9_.\-]", "_", os.path.basename(req.filename or "CineCut_Live_Dubbing.wav")) or "CineCut_Live_Dubbing.wav"
+    downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+    os.makedirs(downloads_dir, exist_ok=True)
+    dest_path = os.path.join(downloads_dir, safe_fn)
+    shutil.copy2(src, dest_path)
+    return {
+        "status": "success",
+        "filename": safe_fn,
+        "saved_path": dest_path,
+        "download_url": f"/media/{urllib.parse.quote(bn)}",
+    }
+
+
 @app.get("/api/studio/stream-clip")
 async def api_studio_stream_clip(request: Request, name: str = "", review_url: str = ""):
     _require_studio_access(request)

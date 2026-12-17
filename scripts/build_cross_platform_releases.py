@@ -234,8 +234,8 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.15</string>
-  <key>CFBundleShortVersionString</key><string>1.0.15</string>
+  <key>CFBundleVersion</key><string>1.0.16</string>
+  <key>CFBundleShortVersionString</key><string>1.0.16</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -297,7 +297,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         if os.path.isfile(cfg_p):
             cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
             cfg_d["commit_sha"] = sha
-            cfg_d["version"] = "1.0.15"
+            cfg_d["version"] = "1.0.16"
             with open(cfg_p, "w", encoding="utf-8") as cfp:
                 _json.dump(cfg_d, cfp, indent=2)
     except Exception:
