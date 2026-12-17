@@ -150,7 +150,7 @@ def extract_subtitles_from_movie(
                     )
                     if not os.path.isfile(slice_wav) or os.path.getsize(slice_wav) < 4000:
                         return []
-                    tx_s = tr.transcribe_with_words(slice_wav, language=None, fast_scan=True)
+                    tx_s = tr.transcribe_with_words(slice_wav, language=None, fast_scan=True, task="translate")
                     try:
                         os.remove(slice_wav)
                     except OSError:
@@ -176,7 +176,7 @@ def extract_subtitles_from_movie(
                             cues.append(item)
                 cues.sort(key=lambda c: c[0])
             else:
-                tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True)
+                tx = tr.transcribe_with_words(video_path, language=None, fast_scan=True, task="translate")
                 segs = tx.get("segments") or []
                 if segs:
                     cues = [
@@ -463,16 +463,21 @@ def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", indust
         except Exception:
             pass
 
-    # Rank candidate titles strictly by similarity to movie_name
+    # Rank candidate titles strictly by similarity to movie_name (and exclude soundtracks/albums/novels!)
+    _non_film_tokens = ("soundtrack", "discography", "album", "video game", "novel", "franchise", "awards")
     ranked_titles: List[str] = []
     for t in candidate_titles:
+        tl = t.lower()
+        if any(nf in tl for nf in _non_film_tokens):
+            continue
         t_base = re.sub(r"\s*\([^)]*\)\s*", "", t).strip().lower()
         sim = difflib.SequenceMatcher(None, clean_name.lower(), t_base).ratio()
         if clean_name.lower() in t_base or sim >= 0.65:
-            ranked_titles.append((sim + (0.2 if "film" in t.lower() or (release_year and release_year in t) else 0.0), t))
+            bonus = 0.25 if ("film" in tl or (release_year and release_year in tl)) else 0.0
+            ranked_titles.append((sim + bonus, t))
     ranked_titles.sort(key=lambda x: x[0], reverse=True)
 
-    for _, title in ranked_titles[:4]:
+    for _, title in ranked_titles[:5]:
         try:
             eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=" + urllib.parse.quote(title)
             with urllib.request.urlopen(urllib.request.Request(eu, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=5) as er:
@@ -482,9 +487,12 @@ def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", indust
                 if len(raw_ext) < 160:
                     continue
                 m_plot = re.search(r"==+\s*(?:Plot|Premise|Synopsis|Story)\s*==+\s*(.*?)(?:\n==+[^=]|\Z)", raw_ext, re.DOTALL | re.IGNORECASE)
-                body = (m_plot.group(1) if m_plot else raw_ext)
+                # Require a genuine Plot/Synopsis section so album/biography/cast pages are never mistaken for story beats
+                if not m_plot:
+                    continue
+                body = m_plot.group(1)
                 body = re.sub(r"\s+", " ", re.sub(r"==+[^=]+==+", " ", body)).strip()
-                raw_sents = re.split(r"(?<=[.!?])\s+", body)
+                raw_sents = re.split(r"(?<!\b[A-Z])(?<=[.!?])\s+", body)
                 sents: List[str] = []
                 for rs in raw_sents:
                     rs_c = re.sub(r"\s+", " ", rs).strip()
@@ -500,6 +508,7 @@ def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", indust
                     and "starring" not in s.lower()
                     and "directed by" not in s.lower()
                     and "music was composed" not in s.lower()
+                    and "soundtrack album" not in s.lower()
                     and "released on" not in s.lower()
                 ]
                 if len(clean_sents) >= 4:
@@ -508,6 +517,23 @@ def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", indust
                     return _PLOT_SENTENCES_CACHE[cache_k]
         except Exception:
             pass
+    # 3. Fallback: iTunes public movie synopsis API for recent/regional releases lacking Wikipedia Plot sections
+    try:
+        itu = "https://itunes.apple.com/search?entity=movie&limit=5&term=" + urllib.parse.quote(clean_name)
+        with urllib.request.urlopen(urllib.request.Request(itu, headers={"User-Agent": "CineCutStudio/1.0"}), timeout=4) as ir:
+            res_it = (json.loads(ir.read().decode("utf-8")).get("results") or [])
+        for row in res_it:
+            tn = str(row.get("trackName") or "").lower()
+            desc = re.sub(r"\s+", " ", str(row.get("longDescription") or "")).strip()
+            if len(desc) >= 90 and (clean_name.lower() in tn or difflib.SequenceMatcher(None, clean_name.lower(), tn).ratio() >= 0.65):
+                it_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", desc) if len(s.strip()) >= 22]
+                if len(it_sents) >= 2:
+                    _PLOT_SENTENCES_CACHE[cache_k] = it_sents[:20]
+                    _PLOT_CACHE[cache_k] = desc[:1100]
+                    return _PLOT_SENTENCES_CACHE[cache_k]
+    except Exception:
+        pass
+
     _PLOT_SENTENCES_CACHE[cache_k] = []
     return []
 
@@ -820,21 +846,101 @@ def _auto_pick_visual_shot(
     return best_s, best_e, best_mode
 
 
-def _describe_chapter_visual(cap: Optional[cv2.VideoCapture], ts: float, auto_mode: str) -> str:
-    """Fast frame mood + pacing tag helper for AI viral script grounding."""
+_STORY_PROP_CLASSES = {
+    1: "bicycle", 2: "car", 3: "motorcycle", 4: "airplane", 5: "bus", 6: "train", 7: "truck",
+    8: "boat", 16: "dog", 17: "horse", 24: "backpack", 27: "tie", 28: "suitcase",
+    43: "knife", 62: "tv", 63: "laptop", 67: "cell phone",
+}
+
+
+def _describe_chapter_visual(
+    cap: Optional[cv2.VideoCapture],
+    ts: float,
+    auto_mode: str,
+    yunet: Any = None,
+    yolo: Any = None,
+    use_yolo: bool = True,
+) -> Tuple[str, str]:
+    """
+    Inspects actual chapter frames via OpenCV luminance/motion, YuNet face detection, and YOLOv8n objects
+    to produce BOTH a concise visual observation tag for LLM grounding AND a pixel-grounded fallback sentence.
+    """
     if cap is None or not cap.isOpened():
-        return "key plot moment"
+        return "dramatic story moment", "Tension deepens as events push the characters into a harder spot."
     try:
         cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(ts)) * 1000.0)
         ok, fr = cap.read()
         if not ok or fr is None:
-            return "key plot moment"
-        luma = float(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY).mean())
-        mood = "dark suspenseful moment" if luma < 72.0 else ("bright open moment" if luma > 135.0 else "tense dramatic encounter")
-        act = "confrontation between two leads" if auto_mode == "two_speaker_cut" else ("fast-moving event" if auto_mode == "track_pan" else "pivotal story turn")
-        return f"{mood}, {act}"
+            return "dramatic story moment", "Tension deepens as events push the characters into a harder spot."
+
+        gray1 = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
+        luma = float(gray1.mean())
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(ts) + 0.7) * 1000.0)
+        ok2, fr2 = cap.read()
+        mot = float(cv2.absdiff(gray1, cv2.cvtColor(fr2, cv2.COLOR_BGR2GRAY)).mean()) if (ok2 and fr2 is not None) else 4.0
+
+        h, w = fr.shape[:2]
+        n_faces = 0
+        if yunet is not None:
+            try:
+                dw = min(w, 480)
+                dh = max(64, int(round(h * (dw / float(max(1, w))))))
+                df = cv2.resize(fr, (dw, dh), interpolation=cv2.INTER_AREA) if w > 480 else fr
+                yunet.setInputSize((dw, dh))
+                _, faces = yunet.detect(df)
+                if faces is not None:
+                    n_faces = len(faces)
+            except Exception:
+                pass
+
+        n_people = n_faces
+        props: List[str] = []
+        if use_yolo and yolo is not None:
+            try:
+                cls_ids = [0] + list(_STORY_PROP_CLASSES.keys())
+                preds = yolo.predict(fr, classes=cls_ids, conf=0.32, imgsz=320, verbose=False)
+                if preds and preds[0].boxes is not None:
+                    det_people = 0
+                    for cid in preds[0].boxes.cls.cpu().numpy().tolist():
+                        cid_i = int(cid)
+                        if cid_i == 0:
+                            det_people += 1
+                        elif cid_i in _STORY_PROP_CLASSES:
+                            pname = _STORY_PROP_CLASSES[cid_i]
+                            if pname not in props:
+                                props.append(pname)
+                    n_people = max(n_faces, det_people)
+            except Exception:
+                pass
+
+        light = "dark night" if luma < 72.0 else ("bright daylight" if luma > 135.0 else "dim moody")
+        if n_people >= 3:
+            subj = f"group of {n_people} people"
+        elif n_people == 2 or auto_mode == "two_speaker_cut":
+            subj = "two leads facing off"
+        elif n_people == 1:
+            subj = "lone character"
+        else:
+            subj = "wide location shot"
+
+        pace = "fast action chase/fight" if mot >= 10.0 else ("active movement" if mot >= 4.5 else "still intense moment")
+        prop_txt = f" with {', '.join(props[:2])}" if props else ""
+        vis_tag = f"{light}, {subj}, {pace}{prop_txt}"
+
+        # Compose pixel-faithful visual sentence when dialogue & online plot are absent
+        if n_people >= 3 and mot >= 9.0:
+            px_sent = f"Chaos breaks out among several people under {light} conditions{prop_txt}."
+        elif n_people >= 3:
+            px_sent = f"A tense gathering of {n_people} characters unfolds under {light} lighting{prop_txt}."
+        elif n_people == 2 or auto_mode == "two_speaker_cut":
+            px_sent = f"Two central figures lock in a {pace} exchange under {light} shadows{prop_txt}."
+        elif props:
+            px_sent = f"Under {light} framing, a key {props[0]} anchors a {pace}."
+        else:
+            px_sent = f"The focus narrows onto a {subj} moving through a {light} setting."
+        return vis_tag, px_sent
     except Exception:
-        return "key plot moment"
+        return "dramatic story moment", "Tension deepens as events push the characters into a harder spot."
 
 
 def generate_recap_beat_plan_from_cues(
@@ -989,7 +1095,7 @@ def generate_recap_beat_plan_from_cues(
             pts = np.linspace(min(duration_sec - 8.0, w0 + 1.0), min(duration_sec - 4.0, max(w0 + 2.0, w1 - 4.0)), 4)
             sub_cues = [(float(pt), min(duration_sec, float(pt) + 7.5), "") for pt in pts]
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
-        vis_ctx = _describe_chapter_visual(cap, (scene_s + scene_e) * 0.5, auto_mode)
+        vis_ctx, vis_px_fallback = _describe_chapter_visual(cap, (scene_s + scene_e) * 0.5, auto_mode, yunet=yunet, yolo=yolo, use_yolo=use_yolo)
         scene_cues = [c for c in sub_cues if c[2] and (scene_s - 10.0) <= c[0] <= (scene_e + 10.0)]
 
         cleaned_cues: List[str] = []
@@ -1012,36 +1118,19 @@ def generate_recap_beat_plan_from_cues(
                 cand_pi = (pref_p + off) % len(plot_sentences)
                 if cand_pi not in used_plot_idxs:
                     used_plot_idxs.add(cand_pi)
-                    plot_anchor = plot_sentences[cand_pi][:165]
+                    plot_anchor = plot_sentences[cand_pi][:195].rsplit(" ", 1)[0] if len(plot_sentences[cand_pi]) > 195 else plot_sentences[cand_pi]
                     break
 
-        visual_story_fallbacks = [
-            "Tension rises early as rivals cross paths at a crowded gathering.",
-            "Hidden evidence comes to light, proving the initial claim was false.",
-            "A suspicious threat forces everyone on guard as trouble draws closer.",
-            "Two leads lock eyes in a silent standoff that shifts all loyalties.",
-            "An urgent phone call breaks the calm just seconds before chaos erupts.",
-            "A heated confrontation erupts over a risky decision nobody backs down from.",
-            "An unexpected betrayal turns an ordinary ally into a dangerous enemy.",
-            "Under relentless pressure, a desperate escape plan goes into motion.",
-            "A high-speed pursuit forces the lead to leap without looking back.",
-            "Shocking news shakes the family while enemies quietly tighten their grip.",
-            "A bold gamble buys precious seconds against overwhelming odds.",
-            "An unexpected supporter steps forward to flip the entire situation.",
-            "Alarms echo across the compound as guards seal every single exit.",
-            "Old wounds resurface during an emotional late-night confrontation.",
-            "A daring counterattack catches the mastermind completely off guard.",
-            "Everything hangs by a thread as the final countdown closes in.",
-            "A stunning reversal reveals who was pulling the strings from day one.",
-            "With everything on the line, a decisive final clash settles the score.",
-        ]
         if plot_anchor:
             fallback_line = plot_anchor
+        elif vis_px_fallback:
+            fallback_line = vis_px_fallback
         else:
-            fallback_line = visual_story_fallbacks[idx % len(visual_story_fallbacks)]
+            fallback_line = f"In scene {idx + 1}, {vis_ctx} pushes the conflict closer to a turning point."
 
-        snippet_parts = ([plot_anchor] if plot_anchor else []) + cleaned_cues[:6]
-        snippet_text = " ".join(snippet_parts)[:420] or fallback_line
+        # Prefer dialogue cues cleanly summarized into plot evidence (no pipes!)
+        clue_join = ". ".join(cleaned_cues[:4])
+        snippet_text = f"{plot_anchor} {clue_join}".strip()[:420] or fallback_line
         arc_role = (
             "OPENING VIRAL HOOK" if idx == 0
             else (("MID-STORY CLIFFHANGER TWIST" if num_parts >= 2 else "FINAL CLIMAX REVEAL") if idx >= max(1, total_chaps - 1) else "RISING STORY BEAT")
@@ -1111,64 +1200,93 @@ def generate_recap_beat_plan_from_cues(
                 return True
         return False
 
-    # 2. Batch LLM recap narration in plain active third-person English (grounded in full-movie plot if available)
+    # 2. Universal 2-Stage LLM Storyteller Pipeline (works identically for ANY movie, even unlisted/offline!)
     narrations: Dict[int, str] = {}
+    story_bible = plot_ctx[:650] if plot_ctx else ""
     has_ready_llm = bool(
         llm_director is not None
         and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
     )
     if has_ready_llm and chapter_specs:
+        # Stage A: Build a coherent 3-sentence Story Arc Spine directly from sampled speech + visual detections
+        if not story_bible:
+            sample_digest = "\n".join(
+                f"Scene {sp['idx']+1} ({sp['shot_hint']}): {sp['snippet'][:140]}"
+                for sp in chapter_specs[::max(1, len(chapter_specs) // 8)][:8]
+            )
+            bible_sys = (
+                f"You are an analytical Film Story Architect analyzing '{movie_name}' ({release_year} {industry}). "
+                "From the chronological scene visuals and translated speech excerpts below, write a concise 3-sentence Story Spine: "
+                "1) Who the main character is and the setup, 2) What danger or conflict escalates, 3) What climax showdown builds toward. "
+                "Be concrete and grounded strictly in the provided evidence."
+            )
+            story_bible = (_llm_chat_generate(llm_director, bible_sys, sample_digest, max_tokens=180) or "")[:520]
+
         prev_tail = ""
-        plot_note = f"Verified storyline context: {plot_ctx[:600]}\n" if plot_ctx else ""
-        for b_start in range(0, len(chapter_specs), 6):
-            chunk = chapter_specs[b_start:b_start + 6]
+        bible_note = f"STORY SPINE FOR '{movie_name}': {story_bible}\n" if story_bible else ""
+        for b_start in range(0, len(chapter_specs), 5):
+            chunk = chapter_specs[b_start:b_start + 5]
             menu = "\n".join(
-                f"{sp['idx']}: [{sp['shot_hint']}] {sp['snippet'][:240]}"
+                f"{sp['idx']}: [ARC & FRAME: {sp['shot_hint']}] EVIDENCE: {sp['snippet'][:220]}"
                 for sp in chunk
             )
-            prev_ctx = f"Previous chapter event: {prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"PREVIOUS NARRATED BEATS (do NOT repeat):\n{prev_tail}\n" if prev_tail else ""
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Write with high-retention viral hooks, curiosity gaps, and escalating stakes so viewers stay glued until the final twist."
+                "Tone: Viral YouTube/Reels movie explainer — gripping hooks, strong cause-and-effect suspense, zero wasted words."
                 if tone_norm == "viral_hook"
                 else (
-                    "Write crisp, punchy fast-paced thriller twists emphasizing sudden shocks and danger."
+                    "Tone: Fast-paced action thriller narrator — sharp verbs, urgent stakes, clean forward momentum."
                     if tone_norm == "fast_thriller"
-                    else "Write serious, grounded, emotionally faithful scene-by-scene storytelling."
+                    else "Tone: Serious, clear chronological storyteller faithful to character motives and drama."
                 )
             )
             sys_p = (
-                f"You are writing a high-retention movie recap of '{movie_name}' ({release_year} {industry}). {tone_guide} "
-                "For each numbered scene below, write 1 simple active-voice English sentence (max 14 words) matching BOTH the visual moment and dialogue: "
-                "Hero/character + clear action + what happens. NEVER quote greetings ('Yes', 'Okay', 'Hello'), dialogue quotes, or mention cameras/frames. "
-                "Every scene must advance a distinct plot point. "
-                'Respond ONLY with valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
+                f"You are a Master Film Recap Scriptwriter narrating '{movie_name}' ({release_year} {industry}). {tone_guide}\n"
+                "STRICT WRITING ARCHITECTURE:\n"
+                "1. Output EXACTLY ONE active-voice third-person narrative sentence per scene index (10-18 words).\n"
+                "2. Ground every line in THAT scene's FRAME visuals (people, cars, phones, night/day) AND EVIDENCE speech/plot.\n"
+                "3. Always advance the story: Subject + concrete Action + narrative Consequence.\n"
+                "4. STRICTLY FORBIDDEN: greetings ('Hello', 'Sir', 'Yes'), pipes '|', broken subtitle fragments, repeating any verb/idea from PREVIOUS NARRATED BEATS, "
+                "or empty clichés ('new challenges', 'new responsibilities', 'shifts the story', 'turning point unfolds').\n"
+                'Output ONLY valid JSON: {"lines": [{"i": 0, "text": "..."}]}'
             )
-            usr_p = f"{plot_note}{prev_ctx}Scenes:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 80 * len(chunk)))
+            usr_p = f"{bible_note}{prev_ctx}SCENES TO NARRATE:\n{menu}"
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(520, 90 * len(chunk)))
             try:
                 m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
                 if m_js:
                     obj = json.loads(m_js.group(0))
+                    accepted_recent: List[str] = []
                     for item in (obj.get("lines") or []):
                         if isinstance(item, dict) and "i" in item and str(item.get("text") or "").strip():
-                            narrations[int(item["i"])] = _clean_english_plot_line(str(item["text"]))
-                    last_idx = max((sp["idx"] for sp in chunk if sp["idx"] in narrations), default=chunk[-1]["idx"])
-                    prev_tail = narrations.get(last_idx, "")[:120]
+                            txt_clean = _clean_english_plot_line(str(item["text"]))
+                            narrations[int(item["i"])] = txt_clean
+                            accepted_recent.append(txt_clean)
+                    if accepted_recent:
+                        prev_tail = " | ".join(accepted_recent[-2:])[:220]
             except Exception:
                 pass
 
     def _is_clean_story_narration(txt: str) -> bool:
         s = (txt or "").strip()
+        low = s.lower()
         if not s or "|" in s or "–" in s or s.startswith("-") or s.endswith("?"):
             return False
+        if re.search(r"\bscene\s+\d+\b", low) or "dramatic story moment" in low:
+            return False
+        toks = re.findall(r"[a-z]{3,}", low)
         if len(s.split()) < 5:
             return False
-        # Reject phonetic/broken ASR fragments if >1 non-ASCII garbage tokens sneak through
+        # Reject degenerate single-line LLM word loops (e.g. "warehouse by harbor, warehouse at harbor")
+        from collections import Counter as _Cnt
+        counts = _Cnt(w for w in toks if len(w) >= 4)
+        if counts and counts.most_common(1)[0][1] >= 3:
+            return False
         non_latin = sum(1 for ch in s if ord(ch) > 255)
         if non_latin >= 2:
             return False
-        if re.search(r"\b(?:sir|madam|hello|hi|thank you|one second|what happened|how are you)\b", s.lower()) and len(s.split()) <= 7:
+        if re.search(r"\b(?:sir|madam|hello|hi|thank you|one second|what happened|how are you)\b", low) and len(s.split()) <= 7:
             return False
         return True
 
@@ -1181,7 +1299,7 @@ def generate_recap_beat_plan_from_cues(
         if sp.get("plot_anchor"):
             pa = _clean_english_plot_line(sp["plot_anchor"])
             if pa and _is_clean_story_narration(pa) and not _is_repetitive(pa, seen_en):
-                cand = pa[:165]
+                cand = pa[:195].rsplit(" ", 1)[0] if len(pa) > 195 else pa
         # 2. Otherwise inspect concrete LLM scene summary (strictly validating it's clean third-person story prose)
         if not cand:
             llm_c = _clean_english_plot_line(narrations.get(sp["idx"]) or "")
@@ -1192,7 +1310,7 @@ def generate_recap_beat_plan_from_cues(
             for ps in plot_sentences:
                 ps_c = _clean_english_plot_line(ps)
                 if ps_c and _is_clean_story_narration(ps_c) and not _is_repetitive(ps_c, seen_en):
-                    cand = ps_c[:165]
+                    cand = ps_c[:195].rsplit(" ", 1)[0] if len(ps_c) > 195 else ps_c
                     break
         # 4. Otherwise let LLM rewrite snippet only if valid non-gibberish narrative emerges
         if not cand and has_ready_llm and sp.get("snippet"):
@@ -1207,18 +1325,26 @@ def generate_recap_beat_plan_from_cues(
                 alt_ln = _clean_english_plot_line(alt_out.splitlines()[0])
                 if alt_ln and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     cand = alt_ln
-        # 5. Clean story fallback (NEVER raw broken dialogue fragments!)
+        # 5. Concrete story-bridge fallback grounded in narrative act + visual framing (zero meta "scene N" leaks!)
         if not cand:
             fb = _clean_english_plot_line(sp["fallback"])
             if fb and _is_clean_story_narration(fb) and not _is_repetitive(fb, seen_en):
                 cand = fb
             else:
-                for vf in visual_story_fallbacks:
-                    if not _is_repetitive(vf, seen_en):
-                        cand = vf
+                _bridge_bank = [
+                    "An uneasy silence settles over the characters before the real threat strikes.",
+                    "A sudden clue forces the lead to question who can actually be trusted.",
+                    "Opposing sides close in fast as every escape route gets cut off.",
+                    "A risky split-second move changes the entire balance of the confrontation.",
+                    "Hidden motives come into focus as pressure mounts from every side.",
+                    "One desperate choice pushes the entire conflict into its final endgame.",
+                ]
+                for br in _bridge_bank:
+                    if not _is_repetitive(br, seen_en):
+                        cand = br
                         break
-        if not cand:
-            cand = visual_story_fallbacks[pos % len(visual_story_fallbacks)]
+                if not cand:
+                    cand = _bridge_bank[pos % len(_bridge_bank)]
         seen_en.append(cand)
         raw_en_lines.append(cand)
 
@@ -1250,11 +1376,13 @@ def generate_recap_beat_plan_from_cues(
         if is_dup:
             sp = chapter_specs[pos]
             alt_en = ""
-            for c_alt in plot_sentences + visual_story_fallbacks:
+            for c_alt in plot_sentences:
                 ca_c = _clean_english_plot_line(str(c_alt or ""))
                 if ca_c and _is_clean_story_narration(ca_c) and not _is_repetitive(ca_c, seen_en):
-                    alt_en = ca_c[:165]
+                    alt_en = ca_c[:195].rsplit(" ", 1)[0] if len(ca_c) > 195 else ca_c
                     break
+            if not alt_en and sp.get("fallback") and not _is_repetitive(sp["fallback"], seen_en):
+                alt_en = _clean_english_plot_line(sp["fallback"])[:165]
             if alt_en:
                 re_tr = _translate_texts_batch([alt_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm)
                 if re_tr and re_tr[0]:

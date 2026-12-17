@@ -89,6 +89,7 @@ class AudioTranscriber:
         if not language:
             return None
         val = str(language).strip().lower()
+        # Auto-detect language cleanly across regional scripts
         mapping = {
             "auto": None,
             "all": None,
@@ -107,6 +108,10 @@ class AudioTranscriber:
             "tam": "ta",
             "tamil": "ta",
             "tanglish": "ta",
+            "ml": "ml",
+            "malayalam": "ml",
+            "kn": "kn",
+            "kannada": "kn",
         }
         return mapping.get(val, val if len(val) == 2 else None)
 
@@ -116,6 +121,7 @@ class AudioTranscriber:
         language: Optional[str] = None,
         fast_scan: bool = False,
         max_duration_sec: Optional[float] = None,
+        task: str = "transcribe",
     ) -> Dict[str, Any]:
         """
         Transcribes speech with sub-second word timestamps in English, Telugu, Hindi, Tamil, or Auto-Detect.
@@ -147,6 +153,7 @@ class AudioTranscriber:
                     "temperature": 0.0,
                     "repetition_penalty": 1.22,
                     "no_repeat_ngram_size": 3,
+                    "task": ("translate" if str(task or "").lower() == "translate" else "transcribe"),
                     "vad_filter": True,
                     "vad_parameters": dict(min_silence_duration_ms=300, threshold=0.35),
                 }
