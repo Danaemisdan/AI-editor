@@ -526,9 +526,12 @@ def get_template_studio_html() -> str:
                 </div>
               </div>
               <div id="scriptGenStatusWrap" style="display:none; margin-top:10px;">
-                <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; margin-bottom:4px;">
                   <span id="scriptGenMsg" style="color:var(--muted);">Analyzing movie &amp; writing timed script...</span>
-                  <span id="scriptGenPct" style="font-weight:600;">0%</span>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span id="scriptGenPct" style="font-weight:600;">0%</span>
+                    <button type="button" class="btn btn-sm" id="btnCancelScript" onclick="cancelActiveScriptJob()" style="padding:2px 8px; font-size:10.5px;">Stop</button>
+                  </div>
                 </div>
                 <div class="bar"><div id="scriptGenBar" style="width:0%;"></div></div>
               </div>
@@ -2435,12 +2438,46 @@ def get_template_studio_html() -> str:
       return 'Movie';
     }
 
-    async function generateStep2Script(autoDownloadFmt) {
+    let activeScriptJobId = null;
+    let activeScriptPollTimer = null;
+    let queuedScriptDownload = null;
+
+    async function cancelActiveScriptJob() {
+      const jid = activeScriptJobId;
+      activeScriptJobId = null;
+      queuedScriptDownload = null;
+      if (activeScriptPollTimer) { clearInterval(activeScriptPollTimer); activeScriptPollTimer = null; }
+      const btn = document.getElementById('btnGenerateScript');
+      const msgEl = document.getElementById('scriptGenMsg');
+      if (btn) { btn.disabled = false; btn.textContent = generatedScriptData ? 'Regenerate Script' : 'Generate AI Script'; }
+      if (msgEl) msgEl.textContent = 'Script generation stopped.';
+      if (jid) {
+        try { await fetch('/api/studio/jobs/' + jid + '/cancel', { method: 'POST' }); } catch (_) {}
+      }
+      showToast('Script generation stopped.');
+    }
+
+    async function generateStep2Script(autoDownloadFmt, saveAsDialog) {
       const clips = Array.from(selectedClips);
       const links = _parseInputLinks();
       if (!clips.length && !links.length) {
         showToast('Upload a movie file or paste a video link first.');
         return;
+      }
+      // Single-flight guard: NEVER spawn duplicate concurrent script jobs when Download/Save As is clicked mid-generation!
+      if (activeScriptJobId) {
+        if (autoDownloadFmt) {
+          queuedScriptDownload = { fmt: autoDownloadFmt, saveAs: Boolean(saveAsDialog) };
+          showToast('Script is already generating — download will start once ready...');
+        } else {
+          showToast('Script generation already in progress...');
+        }
+        return;
+      }
+      if (autoDownloadFmt) {
+        queuedScriptDownload = { fmt: autoDownloadFmt, saveAs: Boolean(saveAsDialog) };
+      } else {
+        queuedScriptDownload = null;
       }
       const movieNm = _inferMovieTitle();
       const btn = document.getElementById('btnGenerateScript');
@@ -2479,29 +2516,48 @@ def get_template_studio_html() -> str:
           throw new Error(startData.detail || 'Could not start script generation.');
         }
         const jid = startData.job_id;
-        const pollTimer = setInterval(async () => {
+        activeScriptJobId = jid;
+        if (activeScriptPollTimer) { clearInterval(activeScriptPollTimer); activeScriptPollTimer = null; }
+        let lastShownPct = 5;
+        activeScriptPollTimer = setInterval(async () => {
+          if (activeScriptJobId !== jid) {
+            if (activeScriptPollTimer) { clearInterval(activeScriptPollTimer); activeScriptPollTimer = null; }
+            return;
+          }
           try {
             const jr = await fetch('/api/studio/jobs/' + jid);
             const jd = await jr.json();
             const job = jd.job || jd;
+            if (activeScriptJobId !== jid) return;
+            const rawPct = Number(job.progress_pct || 0);
+            lastShownPct = Math.max(lastShownPct, rawPct);
             if (msgEl) msgEl.textContent = job.current_step || job.status;
-            if (pctEl) pctEl.textContent = (job.progress_pct || 0) + '%';
-            if (barEl) barEl.style.width = (job.progress_pct || 0) + '%';
+            if (pctEl) pctEl.textContent = lastShownPct + '%';
+            if (barEl) barEl.style.width = lastShownPct + '%';
             if (job.status === 'completed' && job.script_result) {
-              clearInterval(pollTimer);
+              clearInterval(activeScriptPollTimer);
+              activeScriptPollTimer = null;
+              activeScriptJobId = null;
               generatedScriptData = job.script_result;
               renderGeneratedScriptUI();
               if (btn) { btn.disabled = false; btn.textContent = 'Regenerate Script'; }
               showToast('Script ready! Download (.txt / .srt), Captions-Only, or Dub Live.');
-              if (autoDownloadFmt) downloadGeneratedScript(autoDownloadFmt);
-            } else if (job.status === 'failed') {
-              clearInterval(pollTimer);
+              const qDl = queuedScriptDownload;
+              queuedScriptDownload = null;
+              if (qDl && qDl.fmt) downloadGeneratedScript(qDl.fmt, qDl.saveAs);
+            } else if (job.status === 'failed' || job.status === 'cancelled') {
+              clearInterval(activeScriptPollTimer);
+              activeScriptPollTimer = null;
+              activeScriptJobId = null;
+              queuedScriptDownload = null;
               if (btn) { btn.disabled = false; btn.textContent = 'Generate AI Script'; }
               showToast(job.error || 'Script generation failed');
             }
           } catch (_) {}
         }, 750);
       } catch (err) {
+        activeScriptJobId = null;
+        queuedScriptDownload = null;
         if (btn) { btn.disabled = false; btn.textContent = 'Generate AI Script'; }
         showToast(err.message || 'Script error');
       }
@@ -2578,8 +2634,7 @@ def get_template_studio_html() -> str:
 
     async function downloadGeneratedScript(fmt, saveAsDialog) {
       if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
-        showToast('Generating script first — download will start once ready...');
-        generateStep2Script(fmt || 'txt');
+        generateStep2Script(fmt || 'txt', Boolean(saveAsDialog));
         return;
       }
       const { fname, outContent } = _buildScriptExportPayload(fmt);

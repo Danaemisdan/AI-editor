@@ -165,8 +165,9 @@ def get_or_create_thumbnail(file_path: str, filename: str) -> Optional[str]:
     thumb_path = os.path.join(THUMBS_DIR, thumb_name)
     if not os.path.exists(thumb_path) and os.path.exists(file_path):
         try:
+            from video_editor.runtime_paths import run_ffmpeg
             cmd = ["ffmpeg", "-y", "-ss", "00:00:01", "-i", file_path, "-vframes", "1", "-vf", "scale=480:-1", thumb_path]
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            run_ffmpeg(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         except Exception:
             return None
     return f"/media/thumb/{thumb_name}" if os.path.exists(thumb_path) else None
@@ -4165,7 +4166,9 @@ async def api_studio_generate_script(req: GenerateScriptRequest, request: Reques
             if _is_cancelled():
                 raise RuntimeError("Script generation cancelled.")
             job["status"] = "running"
-            job["progress_pct"] = max(4, min(98, int(pct)))
+            # Clamp monotonically so parallel/sub-stage callbacks never jump the progress bar backwards
+            prev_p = int(job.get("progress_pct") or 4)
+            job["progress_pct"] = max(prev_p, max(4, min(98, int(pct))))
             job["current_step"] = msg
 
         try:

@@ -13,6 +13,41 @@ import sys
 from typing import Any, Dict, List
 
 
+_NO_CONSOLE_GUARD_INSTALLED = False
+
+
+def install_windows_no_console_guard() -> None:
+    """Guarantees zero flashing cmd/console windows on Windows for ALL child processes (including 3rd-party libs)."""
+    global _NO_CONSOLE_GUARD_INSTALLED
+    if _NO_CONSOLE_GUARD_INSTALLED or not sys.platform.startswith("win"):
+        return
+    _NO_CONSOLE_GUARD_INSTALLED = True
+    try:
+        orig_init = subprocess.Popen.__init__
+        if getattr(orig_init, "_cinecut_no_console", False):
+            return
+
+        def _silent_popen_init(self, *args, **kwargs):
+            flags = int(kwargs.get("creationflags") or 0)
+            # Only inject CREATE_NO_WINDOW if caller didn't explicitly ask for CREATE_NEW_CONSOLE/DETACHED_PROCESS
+            if not (flags & (0x00000010 | 0x00000008)):
+                kwargs["creationflags"] = flags | 0x08000000
+            if kwargs.get("startupinfo") is None:
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0
+                kwargs["startupinfo"] = si
+            return orig_init(self, *args, **kwargs)
+
+        _silent_popen_init._cinecut_no_console = True
+        subprocess.Popen.__init__ = _silent_popen_init
+    except Exception:
+        pass
+
+
+install_windows_no_console_guard()
+
+
 def _ensure_bin_dir(root_dir: str = "") -> str:
     base = os.path.abspath(root_dir or os.getcwd())
     cand = os.path.join(base, "assets", "bin")

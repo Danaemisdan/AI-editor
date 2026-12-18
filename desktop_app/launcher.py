@@ -65,6 +65,34 @@ def _redirect_early_streams() -> None:
 _redirect_early_streams()
 
 
+def _install_win_no_console_guard() -> None:
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        orig_init = subprocess.Popen.__init__
+        if getattr(orig_init, "_cinecut_no_console", False):
+            return
+
+        def _silent_popen_init(self, *args, **kwargs):
+            flags = int(kwargs.get("creationflags") or 0)
+            if not (flags & (0x00000010 | 0x00000008)):
+                kwargs["creationflags"] = flags | 0x08000000
+            if kwargs.get("startupinfo") is None:
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0
+                kwargs["startupinfo"] = si
+            return orig_init(self, *args, **kwargs)
+
+        _silent_popen_init._cinecut_no_console = True
+        subprocess.Popen.__init__ = _silent_popen_init
+    except Exception:
+        pass
+
+
+_install_win_no_console_guard()
+
+
 def _dir_is_writable(path: str) -> bool:
     try:
         probe = os.path.join(path, ".cc_wtest")

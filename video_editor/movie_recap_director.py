@@ -39,6 +39,7 @@ from video_editor.subtitle_generator import SubtitleGenerator
 logger = logging.getLogger(__name__)
 
 _EASYOCR_READER = None
+_EASYOCR_LOCK = __import__("threading").Lock()
 
 
 def _get_ocr_reader():
@@ -128,8 +129,10 @@ def extract_subtitles_from_movie(
             vid_dur = _ffprobe_duration(video_path)
             cues: List[Tuple[float, float, str]] = []
             if vid_dur > 240.0:
-                # Sample 32 evenly spaced 12s windows across 1.5%-93% so long movies get dense chronological speech translation
-                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.015), max(20.0, vid_dur * 0.93 - 13.0), 32))
+                # Sample evenly spaced 9s dialogue windows across 2%-92% (14 on low-spec CPU, 20 on standard)
+                hw_p = HardwareOptimizer.get_hardware_profile()
+                n_slices = 14 if str(hw_p.get("hardware_tier")) in ("ultra_low_spec", "low_spec") else 20
+                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.92 - 10.0), n_slices))
                 tmp_slice_dir = os.path.join(os.path.dirname(os.path.abspath(out_srt_path)), "asr_slices")
                 os.makedirs(tmp_slice_dir, exist_ok=True)
                 _halluc_re = re.compile(
@@ -143,7 +146,7 @@ def extract_subtitles_from_movie(
                     run_ffmpeg(
                         [
                             "ffmpeg", "-y", "-ss", f"{float(s_t):.2f}", "-i", video_path,
-                            "-t", "12.0", "-vn", "-ac", "1", "-ar", "16000",
+                            "-t", "9.0", "-vn", "-ac", "1", "-ar", "16000",
                             "-af", "highpass=f=80,lowpass=f=7500,volume=1.35",
                             "-c:a", "pcm_s16le", slice_wav,
                         ],
@@ -172,7 +175,7 @@ def extract_subtitles_from_movie(
                 total_sl = max(1, len(sample_starts))
                 for i_sl, st_sl in enumerate(sample_starts):
                     if progress_cb:
-                        progress_cb(13 + int((i_sl / total_sl) * 20), f"Listening & translating dialogue window {i_sl + 1}/{total_sl}...")
+                        progress_cb(13 + int((i_sl / total_sl) * 26), f"Listening & translating dialogue window {i_sl + 1}/{total_sl}...")
                     for item in _asr_one_slice((i_sl, float(st_sl))):
                         sig = re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", item[2].lower())[:48]
                         if sig and sig not in seen_slice_keys:
@@ -250,10 +253,11 @@ def find_movie_title_card_ocr(
     movie_name: str,
     duration_sec: float,
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    quick_opening_only: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Runs EasyOCR across opening & closing credit windows of a full movie to locate
-    exact timestamps where the big standalone movie title card appears on screen.
+    Runs thread-safe EasyOCR across opening (and optional closing) credit windows to locate
+    standalone movie title cards without stalling low-spec CPUs.
     """
     target_clean = re.sub(r"[^a-z0-9]", "", (movie_name or "").lower())
     if not target_clean:
@@ -271,15 +275,16 @@ def find_movie_title_card_ocr(
         return None
 
     hw = HardwareOptimizer.get_hardware_profile()
-    ocr_step = float(hw.get("ocr_step_sec") or 3.5)
-    ocr_cap = int(hw.get("ocr_max_samples") or 36)
+    ocr_step = max(5.0, float(hw.get("ocr_step_sec") or 4.0))
+    ocr_cap = 9 if quick_opening_only else min(16, int(hw.get("ocr_max_samples") or 16))
+    pct_base = 42 if quick_opening_only else 6
 
     ignore_tokens = {"neon", "westworld", "plus", "entertainment", "forged", "films", "presents", "directed"}
-    win_opening = list(np.arange(10.0, min(210.0, duration_sec * 0.08), ocr_step))
+    win_opening = list(np.arange(12.0, min(185.0, duration_sec * 0.06), ocr_step))
     win_closing = []
-    if duration_sec > 600.0:
-        c_start = max(240.0, duration_sec - 340.0)
-        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 120.0), ocr_step + 0.5))
+    if duration_sec > 600.0 and not quick_opening_only:
+        c_start = max(240.0, duration_sec - 280.0)
+        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 140.0), ocr_step + 2.0))
 
     sample_times = win_opening + win_closing
     if len(sample_times) > ocr_cap:
@@ -288,17 +293,21 @@ def find_movie_title_card_ocr(
 
     def _resize_ocr(fr: np.ndarray) -> np.ndarray:
         fh, fw = fr.shape[:2]
-        if fw > 480:
-            sc = 480.0 / float(fw)
-            return cv2.resize(fr, (480, max(90, int(fh * sc))), interpolation=cv2.INTER_AREA)
+        if fw > 400:
+            sc = 400.0 / float(fw)
+            return cv2.resize(fr, (400, max(80, int(fh * sc))), interpolation=cv2.INTER_AREA)
         return fr
 
     best_hit: Optional[Dict[str, Any]] = None
     best_score = -1.0
+    t_ocr_start = time.time()
+    max_ocr_wall_sec = 14.0 if quick_opening_only else 24.0
 
     for idx, ts in enumerate(sample_times):
-        if progress_cb and idx % 6 == 0:
-            progress_cb(min(18, 4 + int((idx / max(1, len(sample_times))) * 14)), f"OCR scanning title screen at {int(ts)}s...")
+        if time.time() - t_ocr_start > max_ocr_wall_sec:
+            break
+        if progress_cb:
+            progress_cb(min(pct_base + 14, pct_base + int((idx / max(1, len(sample_times))) * 14)), f"OCR scanning title screen ({idx + 1}/{len(sample_times)}) at {int(ts)}s...")
         cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
         ret, frame = cap.read()
         if not ret or frame is None or is_ad_or_bumper_frame(frame):
@@ -306,7 +315,8 @@ def find_movie_title_card_ocr(
 
         ocr_frame = _resize_ocr(frame)
         oh, ow = ocr_frame.shape[:2]
-        res = reader.readtext(ocr_frame, detail=1)
+        with _EASYOCR_LOCK:
+            res = reader.readtext(ocr_frame, detail=1)
         if not res:
             continue
         texts = [r[1].strip() for r in res if r[1].strip()]
@@ -349,7 +359,8 @@ def find_movie_title_card_ocr(
             ret, fr = cap.read()
             if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
+            with _EASYOCR_LOCK:
+                texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
             jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
             if target_clean in jc:
                 t_start = probe
@@ -364,7 +375,8 @@ def find_movie_title_card_ocr(
             ret, fr = cap.read()
             if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
+            with _EASYOCR_LOCK:
+                texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
             jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
             if target_clean in jc:
                 t_end = probe + 0.5
@@ -1853,8 +1865,8 @@ def generate_recap_script_only(
     title_hit = None
     if enable_title_ocr:
         if progress_cb:
-            progress_cb(35, f"Scanning video frames for '{movie_name}' title screen...")
-        title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb)
+            progress_cb(41, f"Scanning opening frames for '{movie_name}' title screen...")
+        title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb, quick_opening_only=True)
     if progress_cb:
         progress_cb(60, "Scanning scene keyframes with CineCut Lite AI...")
     beats = generate_recap_beat_plan_from_cues(

@@ -67,7 +67,8 @@ class AudioTranscriber:
             "-c:a", "pcm_s16le",
             output_wav
         ])
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from video_editor.runtime_paths import run_ffmpeg
+        res = run_ffmpeg(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if res.returncode != 0 or not os.path.exists(output_wav) or os.path.getsize(output_wav) == 0:
             # Fallback to direct extraction if audio filter fails
             cmd_fallback = [
@@ -81,7 +82,7 @@ class AudioTranscriber:
                 "-c:a", "pcm_s16le",
                 output_wav
             ])
-            subprocess.run(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            run_ffmpeg(cmd_fallback, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         return output_wav
 
     @staticmethod
