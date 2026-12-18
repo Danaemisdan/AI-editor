@@ -24,8 +24,8 @@ _VLM_LOCK = threading.Lock()
 _VLM_CACHE: dict[str, Any] = {"proc": None, "model": None, "failed": False}
 
 _SCENE_PROMPT = (
-    "Strictly list ONLY the visible people, their pose/expression, key objects, "
-    "and physical setting in 1 short plain sentence. Never guess a title or movie name."
+    "Describe what the people are doing, key objects, and physical setting in one clear active sentence. "
+    "Never mention a movie title."
 )
 
 
@@ -42,13 +42,15 @@ def resolve_scene_vision_dir() -> str:
     return _LOCAL_MODEL_DIR
 
 
-def ensure_scene_vision_downloaded() -> Optional[str]:
+def ensure_scene_vision_downloaded(progress_cb: Optional[Any] = None) -> Optional[str]:
     """Ensures `SmolVLM-256M-Instruct` is cached locally; returns directory path or None if offline."""
     target_dir = resolve_scene_vision_dir()
     if os.path.isfile(os.path.join(target_dir, "config.json")) and os.path.isfile(os.path.join(target_dir, "model.safetensors")):
         return target_dir
     try:
         from huggingface_hub import snapshot_download
+        if progress_cb:
+            progress_cb(68, "Downloading Scene Vision AI model (first run only)...")
         os.makedirs(target_dir, exist_ok=True)
         snapshot_download(
             repo_id=SMOLVLM_REPO_ID,
@@ -62,19 +64,59 @@ def ensure_scene_vision_downloaded() -> Optional[str]:
     return None
 
 
-def _get_vlm() -> Tuple[Optional[Any], Optional[Any]]:
+def _ensure_transformers_available(progress_cb: Optional[Any] = None) -> bool:
+    """Self-heals missing transformers/huggingface_hub on OTA-updated desktop installs."""
+    try:
+        import transformers  # noqa: F401
+        import huggingface_hub  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    try:
+        import subprocess
+        import sys
+        py_bin = sys.executable
+        if sys.platform.startswith("win") and os.path.basename(py_bin).lower().startswith("cinecut"):
+            cand = os.path.join(os.path.dirname(py_bin), "_internal", "python_embed", "python.exe")
+            if os.path.isfile(cand):
+                py_bin = cand
+        if progress_cb:
+            progress_cb(64, "Installing Scene Vision dependencies (one-time OTA setup)...")
+        kw = {"capture_output": True, "text": True, "check": False}
+        if sys.platform.startswith("win"):
+            kw["creationflags"] = 0x08000000
+        chk_pip = subprocess.run([py_bin, "-m", "pip", "--version"], **kw)
+        if chk_pip.returncode != 0:
+            subprocess.run([py_bin, "-m", "ensurepip", "--upgrade"], **kw)
+        res = subprocess.run(
+            [py_bin, "-m", "pip", "install", "--no-cache-dir", "transformers>=4.46.0", "huggingface_hub>=0.25.0"],
+            timeout=180,
+            **kw,
+        )
+        if res.returncode == 0:
+            import importlib
+            importlib.invalidate_caches()
+            import transformers  # noqa: F401
+            return True
+    except Exception as exc:
+        logger.warning("Could not auto-install transformers (%s)", exc)
+    return False
+
+
+def _get_vlm(progress_cb: Optional[Any] = None) -> Tuple[Optional[Any], Optional[Any]]:
     with _VLM_LOCK:
         if _VLM_CACHE["model"] is not None and _VLM_CACHE["proc"] is not None:
             return _VLM_CACHE["proc"], _VLM_CACHE["model"]
         if _VLM_CACHE["failed"]:
             return None, None
         try:
+            _ensure_transformers_available(progress_cb=progress_cb)
             import torch
             from transformers import AutoModelForImageTextToText, AutoProcessor
 
             model_src = resolve_scene_vision_dir()
             if not os.path.isfile(os.path.join(model_src, "model.safetensors")):
-                dl = ensure_scene_vision_downloaded()
+                dl = ensure_scene_vision_downloaded(progress_cb=progress_cb)
                 model_src = dl if dl else SMOLVLM_REPO_ID
 
             proc = AutoProcessor.from_pretrained(model_src)
@@ -105,7 +147,7 @@ def _clean_vlm_caption(raw: str) -> str:
     # Reject accidental movie/song title hallucinations if any slip through
     if re.search(r"\b(?:titled|movie titled|film titled|album|soundtrack)\b", txt.lower()):
         return ""
-    if len(txt.split()) < 3:
+    if len(txt.split()) < 2:
         return ""
     return txt[0].upper() + txt[1:]
 
@@ -133,7 +175,11 @@ def extract_clean_chapter_frame(
     return None
 
 
-def describe_keyframes_batch(images: List[Optional[Image.Image]], batch_size: int = 6) -> List[str]:
+def describe_keyframes_batch(
+    images: List[Optional[Image.Image]],
+    batch_size: int = 6,
+    progress_cb: Optional[Any] = None,
+) -> List[str]:
     """
     Runs batched SmolVLM inference across chapter keyframes (`~0.5s/frame` on CPU),
     returning concise visual action descriptions aligned 1-to-1 with `images`.
@@ -143,7 +189,7 @@ def describe_keyframes_batch(images: List[Optional[Image.Image]], batch_size: in
     if not valid_pairs:
         return results
 
-    proc, model = _get_vlm()
+    proc, model = _get_vlm(progress_cb=progress_cb)
     if proc is None or model is None:
         return results
 
@@ -153,7 +199,8 @@ def describe_keyframes_batch(images: List[Optional[Image.Image]], batch_size: in
         [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": _SCENE_PROMPT}]}],
         add_generation_prompt=True,
     )
-    for b_s in range(0, len(valid_pairs), max(1, int(batch_size))):
+    total_pairs = len(valid_pairs)
+    for b_s in range(0, total_pairs, max(1, int(batch_size))):
         chunk = valid_pairs[b_s:b_s + batch_size]
         imgs_b = [[im] for _, im in chunk]
         texts_b = [prompt_txt] * len(chunk)
@@ -161,11 +208,14 @@ def describe_keyframes_batch(images: List[Optional[Image.Image]], batch_size: in
             with _VLM_LOCK:
                 inputs = proc(text=texts_b, images=imgs_b, padding=True, return_tensors="pt").to("cpu")
                 with torch.no_grad():
-                    out_ids = model.generate(**inputs, max_new_tokens=30, do_sample=False)
+                    out_ids = model.generate(**inputs, max_new_tokens=36, do_sample=False)
                 in_len = int(inputs["input_ids"].shape[1])
                 for row_i, (orig_idx, _) in enumerate(chunk):
                     dec = proc.decode(out_ids[row_i][in_len:], skip_special_tokens=True)
                     results[orig_idx] = _clean_vlm_caption(dec)
         except Exception as exc:
             logger.debug("SmolVLM batch skipped (%s)", exc)
+        if progress_cb:
+            done_n = min(total_pairs, b_s + len(chunk))
+            progress_cb(72 + int((done_n / max(1, total_pairs)) * 14), f"Scene Vision reading keyframes {done_n}/{total_pairs}...")
     return results

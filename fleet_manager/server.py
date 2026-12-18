@@ -2646,53 +2646,50 @@ def _evaluate_studio_license(fp_req: str = "") -> Dict[str, Any]:
         return {"licensed": False}
 
     remote = _resolve_remote_license_server()
-    if remote:
-        import urllib.request
-        import urllib.error
-        try:
-            payload = json.dumps({"license_key": lic_key, "fingerprint": effective_fp}).encode("utf-8")
-            req_r = urllib.request.Request(
-                f"{remote}/api/license/check-status",
-                data=payload,
-                headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
-            )
-            with urllib.request.urlopen(req_r, timeout=3.5) as resp:
-                st = json.loads(resp.read().decode("utf-8"))
-            if st.get("revoked") or st.get("device_blocked") or st.get("active") is False:
-                reason = st.get("reason") or "License revoked or blocked by administrator."
-                data["revoked"] = True
-                data["revoked_reason"] = reason
-                save_buyer_license_record(data, fingerprint=effective_fp)
-                return {"licensed": False, "revoked": True, "reason": reason}
-            defs = st.get("unlocked_template_defs") or []
-            if defs:
-                seal_unlocked_templates_for_buyer(defs, lic_key, effective_fp)
-            elif st.get("unlocked_templates"):
-                from .admin_licensing import _sync_unlocked_templates_into_studio
-                _sync_unlocked_templates_into_studio(st["unlocked_templates"], license_key=lic_key, fingerprint=effective_fp)
-        except urllib.error.HTTPError as he:
-            if he.code in (401, 403):
-                reason = "License revoked or device blocked by administrator."
-                data["revoked"] = True
-                data["revoked_reason"] = reason
-                save_buyer_license_record(data, fingerprint=effective_fp)
-                return {"licensed": False, "revoked": True, "reason": reason}
-            data["offline_grace"] = True
-        except Exception:
-            data["offline_grace"] = True
-    else:
-        try:
-            from .admin_licensing import check_license_revocation_status
-            st = check_license_revocation_status(lic_key, effective_fp)
-            if not st.get("active", True):
-                reason = st.get("reason") or "License revoked by administrator."
-                data["revoked"] = True
-                data["revoked_reason"] = reason
-                save_buyer_license_record(data, fingerprint=effective_fp)
-                return {"licensed": False, "revoked": True, "reason": reason}
-        except Exception:
-            data["offline_grace"] = True
+    def _bg_sync_license_state() -> None:
+        if remote:
+            import urllib.request
+            import urllib.error
+            try:
+                payload = json.dumps({"license_key": lic_key, "fingerprint": effective_fp}).encode("utf-8")
+                req_r = urllib.request.Request(
+                    f"{remote}/api/license/check-status",
+                    data=payload,
+                    headers={"Content-Type": "application/json", "User-Agent": "CineCut-Desktop/1.0", "Accept": "application/json"},
+                )
+                with urllib.request.urlopen(req_r, timeout=3.5) as resp:
+                    st = json.loads(resp.read().decode("utf-8"))
+                if st.get("revoked") or st.get("device_blocked") or st.get("active") is False:
+                    reason = st.get("reason") or "License revoked or blocked by administrator."
+                    data["revoked"] = True
+                    data["revoked_reason"] = reason
+                    save_buyer_license_record(data, fingerprint=effective_fp)
+                    return
+                defs = st.get("unlocked_template_defs") or []
+                if defs:
+                    seal_unlocked_templates_for_buyer(defs, lic_key, effective_fp)
+                elif st.get("unlocked_templates"):
+                    from .admin_licensing import _sync_unlocked_templates_into_studio
+                    _sync_unlocked_templates_into_studio(st["unlocked_templates"], license_key=lic_key, fingerprint=effective_fp)
+            except urllib.error.HTTPError as he:
+                if he.code in (401, 403):
+                    data["revoked"] = True
+                    data["revoked_reason"] = "License revoked or device blocked by administrator."
+                    save_buyer_license_record(data, fingerprint=effective_fp)
+            except Exception:
+                pass
+        else:
+            try:
+                from .admin_licensing import check_license_revocation_status
+                st = check_license_revocation_status(lic_key, effective_fp)
+                if not st.get("active", True):
+                    data["revoked"] = True
+                    data["revoked_reason"] = st.get("reason") or "License revoked by administrator."
+                    save_buyer_license_record(data, fingerprint=effective_fp)
+            except Exception:
+                pass
 
+    threading.Thread(target=_bg_sync_license_state, daemon=True).start()
     return {"licensed": True, **data}
 
 
@@ -2939,7 +2936,12 @@ async def api_app_restart_update():
 
 
 def _require_studio_access(request: Request) -> None:
-    fp_req = os.environ.get("CINECUT_HW_FINGERPRINT") or request.headers.get("x-device-fingerprint") or ""
+    fp_req = (
+        os.environ.get("CINECUT_HW_FINGERPRINT")
+        or request.headers.get("x-device-fingerprint")
+        or request.query_params.get("fp")
+        or ""
+    )
     st = _evaluate_studio_license(fp_req)
     if not st.get("licensed"):
         raise HTTPException(
@@ -3450,13 +3452,15 @@ def _pick_native_folder_dialog(initial_dir: str) -> str:
         elif sys.platform.startswith("win"):
             ps = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
+                "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}; "
                 "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
                 "$f.Description = 'Choose CineCut Studio Save Folder'; "
                 f"$f.SelectedPath = '{initial_dir.replace(chr(39), chr(39)*2)}'; "
-                "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+                "if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }; "
+                "$owner.Dispose()"
             )
             res = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-Command", ps],
+                ["powershell.exe", "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
                 capture_output=True, text=True, timeout=60, creationflags=0x08000000,
             )
             if res.returncode == 0 and res.stdout.strip():
@@ -3954,6 +3958,29 @@ class DubExportRequest(BaseModel):
     filename: Optional[str] = "CineCut_Live_Dubbing.wav"
 
 
+def _resolve_user_downloads_dir() -> str:
+    """Resolves real OS Downloads folder (handling Windows OneDrive / custom Known Folder redirection cleanly)."""
+    if sys.platform.startswith("win"):
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as k:
+                for val_name in ("{374DE290-123F-4565-9164-39C4925E467B}", "{7D83EE9B-2244-4E70-B1F5-5393042AF1E4}"):
+                    try:
+                        raw_p, _ = winreg.QueryValueEx(k, val_name)
+                        if raw_p:
+                            exp = os.path.expandvars(str(raw_p)).strip()
+                            if exp and os.path.isdir(exp):
+                                return exp
+                    except OSError:
+                        continue
+        except Exception:
+            pass
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
 def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
     try:
         if sys.platform == "darwin":
@@ -3966,13 +3993,25 @@ def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
             ).strip()
             return out
         if sys.platform.startswith("win"):
+            ps_dir = initial_dir.replace("'", "''")
+            ps_name = default_name.replace("'", "''")
+            ext = os.path.splitext(default_name)[1].lstrip(".").lower() or "txt"
             ps = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
+                "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}; "
                 "$d = New-Object System.Windows.Forms.SaveFileDialog; "
-                f"$d.InitialDirectory = '{initial_dir}'; $d.FileName = '{default_name}'; "
-                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"
+                f"$d.InitialDirectory = '{ps_dir}'; $d.FileName = '{ps_name}'; "
+                f"$d.Filter = '{ext.upper()} Files (*.{ext})|*.{ext}|All Files (*.*)|*.*'; "
+                "$d.AddExtension = $true; "
+                "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }; "
+                "$owner.Dispose()"
             )
-            out = subprocess.check_output(["powershell", "-NoProfile", "-Command", ps], text=True, stderr=subprocess.DEVNULL).strip()
+            out = subprocess.check_output(
+                ["powershell.exe", "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                creationflags=0x08000000,
+            ).strip()
             return out
     except Exception:
         pass
@@ -3982,15 +4021,15 @@ def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
 @app.post("/api/studio/script/export")
 async def api_studio_export_script(req: ScriptExportRequest, request: Request):
     _require_studio_access(request)
-    from fastapi.responses import JSONResponse
+    from .template_studio import get_export_dir
     raw_txt = str(req.content or "")
     if not raw_txt.strip():
         raise HTTPException(status_code=400, detail="Script content is empty.")
     safe_fn = os.path.basename(str(req.filename or "CineCut_Narration_Script.txt")).replace(" ", "_")
     safe_fn = re.sub(r"[^A-Za-z0-9_.\-]", "_", safe_fn) or "CineCut_Narration_Script.txt"
 
-    downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-    os.makedirs(downloads_dir, exist_ok=True)
+    downloads_dir = _resolve_user_downloads_dir()
+    export_dir = get_export_dir()
     dest_path = os.path.join(downloads_dir, safe_fn)
     if req.save_as:
         picked = await asyncio.to_thread(_pick_native_save_file_dialog, safe_fn, downloads_dir)
@@ -3998,9 +4037,26 @@ async def api_studio_export_script(req: ScriptExportRequest, request: Request):
             return {"status": "cancelled"}
         dest_path = picked
 
-    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
-    with open(dest_path, "w", encoding="utf-8-sig") as fp:
-        fp.write(raw_txt)
+    saved_ok = False
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+        with open(dest_path, "w", encoding="utf-8-sig") as fp:
+            fp.write(raw_txt)
+        saved_ok = True
+    except OSError:
+        dest_path = os.path.join(export_dir, safe_fn)
+        os.makedirs(export_dir, exist_ok=True)
+        with open(dest_path, "w", encoding="utf-8-sig") as fp:
+            fp.write(raw_txt)
+        saved_ok = True
+
+    if saved_ok and not req.save_as and os.path.abspath(os.path.dirname(dest_path)) != os.path.abspath(export_dir):
+        try:
+            os.makedirs(export_dir, exist_ok=True)
+            with open(os.path.join(export_dir, safe_fn), "w", encoding="utf-8-sig") as efp:
+                efp.write(raw_txt)
+        except OSError:
+            pass
 
     os.makedirs(TEMP_DIR, exist_ok=True)
     temp_copy = os.path.join(TEMP_DIR, safe_fn)
@@ -4010,7 +4066,7 @@ async def api_studio_export_script(req: ScriptExportRequest, request: Request):
     return {
         "status": "success",
         "filename": safe_fn,
-        "saved_path": dest_path,
+        "saved_path": os.path.abspath(dest_path),
         "download_url": f"/api/studio/script/download/{urllib.parse.quote(safe_fn)}",
     }
 
@@ -4019,10 +4075,13 @@ async def api_studio_export_script(req: ScriptExportRequest, request: Request):
 async def api_studio_download_script_file(filename: str, request: Request):
     _require_studio_access(request)
     from fastapi.responses import FileResponse
+    from .template_studio import get_export_dir
     safe_fn = os.path.basename(filename or "")
     cand = os.path.join(TEMP_DIR, safe_fn)
     if not os.path.isfile(cand):
-        cand = os.path.join(os.path.expanduser("~"), "Downloads", safe_fn)
+        cand = os.path.join(_resolve_user_downloads_dir(), safe_fn)
+    if not os.path.isfile(cand):
+        cand = os.path.join(get_export_dir(), safe_fn)
     if not safe_fn or not os.path.isfile(cand):
         raise HTTPException(status_code=404, detail="Exported script file not found")
     return FileResponse(
@@ -4046,7 +4105,7 @@ async def api_studio_export_dub_audio(req: DubExportRequest, request: Request):
     if not os.path.isfile(src):
         raise HTTPException(status_code=404, detail="Merged dubbing file not found.")
     safe_fn = re.sub(r"[^A-Za-z0-9_.\-]", "_", os.path.basename(req.filename or "CineCut_Live_Dubbing.wav")) or "CineCut_Live_Dubbing.wav"
-    downloads_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+    downloads_dir = _resolve_user_downloads_dir()
     os.makedirs(downloads_dir, exist_ok=True)
     dest_path = os.path.join(downloads_dir, safe_fn)
     shutil.copy2(src, dest_path)

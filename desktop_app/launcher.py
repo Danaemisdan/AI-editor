@@ -217,28 +217,7 @@ def _prepare_writable_workspace() -> str:
 
     bundle_res = _find_bundle_resources(ud)
 
-    # Keep assets/, styles/, and public/ as REAL writable directories (never NTFS junctions) so os.makedirs NEVER hits WinError 183
-    ud_assets = os.path.join(ud, "assets")
-    if _is_reparse_or_symlink(ud_assets):
-        _remove_reparse_or_link(ud_assets)
-    os.makedirs(ud_assets, exist_ok=True)
-    for wr_sub in ("music", "trolls", "sounds", "watermarks", "fonts", "icons"):
-        wr_dst = os.path.join(ud_assets, wr_sub)
-        src_sub = os.path.join(bundle_res, "assets", wr_sub) if bundle_res else ""
-        _copy_dir_tree_safe(src_sub, wr_dst)
-
-    if bundle_res:
-        _link_or_copy_dir(os.path.join(bundle_res, "assets", "models"), os.path.join(ud_assets, "models"), copy_fallback=False)
-        for dir_name in ("public", "styles"):
-            _copy_dir_tree_safe(os.path.join(bundle_res, dir_name), os.path.join(ud, dir_name))
-    else:
-        for dir_name in ("public", "styles"):
-            _copy_dir_tree_safe("", os.path.join(ud, dir_name))
-
-    if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
-        return ud
-
-    # Seed runtime files into writable dir on first run, OR refresh when installer version is newer than cached workspace
+    # Seed runtime files & assets ONLY on first install or installer version bump (instant <2ms on normal launches)
     b_ver = ""
     u_ver = ""
     try:
@@ -252,7 +231,40 @@ def _prepare_writable_workspace() -> str:
         pass
     def _vtuple(v: str):
         return tuple(int(p) for p in re.findall(r"\d+", v or "0")[:4])
+    ws_stamp = os.path.join(ud, "data", ".workspace_ver")
+    prev_ws_ver = ""
+    if os.path.isfile(ws_stamp):
+        try:
+            prev_ws_ver = open(ws_stamp, "r", encoding="utf-8").read().strip()
+        except OSError:
+            pass
     installer_upgraded = bool(b_ver and (not u_ver or _vtuple(b_ver) > _vtuple(u_ver)))
+    needs_seed = installer_upgraded or not prev_ws_ver or (b_ver and prev_ws_ver != b_ver)
+
+    ud_assets = os.path.join(ud, "assets")
+    if _is_reparse_or_symlink(ud_assets):
+        _remove_reparse_or_link(ud_assets)
+    os.makedirs(ud_assets, exist_ok=True)
+    if needs_seed or not os.path.isdir(os.path.join(ud, "public")) or not os.path.isdir(os.path.join(ud, "styles")):
+        for wr_sub in ("music", "trolls", "sounds", "watermarks", "fonts", "icons"):
+            wr_dst = os.path.join(ud_assets, wr_sub)
+            src_sub = os.path.join(bundle_res, "assets", wr_sub) if bundle_res else ""
+            _copy_dir_tree_safe(src_sub, wr_dst)
+        if bundle_res:
+            _link_or_copy_dir(os.path.join(bundle_res, "assets", "models"), os.path.join(ud_assets, "models"), copy_fallback=False)
+            for dir_name in ("public", "styles"):
+                _copy_dir_tree_safe(os.path.join(bundle_res, dir_name), os.path.join(ud, dir_name))
+        else:
+            for dir_name in ("public", "styles"):
+                _copy_dir_tree_safe("", os.path.join(ud, dir_name))
+        try:
+            with open(ws_stamp, "w", encoding="utf-8") as wfp:
+                wfp.write(b_ver or "seeded")
+        except OSError:
+            pass
+
+    if os.path.abspath(ud) == os.path.abspath(BUNDLE_ROOT):
+        return ud
 
     for frel in ("engine_core.bin", "boot_vault.py", "main.py", "config.yaml", "requirements.txt"):
         s = os.path.join(BUNDLE_ROOT, frel)
@@ -437,11 +449,11 @@ def wait_health(url: str, timeout: float = 120.0, proc: "subprocess.Popen | None
         if proc is not None and proc.poll() is not None:
             return False
         try:
-            with urllib.request.urlopen(url, timeout=1.5) as resp:
+            with urllib.request.urlopen(url, timeout=1.0) as resp:
                 if resp.status == 200:
                     return True
         except Exception:
-            time.sleep(0.45)
+            time.sleep(0.12)
     return False
 
 
@@ -564,8 +576,27 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str,
 
         def _boot(w):
             threading.Thread(target=_watch_relaunch, args=(w,), daemon=True).start()
+            # Run lightweight sealed OTA check concurrently ONLY if not already checked, while server boots
+            if "--skip-update" not in sys.argv and not (os.path.exists(os.path.join(ROOT, ".git")) and os.environ.get("CINECUT_BUYER_APP") != "1"):
+                def _bg_ota():
+                    try:
+                        if check_and_apply_auto_update():
+                            try:
+                                w.evaluate_js("window.setSplashMsg && window.setSplashMsg('Update applied — restarting CineCut Studio...');")
+                            except Exception:
+                                pass
+                            relaunch_flag[0] = True
+                            time.sleep(0.35)
+                            try:
+                                w.destroy()
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                threading.Thread(target=_bg_ota, daemon=True).start()
             if wait_health(health_url, proc=srv):
-                w.load_url(target_url)
+                if not relaunch_flag[0]:
+                    w.load_url(target_url)
             else:
                 err_tail = ""
                 try:
@@ -587,6 +618,7 @@ def _run_desktop_window(port: int, srv: subprocess.Popen, log_fp, log_path: str,
                 pass
         icon_ico = os.path.join(ROOT, "assets", "icons", "AppIcon.ico")
         icon_png = os.path.join(ROOT, "public", "apple-touch-icon.png")
+        webview.settings["ALLOW_DOWNLOADS"] = True
         wv_cache = os.path.join(ROOT, "data", "webview_cache")
         os.makedirs(wv_cache, exist_ok=True)
         start_kw = {"private_mode": False, "storage_path": wv_cache}
@@ -724,12 +756,12 @@ def check_and_apply_auto_update() -> bool:
     gh_repo = str(cfg.get("github_repo") or "").strip().strip("/")
     os_key = "macos" if sys.platform == "darwin" else ("windows" if sys.platform.startswith("win") else "linux")
 
-    # 1. Query hosted manifest if online (fail-open if Admin server is down)
+    # 1. Skip blocking Cloudflare lookup during interactive boot; --update-only still queries manifest synchronously
     meta = {}
-    if srv_url.startswith(("http://", "https://")):
+    if "--update-only" in sys.argv and srv_url.startswith(("http://", "https://")):
         try:
             app_req = urllib.request.Request(f"{srv_url}/api/app/latest", headers={"User-Agent": "CineCut-Desktop/1.0"})
-            with urllib.request.urlopen(app_req, timeout=3.5) as resp:
+            with urllib.request.urlopen(app_req, timeout=2.5) as resp:
                 meta = json.loads(resp.read().decode("utf-8"))
             if meta.get("github_repo"):
                 gh_repo = str(meta["github_repo"]).strip().strip("/")
@@ -747,14 +779,14 @@ def check_and_apply_auto_update() -> bool:
     except OSError:
         pass
 
-    # Automatic <1MB Sealed Patch Sync (unthrottled GitHub web URLs first; zero 60/hr API rate limits!)
+    # Always inspect fast sealed-patch-latest tag FIRST (<2s); avoid blocking on Cloudflare before window opens
     if gh_repo and "/" in gh_repo:
         remote_sha = ""
         patch_asset = f"https://github.com/{gh_repo}/releases/download/sealed-patch-latest/CineCut-Sealed-Patch.zip"
         web_headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
         try:
             tag_req = urllib.request.Request(f"https://github.com/{gh_repo}/releases/tag/sealed-patch-latest", headers=web_headers)
-            with urllib.request.urlopen(tag_req, timeout=5.0) as resp:
+            with urllib.request.urlopen(tag_req, timeout=2.5) as resp:
                 html_txt = resp.read().decode("utf-8", errors="ignore")
             m_sha = re.search(r"commit:([0-9a-f]{7,40})", html_txt)
             if m_sha:
@@ -762,11 +794,11 @@ def check_and_apply_auto_update() -> bool:
         except Exception as web_exc:
             print(f"[CineCut Auto-Update] Direct tag check note: {web_exc}")
 
-        if not remote_sha:
+        if not remote_sha and "--update-only" in sys.argv:
             headers = {"Accept": "application/vnd.github+json", "User-Agent": "CineCut-Studio-Updater/1.0"}
             try:
                 p_req = urllib.request.Request(f"https://api.github.com/repos/{gh_repo}/releases/tags/sealed-patch-latest", headers=headers)
-                with urllib.request.urlopen(p_req, timeout=4.5) as resp:
+                with urllib.request.urlopen(p_req, timeout=3.0) as resp:
                     p_data = json.loads(resp.read().decode("utf-8"))
                 remote_sha = str(p_data.get("body") or p_data.get("target_commitish") or p_data.get("published_at") or "").strip()
                 if remote_sha.startswith("commit:"):
@@ -956,16 +988,11 @@ def main():
     if not _acquire_gui_instance_lock():
         print("[CineCut] Another CineCut Studio window is already running; skipping duplicate launch.")
         return
-    ensure_os_permissions()
-    if "--skip-update" not in sys.argv:
-        updated = check_and_apply_auto_update()
-        if "--update-only" in sys.argv:
-            return
-        if updated:
-            host_or_py = (os.environ.get("CINECUT_HOST_BINARY") or sys.executable).strip() or sys.executable
-            _relaunch_self(host_or_py, ["--skip-update"])
-    elif "--update-only" in sys.argv:
+    if "--update-only" in sys.argv:
+        if "--skip-update" not in sys.argv:
+            check_and_apply_auto_update()
         return
+    ensure_os_permissions()
     hw = get_machine_fingerprint()
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
@@ -988,27 +1015,26 @@ def main():
     if os.path.abspath(py_exe).lower() != os.path.abspath(host_cur).lower() and "--reexec" not in sys.argv:
         _relaunch_self(py_exe, ["--skip-update", "--reexec"])
     _heal_boot_vault_if_corrupt(py_exe)
-    try:
-        import imageio_ffmpeg
-        ff_src = imageio_ffmpeg.get_ffmpeg_exe()
-        if ff_src and os.path.isfile(ff_src):
-            ff_dir = os.path.dirname(ff_src)
-            if ff_dir:
-                env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
-            bin_dir = os.path.join(ROOT, "assets", "bin")
-            try:
+    bin_dir = os.path.join(ROOT, "assets", "bin")
+    exe_name = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
+    dst_ff = os.path.join(bin_dir, exe_name)
+    if os.path.isfile(dst_ff) and os.path.getsize(dst_ff) >= 100000:
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+    else:
+        try:
+            import imageio_ffmpeg
+            ff_src = imageio_ffmpeg.get_ffmpeg_exe()
+            if ff_src and os.path.isfile(ff_src):
+                ff_dir = os.path.dirname(ff_src)
+                if ff_dir:
+                    env["PATH"] = ff_dir + os.pathsep + env.get("PATH", "")
                 os.makedirs(bin_dir, exist_ok=True)
-                exe_name = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
-                dst_ff = os.path.join(bin_dir, exe_name)
-                if not os.path.isfile(dst_ff) or os.path.getsize(dst_ff) < 100000:
-                    shutil.copy2(ff_src, dst_ff)
-                    if not sys.platform.startswith("win"):
-                        os.chmod(dst_ff, 0o755)
+                shutil.copy2(ff_src, dst_ff)
+                if not sys.platform.startswith("win"):
+                    os.chmod(dst_ff, 0o755)
                 env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
-            except OSError:
-                pass
-    except Exception:
-        pass
+        except Exception:
+            pass
     print(f"[CineCut] Launching AI engine on http://127.0.0.1:{port}/studio (Device: {hw['hostname']})")
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
     log_path = os.path.join(ROOT, "logs", "app_launch.log")

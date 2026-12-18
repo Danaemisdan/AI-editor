@@ -81,7 +81,7 @@ class HardwareOptimizer:
                 "subject_fps": 1.5,
                 "use_yolo": False,
                 "parallel_encodes": 1,
-                "llm_n_ctx": 1024,
+                "llm_n_ctx": 2048,
                 "batch_size": 1,
             }
             HardwareOptimizer._PROFILE_CACHE = dict(prof)
@@ -109,7 +109,7 @@ class HardwareOptimizer:
                 "subject_fps": 2.0,
                 "use_yolo": False,
                 "parallel_encodes": 2,
-                "llm_n_ctx": 1536,
+                "llm_n_ctx": 2048,
                 "batch_size": 1,
             }
             HardwareOptimizer._PROFILE_CACHE = dict(prof)

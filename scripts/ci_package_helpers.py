@@ -73,10 +73,9 @@ def copy_win_runtime(dst_dir: str) -> None:
                     shutil.copy2(sd, dd)
                 except OSError:
                     pass
-    # Keep setuptools/pkg_resources/torch/testing/skimage/data intact; prune only tests/cache/headers so MSIX & Setup stay compact
+    # Keep pip & core packages intact so OTA updates can self-install new packages cleanly; prune only headers/tests/cache
     sp = os.path.join(dst_dir, "Lib", "site-packages")
     for prune in (
-        "pip",
         "torch/include",
         "torch/test",
         "matplotlib/mpl-data/sample_data",

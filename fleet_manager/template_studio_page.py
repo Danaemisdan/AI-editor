@@ -16,9 +16,6 @@ def get_template_studio_html() -> str:
   <title>CineCut Studio</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23fafafa'/%3E%3Cpath d='M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpath d='M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpolygon points='44,28.5 52,32 44,35.5' fill='%2309090b'/%3E%3C/svg%3E" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #09090b;
@@ -524,6 +521,8 @@ def get_template_studio_html() -> str:
                   <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script(false)">Generate AI Script</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadSrt" onclick="downloadGeneratedScript('srt')">Download .SRT</button>
+                  <button type="button" class="btn btn-sm" id="btnSaveScriptAs" onclick="downloadGeneratedScript('txt', true)" title="Choose exact save folder">Save As...</button>
+                  <button type="button" class="btn btn-sm" id="btnCopyScript" onclick="copyGeneratedScript()" title="Copy full script text">Copy</button>
                 </div>
               </div>
               <div id="scriptGenStatusWrap" style="display:none; margin-top:10px;">
@@ -1395,8 +1394,6 @@ def get_template_studio_html() -> str:
         }
       } catch (_) {}
       finally {
-        const elapsed = Date.now() - started;
-        if (elapsed < 750) await new Promise(r => setTimeout(r, 750 - elapsed));
         const splashEl = document.getElementById('splashOverlay');
         if (splashEl) splashEl.style.display = 'none';
       }
@@ -2420,18 +2417,29 @@ def get_template_studio_html() -> str:
 
     let lastMergedAudioUrl = '';
 
+    function _inferMovieTitle() {
+      const inp = document.getElementById('movieTitleInput');
+      let nm = (inp && inp.value || '').trim();
+      if (nm) return nm;
+      const firstClip = Array.from(selectedClips)[0] || '';
+      if (firstClip) {
+        const clean = firstClip.replace(/\\.[^.]+$/, '').replace(/^(?:url_rev_|recap_)?[a-f0-9]{8,12}_/i, '').replace(/[._]+/g, ' ').trim();
+        if (clean) {
+          if (inp) inp.value = clean;
+          return clean;
+        }
+      }
+      return 'Movie';
+    }
+
     async function generateStep2Script(autoDownloadFmt) {
       const clips = Array.from(selectedClips);
       const links = _parseInputLinks();
-      const movieNm = (document.getElementById('movieTitleInput') || {}).value.trim();
       if (!clips.length && !links.length) {
         showToast('Upload a movie file or paste a video link first.');
         return;
       }
-      if (!movieNm) {
-        showToast('Enter Movie Name before generating the script.');
-        return;
-      }
+      const movieNm = _inferMovieTitle();
       const btn = document.getElementById('btnGenerateScript');
       const wrap = document.getElementById('scriptGenStatusWrap');
       const msgEl = document.getElementById('scriptGenMsg');
@@ -2444,9 +2452,10 @@ def get_template_studio_html() -> str:
       if (barEl) barEl.style.width = '5%';
 
       try {
+        const fp = await getClientFingerprint();
         const res = await fetch('/api/studio/generate-script', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
           body: JSON.stringify({
             clips,
             review_url: links[0] || '',
@@ -2508,14 +2517,9 @@ def get_template_studio_html() -> str:
       } catch (_) {}
     }
 
-    async function downloadGeneratedScript(fmt, saveAsDialog) {
-      if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
-        showToast('Generating script first — download will start once ready...');
-        generateStep2Script(fmt || 'txt');
-        return;
-      }
+    function _buildScriptExportPayload(fmt) {
       const modeFmt = (fmt === 'srt') ? 'srt' : 'txt';
-      const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'Movie';
+      const movieNm = (_inferMovieTitle() || 'Movie').replace(/[^A-Za-z0-9_-]+/g, '_') || 'Movie';
       let outContent = '';
       if (modeFmt === 'srt') {
         const toSrtTs = (sec) => {
@@ -2538,36 +2542,73 @@ def get_template_studio_html() -> str:
         });
         outContent = lines.join('\\n');
       }
+      return { modeFmt, fname: `${movieNm}_Narration_Script.${modeFmt}`, outContent };
+    }
 
-      const fname = `${movieNm}_Narration_Script.${modeFmt}`;
+    async function copyGeneratedScript() {
+      if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
+        showToast('Generate AI Script first.');
+        return;
+      }
+      const { outContent } = _buildScriptExportPayload('txt');
       try {
+        await navigator.clipboard.writeText(outContent);
+        showToast('Full narration script copied to clipboard!');
+      } catch (_) {
+        showToast('Use Download Script (.txt) or select text inside scenes.');
+      }
+    }
+
+    function _triggerClientBlobDownload(filename, textContent) {
+      try {
+        const blob = new Blob(['\uFEFF' + textContent], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } catch (_) {}
+    }
+
+    async function downloadGeneratedScript(fmt, saveAsDialog) {
+      if (!generatedScriptData || !generatedScriptData.beats || !generatedScriptData.beats.length) {
+        showToast('Generating script first — download will start once ready...');
+        generateStep2Script(fmt || 'txt');
+        return;
+      }
+      const { fname, outContent } = _buildScriptExportPayload(fmt);
+      const stBox = document.getElementById('scriptExportStatus');
+      const stTxt = document.getElementById('scriptExportPathTxt');
+      try {
+        const fp = await getClientFingerprint();
         const res = await fetch('/api/studio/script/export', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
           body: JSON.stringify({ filename: fname, content: outContent, save_as: Boolean(saveAsDialog) })
         });
         const data = await res.json();
         if (res.ok && data.status === 'cancelled') return;
         if (res.ok && data.saved_path) {
           lastScriptSavedPath = data.saved_path;
-          const stBox = document.getElementById('scriptExportStatus');
-          const stTxt = document.getElementById('scriptExportPathTxt');
           if (stBox) stBox.style.display = 'flex';
-          if (stTxt) stTxt.textContent = `Downloaded to: ${data.saved_path}`;
-          showToast(`Script saved to ${data.saved_path}`);
-          if (!window.pywebview && data.download_url) {
-            const a = document.createElement('a');
-            a.href = data.download_url;
-            a.download = data.filename || fname;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
+          if (stTxt) stTxt.textContent = `Saved to: ${data.saved_path}`;
+          const genBox = document.getElementById('generatedScriptBox');
+          if (genBox && genBox.style.display !== 'none' && stBox) stBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          showToast(`Script downloaded to ${data.saved_path}`);
+          if (!saveAsDialog && !window._isDesktopApp) {
+            _triggerClientBlobDownload(data.filename || fname, outContent);
           }
           return;
         }
-        showToast((data && data.detail) || 'Could not export script');
+        // Fallback client Blob download even if backend export returned non-OK
+        _triggerClientBlobDownload(fname, outContent);
+        showToast((data && data.detail) || `Downloaded ${fname}`);
       } catch (err) {
-        showToast('Script download error: ' + (err && err.message ? err.message : err));
+        _triggerClientBlobDownload(fname, outContent);
+        showToast(`Downloaded ${fname}`);
       }
     }
 
@@ -2579,9 +2620,10 @@ def get_template_studio_html() -> str:
       const movieNm = ((document.getElementById('movieTitleInput') || {}).value || 'Movie').trim().replace(/[^A-Za-z0-9_-]+/g, '_') || 'Movie';
       const fname = `${movieNm}_Live_Dubbing.wav`;
       try {
+        const fp = await getClientFingerprint();
         const res = await fetch('/api/studio/dubbing/export', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp },
           body: JSON.stringify({ audio_url: lastMergedAudioUrl, filename: fname })
         });
         const data = await res.json();
