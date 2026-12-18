@@ -350,6 +350,8 @@ def build_all_releases(mac_only: bool = False) -> None:
     mlx_extra = [(p, f"assets/models/cinecut_ai_mlx/{fn}") for p, fn in _resolve_mlx_files()] + _resolve_hima_files()
     mac_app = os.path.abspath(os.path.join("temp", "CineCut Studio.app"))
     sign_id = _build_macos_app_bundle(stage, mac_app, mlx_extra)
+    if mac_only:
+        shutil.rmtree(stage, ignore_errors=True)
     mac_zip = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.zip")
     mac_dmg = os.path.join(RELEASES_DIR, "CineCut-Studio-macOS.dmg")
     if os.path.exists(mac_dmg):

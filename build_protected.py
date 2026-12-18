@@ -169,7 +169,7 @@ def build_protected_release(use_pyarmor: bool = False, sealed_buyer: bool = True
         src = os.path.abspath(item)
         dst = os.path.join(DIST_PROTECTED, item)
         if os.path.isdir(src):
-            shutil.copytree(src, dst, dirs_exist_ok=True)
+            shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("smolvlm_256m", "__pycache__", "*.pyc"))
         elif os.path.isfile(src):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copy2(src, dst)
