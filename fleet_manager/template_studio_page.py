@@ -1427,10 +1427,13 @@ def get_template_studio_html() -> str:
             meta.textContent = verTag + shaTag + ' — Mandatory Update Available';
           }
           if (modal) modal.style.display = 'grid';
-          if (stTxt) stTxt.textContent = 'Update ready (' + (data.remote_sha || data.remote_version || 'new') + ')';
-        } else if (manualCheck) {
-          if (stTxt) stTxt.textContent = 'Up to date (' + (data.local_sha || data.local_version || 'latest') + ')';
-          showToast('CineCut Studio is up to date.');
+          if (stTxt) stTxt.textContent = 'Update ready (' + (data.remote_version ? ('v' + data.remote_version + ' · ') : '') + (data.remote_sha || 'new') + ')';
+        } else {
+          if (stTxt) {
+            const verLbl = data.local_version ? ('v' + data.local_version + ' · ') : '';
+            stTxt.textContent = 'Up to date (' + verLbl + (data.local_sha || 'latest') + ')';
+          }
+          if (manualCheck) showToast('CineCut Studio is up to date.');
         }
       } catch (_) {}
     }

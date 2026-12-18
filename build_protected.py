@@ -34,7 +34,7 @@ def validate_admin_token(*a, **kw): return False
 def get_current_admin_code_for_banner(*a, **kw): return ""
 def verify_and_rotate_admin_code(*a, **kw): return None
 def admin_dashboard_snapshot(*a, **kw):
-    return {"settings": {"app_version": "1.0.0", "github_repo": "Danaemisdan/AI-editor", "github_branch": "main", "release_urls": {}}, "accounts": [], "alerts": []}
+    return {"settings": {"app_version": "", "github_repo": "Danaemisdan/AI-editor", "github_branch": "main", "release_urls": {}}, "accounts": [], "alerts": []}
 def manual_rotate_admin_code(*a, **kw): raise PermissionError("Excluded")
 def create_licensed_account(*a, **kw): raise PermissionError("Excluded")
 def verify_and_bind_device(*a, **kw):

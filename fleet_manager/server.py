@@ -2808,8 +2808,11 @@ async def api_app_latest():
     st = snap.get("settings") or {}
     ru = st.get("release_urls") or {}
     cfg = _read_local_app_cfg()
+    cfg_ver = str(cfg.get("version") or os.environ.get("CINECUT_APP_VERSION") or "").strip().lstrip("v")
+    st_ver = str(st.get("app_version") or "").strip().lstrip("v")
+    resolved_ver = cfg_ver or st_ver or "1.0.0"
     return {
-        "version": st.get("app_version") or cfg.get("version") or "1.0.0",
+        "version": resolved_ver,
         "local_commit_sha": os.environ.get("CINECUT_APP_COMMIT_SHA") or cfg.get("commit_sha") or "",
         "release_notes": st.get("release_notes") or "",
         "github_repo": st.get("github_repo") or cfg.get("github_repo") or "Danaemisdan/AI-editor",
@@ -2827,8 +2830,8 @@ async def api_app_update_status(force: int = 0):
     """Checks GitHub sealed-patch-latest & releases/latest (cached 45s) for mandatory updates."""
     import urllib.request
     cfg = _read_local_app_cfg()
-    local_ver = str(os.environ.get("CINECUT_APP_VERSION") or cfg.get("version") or "1.0.0").strip().lstrip("v")
-    local_sha = str(os.environ.get("CINECUT_APP_COMMIT_SHA") or cfg.get("commit_sha") or "").strip()
+    local_ver = str(cfg.get("version") or os.environ.get("CINECUT_APP_VERSION") or "1.0.0").strip().lstrip("v")
+    local_sha = str(cfg.get("commit_sha") or os.environ.get("CINECUT_APP_COMMIT_SHA") or "").strip()
     gh_repo = str(cfg.get("github_repo") or "Danaemisdan/AI-editor").strip().strip("/")
     is_desktop_runtime = bool(
         os.environ.get("CINECUT_BUYER_APP") == "1"

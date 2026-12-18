@@ -704,8 +704,14 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
                 for fn in files:
                     sf = os.path.join(base, fn)
                     rel_sub = os.path.relpath(sf, s)
-                    # Preserve user's local server/repo config overrides if config.json already configured
+                    # Preserve user's local server/repo overrides in config.json while syncing incoming release version
                     if rel == "desktop_app" and rel_sub == "config.json" and os.path.exists(d_sub := os.path.join(d, rel_sub)):
+                        try:
+                            inc_cfg = json.load(open(sf, "r", encoding="utf-8"))
+                            if isinstance(inc_cfg, dict) and inc_cfg.get("version"):
+                                cfg["version"] = str(inc_cfg["version"]).strip().lstrip("v")
+                        except Exception:
+                            pass
                         continue
                     _safe_replace_file(sf, os.path.join(d, rel_sub))
         elif os.path.isfile(s):
@@ -729,6 +735,8 @@ def _apply_archive_update(dl_url: str, cfg: dict, cfg_path: str, tag_key: str, t
     cfg[tag_key] = tag_val
     with open(cfg_path, "w", encoding="utf-8") as fp:
         json.dump(cfg, fp, indent=2)
+    if cfg.get("version"):
+        os.environ["CINECUT_APP_VERSION"] = str(cfg["version"])
     shutil.rmtree(ext_dir, ignore_errors=True)
     try:
         os.remove(pkg_tmp)
