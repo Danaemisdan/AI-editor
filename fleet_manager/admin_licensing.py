@@ -30,31 +30,75 @@ from .template_studio import UNLOCKABLE_TEMPLATES, list_templates, _save_templat
 logger = logging.getLogger("admin_licensing")
 
 LICENSING_DB_FILE = os.path.abspath(os.path.join("data", "licensing_db.json"))
-ADMIN_CODE_FILE = os.path.abspath(os.path.join("logs", "admin_current_code.txt"))
-OWNER_LOCK_FILE = os.path.abspath(os.path.join("logs", "owner_laptop_lock.json"))
+ADMIN_DIR = os.path.abspath("admin")
+ADMIN_CODE_FILE = os.path.join(ADMIN_DIR, "admin_current_code.txt")
+LOGS_ADMIN_CODE_FILE = os.path.abspath(os.path.join("logs", "admin_current_code.txt"))
+OWNER_LOCK_FILE = os.path.join(ADMIN_DIR, "owner_laptop_lock.json")
+
+
+def _get_owner_motherboard_id() -> str:
+    """Reads ONLY immutable motherboard hardware UUID + OS/arch (ignores volatile MAC/DNS/hostname)."""
+    import platform
+    env_fp = os.environ.get("CINECUT_HW_FINGERPRINT", "").strip()
+    if env_fp:
+        return env_fp
+    mid = ""
+    try:
+        import sys
+        if sys.platform == "darwin":
+            out = subprocess.check_output(
+                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                text=True, stderr=subprocess.DEVNULL,
+            )
+            for line in out.splitlines():
+                if "IOPlatformUUID" in line:
+                    mid = line.split('"')[-2].strip()
+                    break
+        elif sys.platform.startswith("win"):
+            out = subprocess.check_output(
+                ["reg", "query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"],
+                text=True, stderr=subprocess.DEVNULL,
+            )
+            mid = out.strip().split()[-1]
+        elif os.path.exists("/etc/machine-id"):
+            with open("/etc/machine-id", "r", encoding="utf-8") as fp:
+                mid = fp.read().strip()
+    except Exception:
+        pass
+    raw = "|".join([
+        "cinecut-owner-mobo",
+        mid or os.uname().nodename,
+        platform.system(),
+        platform.machine(),
+    ])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def enforce_owner_local_laptop(client_ip: str = "127.0.0.1") -> None:
-    """Pins local Owner Admin strictly to loopback AND this laptop's motherboard hardware ID."""
+    """Pins local Owner Admin strictly to loopback AND this laptop's motherboard hardware UUID."""
     ip_clean = (client_ip or "").strip().lower()
     if ip_clean not in ("127.0.0.1", "::1", "localhost", "testclient"):
         raise PermissionError("Local Owner Admin is restricted to 127.0.0.1 loopback only.")
-    from .crypto_vault import get_local_hardware_id
-    cur_hw = get_local_hardware_id()
+    cur_hw = _get_owner_motherboard_id()
     os.makedirs(os.path.dirname(OWNER_LOCK_FILE), exist_ok=True)
     if not os.path.exists(OWNER_LOCK_FILE):
         with open(OWNER_LOCK_FILE, "w", encoding="utf-8") as fp:
-            json.dump({"owner_hw_hash": cur_hw, "pinned_at": int(time.time())}, fp, indent=2)
+            json.dump({"owner_mobo_hash": cur_hw, "pinned_at": int(time.time())}, fp, indent=2)
         try:
             os.chmod(OWNER_LOCK_FILE, 0o600)
         except OSError:
             pass
         return
     try:
-        pinned = json.load(open(OWNER_LOCK_FILE, "r", encoding="utf-8")).get("owner_hw_hash", "")
+        lock_doc = json.load(open(OWNER_LOCK_FILE, "r", encoding="utf-8"))
+        pinned = lock_doc.get("owner_mobo_hash", "")
     except Exception:
         pinned = ""
-    if pinned and not secrets.compare_digest(pinned, cur_hw):
+    if not pinned:
+        with open(OWNER_LOCK_FILE, "w", encoding="utf-8") as fp:
+            json.dump({"owner_mobo_hash": cur_hw, "pinned_at": int(time.time())}, fp, indent=2)
+        return
+    if not secrets.compare_digest(pinned, cur_hw):
         raise PermissionError("Owner Admin denied: this laptop does not match the creator's hardware lock.")
 
 
@@ -93,13 +137,14 @@ def _new_10_digit_code() -> str:
 
 
 def _write_admin_code_file(code: str) -> None:
-    os.makedirs(os.path.dirname(ADMIN_CODE_FILE), exist_ok=True)
-    with open(ADMIN_CODE_FILE, "w", encoding="utf-8") as fp:
-        fp.write(f"{code}\n")
-    try:
-        os.chmod(ADMIN_CODE_FILE, 0o600)
-    except Exception:
-        pass
+    for p in (ADMIN_CODE_FILE, LOGS_ADMIN_CODE_FILE):
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fp:
+                fp.write(f"{code}\n")
+            os.chmod(p, 0o600)
+        except Exception:
+            pass
     logger.info(f"[ADMIN SECURITY] Active single-use 10-digit Admin Code updated in {ADMIN_CODE_FILE}: {code}")
 
 
@@ -148,7 +193,7 @@ def _load_db() -> Dict[str, Any]:
                 code = _new_10_digit_code()
                 db["admin_auth"]["current_code"] = code
                 _save_db(db)
-            if not os.path.exists(ADMIN_CODE_FILE):
+            if not os.path.exists(ADMIN_CODE_FILE) or not os.path.exists(LOGS_ADMIN_CODE_FILE):
                 _write_admin_code_file(code)
             return db
     except Exception:

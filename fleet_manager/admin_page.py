@@ -93,7 +93,7 @@ def get_admin_panel_html() -> str:
     <div class="login-card">
       <h1 style="font-size:20px; margin-bottom:6px; font-weight:600;">Admin Verification</h1>
       <p style="font-size:13px; color:var(--muted); margin-bottom:18px;">
-        Enter the current single-use <strong>10-digit Admin Code</strong> from <code>logs/admin_current_code.txt</code>.
+        Enter the current single-use <strong>10-digit Admin Code</strong> from <code>admin/admin_current_code.txt</code>.
         It automatically rotates to a new 10-digit code after every login.
       </p>
       <div style="margin-bottom:14px;">
@@ -109,7 +109,7 @@ def get_admin_panel_html() -> str:
     <div class="grid-2">
       <div class="card" style="margin-bottom:0;">
         <h2>Next Single-Use 10-Digit Code</h2>
-        <p class="sub">Auto-rotates immediately after every login (<code>logs/admin_current_code.txt</code>).</p>
+        <p class="sub">Auto-rotates immediately after every login (<code>admin/admin_current_code.txt</code>).</p>
         <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
           <div class="code-pill" id="nextCodeBox">----------</div>
           <button class="btn" onclick="rotateAdminCode()">Rotate Now</button>

@@ -170,7 +170,7 @@ def cmd_admin(args):
     print("=" * 65)
     print(f"Admin URL:           {url}")
     print(f"Single-Use 10-Digit: {code}")
-    print("(Code auto-rotates after every login; saved in logs/admin_current_code.txt)")
+    print("(Code auto-rotates after every login; saved in admin/admin_current_code.txt)")
     print("=" * 65 + "\n")
 
     if not getattr(args, "no_browser", False):

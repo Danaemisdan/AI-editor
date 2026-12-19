@@ -61,7 +61,8 @@ android_agent/captures/
 android_agent/.externalNativeBuild/
 android_agent/.cxx/
 
-# Cloudflare & Logs
+# Cloudflare, Admin Secrets & Logs
+admin/
 logs/
 *.log
 

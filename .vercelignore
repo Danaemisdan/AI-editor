@@ -16,6 +16,7 @@ dist/
 dist_protected/
 output/
 temp/
+admin/
 logs/
 data/
 *.mp4
