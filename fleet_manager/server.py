@@ -2240,6 +2240,7 @@ class GenerateScriptRequest(BaseModel):
     industry: Optional[str] = "South Korea"
     release_year: Optional[str] = "2026"
     language: Optional[str] = "te"
+    script_style: Optional[str] = "native"
     part_mode: Optional[str] = "part1_cliffhanger"
     script_tone: Optional[str] = "viral_hook"
     lang_mix: Optional[str] = "natural_mix"
@@ -4277,6 +4278,7 @@ async def api_studio_generate_script(req: GenerateScriptRequest, request: Reques
                 progress_cb=_prog,
                 script_tone=(req.script_tone or "viral_hook").strip(),
                 lang_mix=(req.lang_mix or "natural_mix").strip(),
+                script_style=(req.script_style or "native").strip(),
             )
             res["resolved_clip"] = os.path.basename(movie_path)
             job["script_result"] = res

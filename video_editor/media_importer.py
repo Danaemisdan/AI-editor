@@ -236,6 +236,7 @@ def download_media_from_url(
     subtitle bursts, and cleans partial `.part` files cleanly on failure/cancellation.
     """
     os.makedirs(dest_dir, exist_ok=True)
+    from video_editor.runtime_paths import run_ffmpeg
     target = (url_or_query or "").strip()
     if not target:
         raise ValueError("A Google Drive link, YouTube link, or search query is required.")
@@ -377,6 +378,7 @@ def download_media_from_url(
             _emit(5, f"Resolving media stream (max {max_height}p)...")
             from video_editor.runtime_paths import ffmpeg_exe
             ff_bin = ffmpeg_exe()
+            ff_loc = os.path.dirname(ff_bin) if (ff_bin and os.path.isfile(ff_bin)) else ff_bin
             base_opts: Dict[str, Any] = {
                 "quiet": True,
                 "no_warnings": True,
@@ -384,15 +386,16 @@ def download_media_from_url(
                 "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/b[height<={max_height}][ext=mp4]/bv*[height<={max_height}]+ba/b",
                 "merge_output_format": "mp4",
                 "outtmpl": f"{raw_tmp}.%(ext)s",
-                "ffmpeg_location": ff_bin,
+                "ffmpeg_location": ff_loc,
                 "writesubtitles": bool(fetch_subtitles),
                 "writeautomaticsub": False,
                 "subtitleslangs": ["en", "te"] if fetch_subtitles else [],
                 "subtitlesformat": "vtt",
+                "extractor_args": {"youtube": {"player_client": ["android_vr", "web_safari", "tv", "web"]}},
                 "remote_components": ["ejs:github"],
                 "ignoreerrors": False,
-                "retries": 2,
-                "fragment_retries": 2,
+                "retries": 3,
+                "fragment_retries": 3,
                 "progress_hooks": [_yt_hook],
             }
             if node_p:
@@ -485,9 +488,9 @@ def download_media_from_url(
         copy_ok = False
         if downloaded_path.lower().endswith(".mp4") and not needs_trim:
             try:
-                subprocess.run(
+                run_ffmpeg(
                     ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", downloaded_path, "-c", "copy", "-movflags", "+faststart", out_mp4],
-                    check=True,
+                    capture_output=True, check=True,
                 )
                 copy_ok = os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 50_000
             except Exception:
@@ -505,7 +508,7 @@ def download_media_from_url(
                 "-threads", "0", "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
                 out_mp4,
             ])
-            subprocess.run(cmd, check=True)
+            run_ffmpeg(cmd, capture_output=True, check=True)
         if os.path.exists(downloaded_path) and downloaded_path != out_mp4:
             try:
                 os.remove(downloaded_path)

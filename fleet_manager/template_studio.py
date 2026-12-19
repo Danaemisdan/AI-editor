@@ -590,9 +590,15 @@ def build_variation_configs(
     mr_opts = dict(movie_review_opts or {})
     axes = {str(a).strip().lower() for a in (variation_axes or template.get("variation_axes") or ["hooks", "caption_preset"])}
 
-    all_presets = ["hormozi", "slumart", "mrbeast", "tiktok", "cinematic"]
-    base_preset = str(template.get("caption_preset") or "hormozi").lower()
-    preset_cycle = [base_preset] + [p for p in all_presets if p != base_preset] if base_preset in all_presets else all_presets
+    all_presets = [
+        "slumart", "hormozi", "mrbeast", "tiktok", "cinematic",
+        "netflix_bar", "neon_crimson", "emerald_pulse", "royal_purple", "outline_mono",
+    ]
+    base_preset = str(template.get("caption_preset") or "slumart").strip().lower()
+    if base_preset == "none":
+        preset_cycle = ["none"]
+    else:
+        preset_cycle = [base_preset] + [p for p in all_presets if p != base_preset] if base_preset in all_presets else all_presets
 
     pacing_cycle = [str(template.get("pacing_mode") or "balanced")]
     for p in ("hyper_viral", "balanced", "cinematic"):
@@ -917,6 +923,7 @@ async def run_batch_variation_job(
                     control_cb=_ctrl_poll,
                     script_tone=vcfg.get("script_tone") or "viral_hook",
                     lang_mix=vcfg.get("lang_mix") or "natural_mix",
+                    script_style=vcfg.get("script_style") or "native",
                 )
                 rendered_file = os.path.basename(rc_res["output_path"])
                 saved_rec = export_and_register_saved_work(

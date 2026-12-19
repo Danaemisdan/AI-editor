@@ -243,7 +243,11 @@ def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) ->
 
     for _, title in ranked[:4]:
         try:
-            eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=" + urllib.parse.quote(title)
+            eu = (
+                "https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages"
+                "&pilicense=any&explaintext=1&piprop=thumbnail|original&pithumbsize=1080&format=json&titles="
+                + urllib.parse.quote(title)
+            )
             pages = (json.loads(_http_get_text(eu, timeout=4.0, wiki=True)).get("query") or {}).get("pages") or {}
             for p in pages.values():
                 raw_ext = str(p.get("extract") or "").strip()
@@ -260,10 +264,12 @@ def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) ->
                 sents = _clean_story_sentences(body.splitlines(), max_sentences=55)
                 if len(sents) >= 3:
                     is_tv = "series" in title.lower() or "episodes" in m_plot.group(0).lower()
+                    poster_u = str((p.get("thumbnail") or {}).get("source") or (p.get("original") or {}).get("source") or "").strip()
                     return {
                         "source": "Wikipedia",
                         "title_resolved": re.sub(r"\s*\([^)]*\)\s*", "", title).strip(),
                         "media_type": "tv_show" if is_tv else "movie",
+                        "poster_url": poster_u,
                         "story_beats": sents,
                     }
         except Exception:
@@ -301,10 +307,12 @@ def _fetch_tvmaze_story(movie_name: str, release_year: str = "", industry: str =
                 paras.append(ep_sum)
         sents = _clean_story_sentences(paras, max_sentences=45)
         if len(sents) >= 2:
+            img_d = data.get("image") or {}
             return {
                 "source": "TVMaze",
                 "title_resolved": show_name,
                 "media_type": "tv_show",
+                "poster_url": str(img_d.get("original") or img_d.get("medium") or "").strip(),
                 "story_beats": sents,
             }
     except Exception:
@@ -338,6 +346,7 @@ def _fetch_imdb_story(movie_name: str, release_year: str) -> Dict[str, Any]:
             return {}
         tt_id = best_tt["id"]
         is_tv = "series" in str(best_tt.get("qid") or "").lower()
+        imdb_img = str(((best_tt.get("i") or {}).get("imageUrl") or "")).strip()
         html_txt = _http_get_text(f"https://www.imdb.com/title/{tt_id}/plotsummary/", timeout=4.0)
         parser = _ParagraphHTMLParser()
         parser.feed(html_txt)
@@ -352,7 +361,16 @@ def _fetch_imdb_story(movie_name: str, release_year: str) -> Dict[str, Any]:
                 "source": "IMDb",
                 "title_resolved": str(best_tt.get("l") or clean_name),
                 "media_type": "tv_show" if is_tv else "movie",
+                "poster_url": imdb_img,
                 "story_beats": sents,
+            }
+        if imdb_img:
+            return {
+                "source": "IMDb Poster",
+                "title_resolved": str(best_tt.get("l") or clean_name),
+                "media_type": "tv_show" if is_tv else "movie",
+                "poster_url": imdb_img,
+                "story_beats": [],
             }
     except Exception:
         pass
@@ -441,11 +459,13 @@ def _fetch_itunes_story(movie_name: str) -> Dict[str, Any]:
             if len(desc) >= 85 and (clean_name.lower() in tn.lower() or difflib.SequenceMatcher(None, clean_name.lower(), tn.lower()).ratio() >= 0.65):
                 sents = _clean_story_sentences([desc], max_sentences=12)
                 if sents:
+                    art = str(row.get("artworkUrl100") or "").replace("100x100bb", "1000x1000bb")
                     return {
                         "source": "Apple Film Catalog",
                         "title_resolved": tn,
                         "media_type": "movie",
                         "genre_tone": str(row.get("primaryGenreName") or ""),
+                        "poster_url": art,
                         "story_beats": sents,
                     }
     except Exception:
@@ -489,12 +509,16 @@ def browse_story_knowledge(
         pool.submit(_fetch_web_recap_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
         pool.submit(_fetch_itunes_story, clean_name),
     ]
+    poster_only_urls: List[str] = []
     try:
         for fut in as_completed(futs, timeout=max_wall_sec):
             try:
                 res = fut.result(timeout=0.5)
-                if res and res.get("story_beats"):
-                    results.append(res)
+                if res:
+                    if res.get("story_beats"):
+                        results.append(res)
+                    elif res.get("poster_url"):
+                        poster_only_urls.append(str(res["poster_url"]))
             except Exception:
                 continue
     except Exception:
@@ -540,7 +564,13 @@ def browse_story_knowledge(
 
     chars = _extract_story_characters(merged_beats, clean_name)
     opening_premise = " ".join(merged_beats[:2])[:320]
-    full_arc = " ".join(merged_beats[:18])[:2200]
+    full_arc = " ".join(merged_beats[:28])[:3600]
+    poster_url = ""
+    # Prefer HD posters (IMDb / Apple / TVMaze > Wikipedia thumbnail)
+    all_posters = [str(r.get("poster_url") or "").strip() for r in results if str(r.get("poster_url") or "").strip().startswith("http")] + poster_only_urls
+    all_posters.sort(key=lambda u: 1 if "upload.wikimedia.org" in u.lower() else 0)
+    if all_posters:
+        poster_url = all_posters[0]
     out = {
         "found": True,
         "title_resolved": str(primary.get("title_resolved") or clean_name),
@@ -550,6 +580,7 @@ def browse_story_knowledge(
         "story_beats": merged_beats,
         "opening_premise": opening_premise,
         "full_story_arc": full_arc,
+        "poster_url": poster_url,
     }
     _STORY_CACHE[cache_k] = out
     logger.info(
@@ -586,3 +617,29 @@ def get_story_slice_for_fraction(
     lo = max(0, center - 1)
     hi = min(m, center + 2)
     return " ".join(pool[lo:hi])[:420]
+
+
+def download_title_poster(poster_url: str, dest_path: str) -> Optional[str]:
+    """Downloads verified movie/TV title poster image locally when no embedded title card exists in clip."""
+    url = str(poster_url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return None
+    try:
+        is_wiki = "wikipedia.org" in url.lower() or "wikimedia.org" in url.lower()
+        hdrs = {"User-Agent": (_WIKI_UA if is_wiki else _BROWSER_UA)}
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            blob = resp.read()
+        if not blob or len(blob) < 4096:
+            return None
+        import os as _os
+        from PIL import Image as _PILImage
+        import io as _io
+        img = _PILImage.open(_io.BytesIO(blob)).convert("RGB")
+        if min(img.size) < 160:
+            return None
+        _os.makedirs(_os.path.dirname(_os.path.abspath(dest_path)), exist_ok=True)
+        img.save(dest_path, format="JPEG", quality=92)
+        return dest_path if _os.path.isfile(dest_path) else None
+    except Exception:
+        return None

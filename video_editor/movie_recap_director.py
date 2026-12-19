@@ -70,6 +70,8 @@ class RecapBeat:
     is_cliffhanger: bool = False
     cta_narration: str = ""  # Optional second phase over blur + Subscribe/Bell popup
     chapter_label: str = ""
+    tts_narration: str = ""  # Optional native script pronunciation when narration is Romanized Tinglish/Hinglish
+    poster_path: str = ""  # Optional local poster backdrop when no embedded title card exists in clip
     audio_path: str = ""
     audio_dur: float = 0.0
     cta_audio_path: str = ""
@@ -565,15 +567,19 @@ def _fetch_public_plot_context(movie_name: str, release_year: str = "", industry
 
 
 _KEEP_ENGLISH_WORDS = {
-    "secret", "emergency", "phone", "call", "basement", "room", "office", "police", "agent",
+    "secret", "secretly", "emergency", "phone", "call", "basement", "room", "office", "police", "agent",
     "monster", "alien", "spaceship", "trap", "escape", "plan", "twist", "climax", "shock",
-    "surprise", "evidence", "clue", "file", "files", "security", "camera", "alarm", "guard",
+    "surprise", "evidence", "clue", "clues", "file", "files", "security", "camera", "alarm", "guard",
     "boss", "mission", "hero", "villain", "sniper", "target", "hospital", "doctor", "station",
-    "message", "video", "bomb", "gun", "knife", "blood", "killer", "murder", "team", "lab",
-    "laboratory", "code", "vault", "glass", "window", "corridor", "family", "friend", "truth",
+    "message", "video", "bomb", "bombs", "gun", "knife", "blood", "killer", "murder", "team", "lab",
+    "laboratory", "code", "vault", "glass", "window", "corridor", "family", "friend", "friends", "truth",
     "problem", "tension", "fight", "danger", "truck", "car", "airport", "train", "night",
     "suspect", "investigate", "investigation", "warning", "accident", "attack", "robot", "virus",
-    "part", "movie", "story", "friend", "friends", "door", "chase", "follow", "help", "save",
+    "part", "movie", "story", "door", "chase", "follow", "help", "save",
+    "mafia", "gang", "gangster", "gangsters", "minister", "mayor", "kidnap", "kidnapped", "scam", "scams",
+    "company", "branch", "tax", "crime", "shootout", "arrest", "arrested", "contract", "politician",
+    "leader", "bank", "loan", "records", "rob", "rescue", "witness", "deal", "dealings", "control",
+    "city", "commissioner", "blackmail", "extortion", "murdered", "assassins", "assassinate", "exports", "imports",
 }
 
 
@@ -587,8 +593,18 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("విచ్ఛిన్నం చేస్తుంది", "పగలగొడుతుంది"),
             ("విచ్ఛిన్నం చేశాడు", "పగలగొట్టాడు"),
             ("విచ్ఛిన్నం చేశారు", "పగలగొట్టారు"),
+            ("నివసిస్తున్నాడు", "ఉంటాడు"),
+            ("నివసిస్తుంది", "ఉంటుంది"),
+            ("నివసిస్తున్నారు", "ఉంటారు"),
+            ("చేరుకుంటాడు", "వస్తాడు"),
+            ("చేరుకుంటుంది", "వస్తుంది"),
+            ("ప్రతిస్పందిస్తాడు", "రియాక్ట్ అవుతాడు"),
+            ("దొంగిలింపబడ్డాయి", "దొంగిలించారు"),
+            ("గురించి తెలుసుకుంటాడు", "గురించి తెలుసుకుంటాడు"),
             (" , ఇంకా ", ", ఇంకా "),
             ("మరియు ", ", ఇంకా "),
+            ("అయితే,", "కానీ"),
+            ("కాబట్టి,", "అందుకే"),
             ("వినిపించాడు", "వింటాడు"),
             ("గుర్తించాడు", "చూస్తాడు"),
             ("షాడోలు", "నీడలు"),
@@ -597,7 +613,7 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
         s = re.sub(r"\s+,", ",", s)
-        if lang_mix == "natural_mix":
+        if lang_mix in ("natural_mix", "tinglish"):
             loan_pairs = [
                 ("అత్యవసర", "emergency"),
                 ("రహస్య", "secret"),
@@ -611,25 +627,158 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("నిజాన్ని", "truth ని"),
                 ("సమస్య", "problem"),
                 ("ప్రమాదం", "danger"),
+                ("పోలీసులు", "policelu"),
+                ("నగరంలో", "city లో"),
+                ("నగరం", "city"),
+                ("కంపెనీ", "company"),
+                ("మంత్రి", "minister"),
+                ("మేయర్", "mayor"),
+                ("నేరస్తులు", "gangsters"),
+                ("సహాయకుడు", "right-hand"),
             ]
             for old_t, new_e in loan_pairs:
                 s = s.replace(old_t, new_e)
-    elif lang_k == "hi" and lang_mix == "natural_mix":
-        for old_t, new_e in (("आपातकालीन", "emergency"), ("गुप्त", "secret"), ("अस्पताल", "hospital"), ("प्रयोगशाला", "lab"), ("खतरा", "danger")):
+    elif lang_k == "hi" and lang_mix in ("natural_mix", "tinglish"):
+        for old_t, new_e in (("आपातकालीन", "emergency"), ("गुप्त", "secret"), ("अस्पताल", "hospital"), ("प्रयोगशाला", "lab"), ("खतरा", "danger"), ("पुलिस", "police"), ("शहर", "city")):
             s = s.replace(old_t, new_e)
-    elif lang_k == "ta" and lang_mix == "natural_mix":
+    elif lang_k == "ta" and lang_mix in ("natural_mix", "tinglish"):
         for old_t, new_e in (("அவசர", "emergency"), ("ரகசிய", "secret"), ("மருத்துவமனை", "hospital"), ("திட்டம்", "plan")):
             s = s.replace(old_t, new_e)
-    elif lang_k == "ml" and lang_mix == "natural_mix":
+    elif lang_k == "ml" and lang_mix in ("natural_mix", "tinglish"):
         for old_t, new_e in (("അടിയന്തര", "emergency"), ("രഹസ്യ", "secret"), ("ആശുപത്രി", "hospital"), ("പദ്ധതി", "plan")):
             s = s.replace(old_t, new_e)
-    elif lang_k == "kn" and lang_mix == "natural_mix":
+    elif lang_k == "kn" and lang_mix in ("natural_mix", "tinglish"):
         for old_t, new_e in (("ತುರ್ತು", "emergency"), ("ರಹಸ್ಯ", "secret"), ("ಆಸ್ಪತ್ರೆ", "hospital"), ("ಯೋಜನೆ", "plan")):
             s = s.replace(old_t, new_e)
-    if lang_mix == "natural_mix":
+    if lang_mix in ("natural_mix", "tinglish"):
         s = re.sub(r"([\u0900-\u0d7f])([A-Za-z])", r"\1 \2", s)
         s = re.sub(r"([A-Za-z])([\u0900-\u0d7f])", r"\1 \2", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+_INDIC_BLOCKS = (
+    # Telugu (0x0C00), Devanagari (0x0900), Kannada (0x0C80), Malayalam (0x0D00), Tamil (0x0B80)
+    (0x0C00, 0x0C7F),
+    (0x0900, 0x097F),
+    (0x0C80, 0x0CFF),
+    (0x0D00, 0x0D7F),
+    (0x0B80, 0x0BFF),
+)
+
+_TE_VOWELS = {
+    0x05: "a", 0x06: "aa", 0x07: "i", 0x08: "ee", 0x09: "u", 0x0A: "oo",
+    0x0B: "ru", 0x0E: "e", 0x0F: "e", 0x10: "ai", 0x12: "o", 0x13: "o", 0x14: "au",
+}
+_TE_CONSONANTS = {
+    0x15: "k", 0x16: "kh", 0x17: "g", 0x18: "gh", 0x19: "ng",
+    0x1A: "ch", 0x1B: "ch", 0x1C: "j", 0x1D: "jh", 0x1E: "ny",
+    0x1F: "t", 0x20: "th", 0x21: "d", 0x22: "dh", 0x23: "n",
+    0x24: "t", 0x25: "th", 0x26: "d", 0x27: "dh", 0x28: "n", 0x29: "n",
+    0x2A: "p", 0x2B: "ph", 0x2C: "b", 0x2D: "bh", 0x2E: "m",
+    0x2F: "y", 0x30: "r", 0x31: "r", 0x32: "l", 0x33: "l", 0x34: "l",
+    0x35: "v", 0x36: "sh", 0x37: "sh", 0x38: "s", 0x39: "h",
+}
+_TE_MATRAS = {
+    0x3E: "aa", 0x3F: "i", 0x40: "ee", 0x41: "u", 0x42: "oo", 0x43: "ru",
+    0x46: "e", 0x47: "e", 0x48: "ai", 0x4A: "o", 0x4B: "o", 0x4C: "au",
+    0x02: "m", 0x03: "ha", 0x01: "n",
+}
+
+
+def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
+    """
+    Deterministic Unicode Indic-syllable to natural spoken Romanized Tinglish/Hinglish converter
+    (preserves all existing English words untouched while making spoken scripts readable to record).
+    """
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    if all(ord(c) < 256 for c in s):
+        return s
+
+    out: List[str] = []
+    # Map codepoints normalized to base script offset (Telugu 0x0C00, Devanagari 0x0900, Kannada 0x0C80, Malayalam 0x0D00, Tamil 0x0B80)
+    n = len(s)
+    i = 0
+    while i < n:
+        ch = s[i]
+        cp = ord(ch)
+        base = None
+        for b_lo, b_hi in _INDIC_BLOCKS:
+            if b_lo <= cp <= b_hi:
+                base = b_lo
+                break
+        if base is None:
+            out.append(ch)
+            i += 1
+            continue
+        off = cp - base
+        if 0x66 <= off <= 0x6F:
+            out.append(str(off - 0x66))
+            i += 1
+        elif off in _TE_VOWELS:
+            out.append(_TE_VOWELS[off])
+            i += 1
+        elif off in _TE_CONSONANTS:
+            cons = _TE_CONSONANTS[off]
+            nxt_off = (ord(s[i + 1]) - base) if (i + 1 < n and base <= ord(s[i + 1]) <= base + 0x7F) else -1
+            if nxt_off == 0x4D:  # Virama / Halant
+                out.append(cons)
+                i += 2
+            elif nxt_off in _TE_MATRAS and nxt_off not in (0x01, 0x02, 0x03):
+                out.append(cons + _TE_MATRAS[nxt_off])
+                i += 2
+            else:
+                # Trim inherent trailing 'a' only at end of non-Te/Devanagari word if short
+                end_word = (i + 1 >= n) or (ord(s[i + 1]) < base or ord(s[i + 1]) > base + 0x7F)
+                if base == 0x0900 and end_word and len(out) > 0:
+                    out.append(cons)
+                else:
+                    out.append(cons + "a")
+                i += 1
+        elif off in _TE_MATRAS:
+            if off == 0x02:
+                # Context-aware anusvara: 'm' before labials (p, b, m) or word end, 'n' before ch/j/t/d/k/g/s
+                nxt_ch = ""
+                if i + 1 < n and base <= ord(s[i + 1]) <= base + 0x7F:
+                    nxt_ch = _TE_CONSONANTS.get(ord(s[i + 1]) - base, "")
+                out.append("m" if (not nxt_ch or nxt_ch[0] in ("p", "b", "m")) else "n")
+            else:
+                out.append(_TE_MATRAS[off])
+            i += 1
+        elif off == 0x64:  # Danda
+            out.append(".")
+            i += 1
+        else:
+            i += 1
+
+    res = "".join(out)
+    # Polish natural spoken Roman spelling patterns
+    res = res.replace("oo", "u").replace("maa", "ma").replace("naa", "na").replace("kaa", "ka").replace("taa", "ta")
+    res = re.sub(r"([A-Za-z0-9])\s+(ni|ki|ko|lo|to|tho|pai|gurinchi)\b", r"\1 \2", res)
+    res = re.sub(r"\s+([,.!?])", r"\1", res)
+    res = re.sub(r"\s+", " ", res).strip()
+    if res and res[0].islower():
+        res = res[0].upper() + res[1:]
+    return res
+
+
+_VISUAL_FILLER_RE = re.compile(
+    r"(?:dark night sky|illuminated by streetlights|under (?:the )?streetlights|glowing streetlights|"
+    r"against a dark sky|dimly lit room|in a dimly lit|in the shadows|soft lighting|"
+    r"night setting|daylight setting|indoor setting|blurry background|close-?up shot|"
+    r"wearing a [a-z]+ shirt|standing in front of)",
+    re.IGNORECASE,
+)
+
+
+def _strip_visual_furniture(text: str) -> str:
+    s = _VISUAL_FILLER_RE.sub("", str(text or "")).strip()
+    s = re.sub(r"\s+,", ",", s)
+    s = re.sub(r"\s+", " ", s).strip(" ,;-")
+    if s and not s.endswith((".", "!", "?")):
+        s += "."
+    return s
 
 
 def _naturalize_telugu_conversational(s: str, lang_mix: str = "natural_mix") -> str:
@@ -694,13 +843,19 @@ def _translate_texts_batch(
     llm_director: Any = None,
     movie_name: str = "",
     lang_mix: str = "natural_mix",
+    keep_names: Optional[List[str]] = None,
 ) -> List[str]:
     """
     Translates crisp English AI scene summaries into natural target narration (e.g. Telugu+English Mix or Pure Telugu)
-    concurrently in 1-to-1 alignment, preserving everyday English words when `lang_mix == 'natural_mix'`.
+    concurrently in 1-to-1 alignment, preserving character names & everyday English words when `lang_mix == 'natural_mix'`.
     """
     lang_norm = str(language or "en").strip().lower()[:2]
     mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
+    keep_name_toks = {
+        tok.lower()
+        for nm in ([movie_name] + list(keep_names or []))
+        for tok in re.findall(r"[A-Za-z]{3,}", str(nm or ""))
+    }
     cleaned_inputs = [_clean_english_plot_line(t) or str(t or "").strip() for t in texts]
     if not cleaned_inputs or lang_norm in ("", "en", "au"):
         return cleaned_inputs
@@ -720,7 +875,8 @@ def _translate_texts_batch(
                 if lang_norm in ("te", "hi", "ta", "ml", "kn") and mix_norm == "natural_mix":
                     def _mask_en(m):
                         w = m.group(0)
-                        if w.lower() in _KEEP_ENGLISH_WORDS:
+                        wl = w.lower()
+                        if wl in _KEEP_ENGLISH_WORDS or wl in keep_name_toks:
                             k = len(saved_toks)
                             saved_toks.append(w)
                             return f"XENG{k}X"
@@ -938,34 +1094,116 @@ def _describe_chapter_visual(
             except Exception:
                 pass
 
-        light = "dark night" if luma < 72.0 else ("bright daylight" if luma > 135.0 else "moody indoor")
-        if n_people >= 3:
-            subj = f"group of {n_people} people"
-        elif n_people == 2 or auto_mode == "two_speaker_cut":
-            subj = "two characters"
-        elif n_people == 1:
-            subj = "a lone person"
-        else:
-            subj = "wide scene"
+        pace = "high-stakes confrontation" if mot >= 10.0 else ("fast movement" if mot >= 4.5 else "tense exchange")
+        prop_txt = f" around a {props[0]}" if props else ""
+        vis_tag = f"{subj}, {pace}{prop_txt}"
 
-        pace = "fast action chase" if mot >= 10.0 else ("brisk movement" if mot >= 4.5 else "quiet tense moment")
-        prop_txt = f" near a {props[0]}" if props else ""
-        vis_tag = f"{light}, {subj}, {pace}{prop_txt}"
-
-        # Compose crisp storyteller fallback when speech and VLM are unavailable
+        # Compose crisp story-event fallback (zero lighting/scenery descriptions)
         if n_people >= 3 and mot >= 9.0:
-            px_sent = f"Several people rush through a chaotic {light} moment{prop_txt}."
+            px_sent = f"Chaos erupts as several people clash during a {pace}{prop_txt}."
         elif n_people >= 3:
-            px_sent = f"A crowd of {n_people} people gathers during a tense {light} scene{prop_txt}."
+            px_sent = f"Multiple characters gather as pressure escalates around the group{prop_txt}."
         elif n_people == 2 or auto_mode == "two_speaker_cut":
-            px_sent = f"Two people confront each other during a {pace} in a {light} setting{prop_txt}."
+            px_sent = f"Two opponents face off in a {pace}{prop_txt}."
         elif props:
-            px_sent = f"Someone spots a {props[0]} in a {light} setting during a {pace}."
+            px_sent = f"Someone makes a decisive move involving a {props[0]}."
         else:
-            px_sent = f"A character moves cautiously through a {light} {pace}."
+            px_sent = f"A key character pushes the plan forward despite rising risk."
         return vis_tag, px_sent
     except Exception:
         return "dramatic story moment", "Tension deepens as events push the characters into a harder spot."
+
+
+def _align_story_beats_to_windows(
+    story_beats: List[str],
+    cand_specs: List[Dict[str, Any]],
+    num_out: int,
+    part: int = 1,
+    num_parts: int = 2,
+    char_names: Optional[List[str]] = None,
+) -> List[int]:
+    """
+    Monotonic Dynamic Programming aligner pairing chronological Story Beats cleanly against
+    actual candidate movie video windows (using spoken dialogue + VLM visual action tokens +
+    gentle timeline prior) so songs/interludes are skipped and narration stays synced to footage.
+    """
+    K = len(cand_specs)
+    N = max(1, min(num_out, K))
+    if not story_beats or K <= N:
+        if K <= 1:
+            return [0]
+        return [min(K - 1, int(round(i * (K - 1) / float(max(1, N - 1))))) for i in range(N)]
+
+    total_sb = len(story_beats)
+    if part == 1 and num_parts >= 2 and total_sb >= 6:
+        sb_pool = story_beats[: max(3, int(round(total_sb * 0.70)))]
+    elif part >= 2 and num_parts >= 2 and total_sb >= 6:
+        sb_pool = story_beats[max(0, int(round(total_sb * 0.50))) :]
+    else:
+        sb_pool = list(story_beats)
+    M = len(sb_pool)
+
+    # Sample target storyline beats corresponding to output indices 0..N-1
+    target_sb = [sb_pool[min(M - 1, int(round(i * (M - 1) / float(max(1, N - 1)))))] for i in range(N)]
+    stop_t = {"the", "and", "with", "that", "this", "from", "into", "for", "his", "her", "their", "they", "then", "when", "after", "before", "where", "while", "who", "whom", "which", "have", "has", "had", "was", "were", "are"}
+    char_lows = {c.lower() for c in (char_names or []) if len(c) >= 3}
+
+    def _toks(txt: str) -> set[str]:
+        return {w for w in re.findall(r"[a-z]{3,}", (txt or "").lower()) if w not in stop_t}
+
+    sb_toks = [_toks(s) for s in target_sb]
+    win_toks = [_toks(f"{sp.get('spoken_clues', '')} {sp.get('vlm_desc', '')} {sp.get('vis_yolo', '')}") for sp in cand_specs]
+
+    # Action / confrontation match score matrix score[i][j]
+    neg_inf = -1e9
+    dp = [[neg_inf] * K for _ in range(N)]
+    parent = [[-1] * K for _ in range(N)]
+
+    def _pair_score(i: int, j: int) -> float:
+        sb_l = target_sb[i].lower()
+        st = sb_toks[i]
+        wt = win_toks[j]
+        overlap = len(st & wt)
+        char_hits = sum(1.5 for cn in char_lows if cn in sb_l and cn in wt)
+        sp_j = cand_specs[j]
+        # Match dialogue drama / action energy
+        action_hit = 0.0
+        if any(k in sb_l for k in ("fight", "attack", "kill", "chase", "shoot", "bomb", "explod", "assass", "rob")) and ("chase" in (sp_j.get("vis_yolo") or "") or "crowd" in (sp_j.get("vis_yolo") or "") or "action" in (sp_j.get("vlm_desc") or "").lower()):
+            action_hit += 0.65
+        if any(k in sb_l for k in ("talk", "meet", "tell", "ask", "warn", "promi", "blackmail", "confess", "arrest", "request")) and sp_j.get("auto_mode") == "two_speaker_cut":
+            action_hit += 0.55
+        # Soft chronological prior centered on i/(N-1) vs j/(K-1)
+        f_i = i / float(max(1, N - 1))
+        f_j = j / float(max(1, K - 1))
+        prior = 0.90 * math.exp(-((f_i - f_j) ** 2) / 0.09)
+        return overlap * 0.85 + char_hits + action_hit + prior
+
+    for j in range(K - N + 1):
+        dp[0][j] = _pair_score(0, j)
+
+    for i in range(1, N):
+        max_j = K - (N - i)
+        for j in range(i, max_j + 1):
+            sc = _pair_score(i, j)
+            best_prev = neg_inf
+            best_pj = -1
+            # Limit lookback step cleanly so alignment covers the timeline without clumping
+            min_pj = max(i - 1, j - max(4, (K // max(1, N)) * 3))
+            for pj in range(min_pj, j):
+                val = dp[i - 1][pj] + sc
+                if val > best_prev:
+                    best_prev = val
+                    best_pj = pj
+            dp[i][j] = best_prev
+            parent[i][j] = best_pj
+
+    best_end_j = max(range(N - 1, K), key=lambda j: dp[N - 1][j])
+    chosen = [0] * N
+    cur_j = best_end_j
+    for i in range(N - 1, -1, -1):
+        chosen[i] = cur_j
+        cur_j = parent[i][cur_j]
+    return chosen
 
 
 def generate_recap_beat_plan_from_cues(
@@ -985,12 +1223,14 @@ def generate_recap_beat_plan_from_cues(
     lang_mix: str = "natural_mix",
     progress_cb: Optional[Callable[[int, str], None]] = None,
     story_info: Optional[Dict[str, Any]] = None,
+    script_style: str = "native",
+    poster_path: str = "",
 ) -> List[RecapBeat]:
     """
     Hybrid Story-Browser + Video-Scene Bifurcation Director:
-    Combines external film/TV storyline & character knowledge (`story_browser`) with
-    actual video frame inspection (SmolVLM + YuNet + YOLOv8n) and spoken Whisper cues
-    to craft hooking, non-repetitive scene-by-scene narration across every beat.
+    Combines external film/TV storyline & character roles (`story_browser`) with
+    monotonic DP scene alignment (SmolVLM + YuNet + YOLOv8n + filtered dialogue)
+    to craft gripping, non-repetitive storytelling narration synced to footage.
     """
     from .story_browser import browse_story_knowledge, get_story_slice_for_fraction
 
@@ -1003,13 +1243,14 @@ def generate_recap_beat_plan_from_cues(
         llm_director is not None
         and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
     )
-    # Deduplicate repetitive consecutive dialogue and strip short meaningless filler cues
-    _filler_re = re.compile(r"^(?:yes|no|yeah|ok|okay|hello|hi|hey|please|sorry|thank you|thanks|madam|sir|hm+|uh+|ah+|what|why)[.!?, ]*$", re.IGNORECASE)
+    # Deduplicate repetitive dialogue, song lyrics, and noisy filler cues
+    _filler_re = re.compile(r"^(?:yes|no|yeah|ok|okay|hello|hi|hey|please|sorry|thank you|thanks|madam|sir|hm+|uh+|ah+|what|why|la+|na+|oh+)[.!?, ]*$", re.IGNORECASE)
+    _song_re = re.compile(r"(?:♪|\b(?:la\s+la|oh\s+oh|na\s+na|hey\s+hey|baby\s+baby)\b)", re.IGNORECASE)
     filtered_cues: List[Tuple[float, float, str]] = []
     prev_toks: set[str] = set()
     for cs, ce, ctxt in (cues or []):
         clean_t = re.sub(r"\s+", " ", str(ctxt or "")).strip()
-        if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t):
+        if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t) or _song_re.search(clean_t):
             continue
         toks = {w for w in re.findall(r"[a-z0-9\u0c00-\u0c7f\u0900-\u097f\u0b80-\u0bff]+", clean_t.lower()) if len(w) > 2}
         if prev_toks and toks and (len(toks & prev_toks) / float(max(1, len(toks | prev_toks)))) >= 0.72:
@@ -1066,6 +1307,7 @@ def generate_recap_beat_plan_from_cues(
                     break
 
     mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
+    use_romanized = (str(script_style or "").strip().lower() == "romanized") or (str(lang_mix or "").strip().lower() == "tinglish")
     yr_str = str(release_year or "").strip()
     ind_str = str(industry or "").strip()
     ind_pure = _prepare_tts_pronunciation(ind_str, language, lang_mix="pure_native")
@@ -1120,39 +1362,46 @@ def generate_recap_beat_plan_from_cues(
             )
             if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
                 intro_hook_en = premise_first
+    story_chars = list((story_info or {}).get("characters") or [])
+    char_glossary = ", ".join(story_chars[:6])
     if intro_hook_en:
-        hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm)[0]
+        hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
         intro_raw = f"{hook_loc} — ఇదే {movie_name} story!" if language == "te" else f"{hook_loc} ({movie_name})"
     else:
         intro_raw = intro_base
-    intro_line = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
+    intro_tts = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
+    intro_disp = _transliterate_indic_to_roman(intro_tts, language=language) if (use_romanized and language != "en") else intro_tts
     beats.append(RecapBeat(
         index=1,
-        narration=intro_line,
+        narration=intro_disp,
+        tts_narration=(intro_tts if intro_disp != intro_tts else ""),
         scene_start=title_s,
         scene_end=title_e,
         shot_mode="title_wide",
         is_title_card=True,
         chapter_label="Title Card & Hook",
+        poster_path=(poster_path if (not title_hit and poster_path) else ""),
     ))
 
-    story_chars = list((story_info or {}).get("characters") or [])
-    char_glossary = ", ".join(story_chars[:6])
-
-    # 1. Select exact visual shot + extract real video keyframe + gather window dialogue per chapter
+    # 1. Sample candidate video windows across the arc, inspect visuals + VLM, then DP-align to Story Beats!
     from .scene_vision import describe_keyframes_batch, extract_clean_chapter_frame
 
     total_chaps = max(1, num_beats - 2)
-    chapter_specs: List[Dict[str, Any]] = []
-    chapter_frames: List[Optional[Any]] = []
+    story_beats_list = list((story_info or {}).get("story_beats") or [])
+    has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
+    cand_count = max(total_chaps, min(40, int(round(total_chaps * 1.45)))) if has_story_beats else total_chaps
+    cand_step = (end_t - start_t) / float(max(1, cand_count))
+
+    cand_specs: List[Dict[str, Any]] = []
+    cand_frames: List[Optional[Any]] = []
     used_cue_sigs: set[str] = set()
     non_generic_cues = [
         c for c in cues
         if "crucial visual confrontation" not in c[2].lower() and "key turning point" not in c[2].lower()
     ]
-    for idx in range(total_chaps):
-        w0 = start_t + idx * step
-        w1 = w0 + step
+    for c_idx in range(cand_count):
+        w0 = start_t + c_idx * cand_step
+        w1 = w0 + cand_step
         sub_cues = [c for c in non_generic_cues if w0 <= c[0] < w1]
         if not sub_cues:
             pts = np.linspace(min(duration_sec - 8.0, w0 + 1.0), min(duration_sec - 4.0, max(w0 + 2.0, w1 - 4.0)), 4)
@@ -1161,13 +1410,13 @@ def generate_recap_beat_plan_from_cues(
         mid_ts = (scene_s + scene_e) * 0.5
         vis_ctx, vis_px_fallback = _describe_chapter_visual(cap, mid_ts, auto_mode, yunet=yunet, yolo=yolo, use_yolo=use_yolo)
         kf_img = extract_clean_chapter_frame(cap, mid_ts, duration_sec)
-        chapter_frames.append(kf_img)
+        cand_frames.append(kf_img)
 
         scene_cues = [c for c in sub_cues if c[2] and (scene_s - 12.0) <= c[0] <= (scene_e + 12.0)] or [c for c in sub_cues if c[2]]
         cleaned_cues: List[str] = []
         for c in scene_cues:
             cl = _clean_english_plot_line(c[2]) or c[2]
-            if not cl or len(cl) < 10 or "|" in cl or cl.startswith(("–", "-", "¿")):
+            if not cl or len(cl) < 12 or "|" in cl or cl.startswith(("–", "-", "¿")):
                 continue
             csig = re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", cl.lower())[:40]
             if csig and csig not in used_cue_sigs and cl not in cleaned_cues:
@@ -1176,48 +1425,66 @@ def generate_recap_beat_plan_from_cues(
         for rc in rich_cues[:2]:
             used_cue_sigs.add(re.sub(r"[^a-z0-9\u0900-\u0d7f]+", "", rc.lower())[:40])
 
-        arc_role = (
-            "OPENING HOOK" if idx == 0
-            else (("PART 1 CLIFFHANGER" if num_parts >= 2 else "FINAL CLIMAX") if idx >= max(1, total_chaps - 1) else "CHRONOLOGICAL SCENE")
-        )
-        chapter_specs.append({
-            "idx": idx,
+        cand_specs.append({
+            "cand_idx": c_idx,
             "scene_s": scene_s,
             "scene_e": scene_e,
             "auto_mode": auto_mode,
-            "arc_role": arc_role,
             "vis_yolo": vis_ctx,
             "vis_px_fallback": vis_px_fallback,
-            "spoken_clues": " ".join(cleaned_cues[:4])[:240],
-            "scene_cues": rich_cues[:6],
+            "spoken_clues": " ".join(cleaned_cues[:4])[:220],
+            "scene_cues": rich_cues[:5],
         })
 
     if cap is not None:
         cap.release()
 
-    # Run batched SmolVLM-256M real visual scene reader across all captured keyframes!
     if progress_cb:
-        progress_cb(68, f"Analyzing {len(chapter_frames)} movie keyframes with Scene Vision AI...")
-    vlm_descriptions = describe_keyframes_batch(chapter_frames, batch_size=6, progress_cb=progress_cb)
-    total_ch_m1 = max(1, len(chapter_specs) - 1)
-    for pos_c, (sp, vlm_txt) in enumerate(zip(chapter_specs, vlm_descriptions)):
-        sp["vlm_desc"] = vlm_txt
-        vis_combined = f"{vlm_txt} ({sp['vis_yolo']})".strip(" ()") if vlm_txt else sp["vis_yolo"]
-        sp["shot_hint"] = f"{sp['arc_role']} [{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] | ON SCREEN: {vis_combined}"
+        progress_cb(68, f"Analyzing {len(cand_frames)} movie keyframes with Scene Vision AI...")
+    vlm_descriptions = describe_keyframes_batch(cand_frames, batch_size=6, progress_cb=progress_cb)
+    for sp, vlm_txt in zip(cand_specs, vlm_descriptions):
+        sp["vlm_desc"] = _strip_visual_furniture(vlm_txt) if vlm_txt else ""
+
+    # Monotonic DP selection mapping exact chronological plot events onto matching video windows
+    if has_story_beats:
+        dp_indices = _align_story_beats_to_windows(
+            story_beats_list,
+            cand_specs,
+            total_chaps,
+            part=part,
+            num_parts=num_parts,
+            char_names=story_chars,
+        )
+    else:
+        dp_indices = [min(len(cand_specs) - 1, int(round(i * (len(cand_specs) - 1) / float(max(1, total_chaps - 1))))) for i in range(total_chaps)]
+
+    chapter_specs: List[Dict[str, Any]] = []
+    total_ch_m1 = max(1, len(dp_indices) - 1)
+    for pos_c, cand_i in enumerate(dp_indices):
+        sp = dict(cand_specs[cand_i])
+        sp["idx"] = pos_c
+        sp["arc_role"] = (
+            "OPENING HOOK" if pos_c == 0
+            else (("PART 1 CLIFFHANGER" if num_parts >= 2 else "FINAL CLIMAX") if pos_c >= max(1, total_chaps - 1) else "CHRONOLOGICAL SCENE")
+        )
         frac = pos_c / float(total_ch_m1)
-        story_slice = get_story_slice_for_fraction(story_info or {}, frac, part=part, num_parts=num_parts) if (story_info and story_info.get("found")) else ""
+        story_slice = get_story_slice_for_fraction(story_info or {}, frac, part=part, num_parts=num_parts) if has_story_beats else ""
         sp["story_slice"] = story_slice
+        sp["shot_hint"] = f"{sp['arc_role']} [{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}]"
+
+        # Prefer Plot truth first; keep Visual Action brief & drop scenery; use Spoken dialogue only when consistent
         ev_parts = []
         if story_slice:
-            ev_parts.append(f"Plot: {story_slice[:210]}")
-        if vlm_txt:
-            ev_parts.append(f"Screen: {vlm_txt}")
-        elif sp["vis_yolo"] and sp["vis_yolo"] != "dramatic story moment":
-            ev_parts.append(f"Screen: {sp['vis_yolo']}")
-        if sp["spoken_clues"]:
-            ev_parts.append(f"Said: {sp['spoken_clues'][:150]}")
-        sp["snippet"] = " | ".join(ev_parts)[:420] or sp["vis_px_fallback"]
-        sp["fallback"] = _clean_english_plot_line(vlm_txt or sp["vis_px_fallback"])[:155]
+            ev_parts.append(f"Plot: {story_slice[:260]}")
+        v_clean = sp.get("vlm_desc") or sp.get("vis_yolo") or ""
+        if v_clean and v_clean != "dramatic story moment":
+            ev_parts.append(f"Action: {v_clean[:120]}")
+        # Only feed Whisper cues when NO detailed Plot exists or when cues reinforce story characters cleanly
+        if sp["spoken_clues"] and (not story_slice or any(ch.lower() in sp["spoken_clues"].lower() for ch in story_chars[:6])):
+            ev_parts.append(f"Said: {sp['spoken_clues'][:130]}")
+        sp["snippet"] = " | ".join(ev_parts)[:440] or sp["vis_px_fallback"]
+        sp["fallback"] = _clean_english_plot_line(story_slice or sp["vlm_desc"] or sp["vis_px_fallback"])[:180]
+        chapter_specs.append(sp)
 
     _STOP_WORDS = {
         "the", "a", "an", "in", "on", "at", "to", "of", "for", "with", "and", "or", "but", "as",
@@ -1275,11 +1542,19 @@ def generate_recap_beat_plan_from_cues(
                 return True
         return False
 
-    # 2. Combined Story-Arc + Video-Scene Bifurcation Storyteller Pipeline (Qwen2.5-1.5B)
+    # 2. Combined Story-Arc + Character-Role + Video-Scene Storyteller Pipeline (Qwen2.5-1.5B)
     narrations: Dict[int, str] = {}
-    story_bible = str((story_info or {}).get("full_story_arc") or "")[:900]
+    story_bible = str((story_info or {}).get("full_story_arc") or "")[:3200]
+    role_card = ""
     if has_ready_llm and chapter_specs:
-        if not story_bible:
+        if story_bible:
+            role_sys = (
+                f"Read this synopsis of '{(story_info or {}).get('title_resolved') or movie_name}'. "
+                "List ONLY the top 5 main character names and their exact roles in ONE concise comma-separated line "
+                "(e.g. 'Surya (ambitious gangster), Ajay Bhardwaj (police commissioner), Chitra (Ajay's daughter), Jaidev (rival minister)')."
+            )
+            role_card = (_llm_chat_generate(llm_director, role_sys, story_bible[:2400], max_tokens=110) or "").splitlines()[0].strip()[:260]
+        else:
             sample_digest = "\n".join(
                 f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
                 for sp in chapter_specs[::max(1, len(chapter_specs) // 10)][:10]
@@ -1291,38 +1566,39 @@ def generate_recap_beat_plan_from_cues(
             story_bible = (_llm_chat_generate(llm_director, bible_sys, sample_digest, max_tokens=140) or "")[:400]
 
         prev_tail = ""
-        glossary_hint = f"CHARACTERS: {char_glossary}\n" if char_glossary else ""
-        bible_note = f"{glossary_hint}STORY ARC CONTEXT: {story_bible}\n" if (story_bible or glossary_hint) else ""
+        glossary_hint = f"CHARACTER ROLES (NEVER confuse who does what): {role_card or char_glossary}\n" if (role_card or char_glossary) else ""
+        bible_note = f"{glossary_hint}STORY ARC: {story_bible[:1400]}\n" if (story_bible or glossary_hint) else ""
         total_chaps_n = max(1, len(chapter_specs))
         for b_start in range(0, total_chaps_n, 4):
             if progress_cb:
                 progress_cb(86 + int((b_start / total_chaps_n) * 9), f"Writing scene narration {b_start + 1}-{min(total_chaps_n, b_start + 4)}/{total_chaps_n}...")
             chunk = chapter_specs[b_start:b_start + 4]
             menu = "\n".join(
-                f"[{sp['idx']}] {sp['snippet'][:320]}"
+                f"[{sp['idx']}] {sp['snippet'][:340]}"
                 for sp in chunk
             )
-            prev_ctx = f"ALREADY NARRATED (never repeat verbs or phrasing):\n{prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"ALREADY NARRATED (DO NOT repeat verbs, chase wording, or events):\n{prev_tail}\n" if prev_tail else ""
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style: High-retention YouTube/Reels movie recap narrator — vivid, hooking, emotional, suspenseful storytelling that makes viewers unable to scroll away."
+                "Style: High-retention YouTube Movie Recap storyteller — punchy, spoken, suspenseful storytelling that hooks viewers on what happens next."
                 if tone_norm == "viral_hook"
                 else (
-                    "Style: Fast action thriller breakdown — crisp active verbs matching rapid scene cuts and high stakes."
+                    "Style: Fast action thriller breakdown — crisp active verbs showing moves, motives, and high stakes."
                     if tone_norm == "fast_thriller"
-                    else "Style: Rich chronological movie storyteller keeping every plot turn clear, natural, and engaging."
+                    else "Style: Rich chronological movie storyteller keeping every plot turn and character motive crystal clear."
                 )
             )
             sys_p = (
-                f"You are writing a captivating movie recap narration for '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
-                "STRICT RULES:\n"
-                "1. For EVERY [index] item below, write ONE compelling, complete active-voice sentence (13-23 words) combining that beat's Plot context, on-screen visual action, and spoken clues.\n"
-                "2. Retell the action naturally in your own gripping words — NEVER copy raw wiki sentences or labels like 'Plot:', 'Screen:', 'Said:'.\n"
-                "3. Vary your sentence openings and verbs every single line — NEVER repeat earlier phrasing, clichés ('tension builds'), questions, or trailing incomplete clauses.\n"
+                f"You are a popular YouTube movie recap narrator telling the story of '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
+                "STRICT STORYTELLING RULES:\n"
+                "1. Tell WHAT HAPPENS in the story — WHO does WHAT, WHY, and WHAT twist/danger follows (13-22 words per [index]).\n"
+                "2. NEVER describe visual scenery, sky, streetlights, room lighting, furniture, or shirt colors. Focus 100% on plot events, character decisions, and conflict.\n"
+                "3. Name the exact character cleanly (from CHARACTER ROLES) — NEVER mix up hero, police officer, and villain. NEVER echo random unrelated dialogue snippets.\n"
+                "4. Vary sentence openings and verbs every single line — NEVER describe consecutive fights/chases with identical phrasing, and NEVER use clichés ('tension builds', 'turning point unfolds').\n"
                 "Output strictly one line per item formatted as: [index] Sentence."
             )
             usr_p = f"{bible_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(480, 95 * len(chunk)))
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(520, 105 * len(chunk)))
             accepted_recent: List[str] = []
             # Primary parser: clean [idx] / idx: / idx. numbered lines
             for raw_ln in (raw_out or "").splitlines():
@@ -1334,7 +1610,7 @@ def generate_recap_beat_plan_from_cues(
                 if not txt_v or set(txt_v) <= {".", " ", '"', "'"}:
                     continue
                 first_sent = re.split(r"(?<=[.!?])\s+", txt_v)[0]
-                txt_clean = _clean_english_plot_line(first_sent)
+                txt_clean = _strip_visual_furniture(_clean_english_plot_line(first_sent))
                 if txt_clean:
                     narrations[idx_v] = txt_clean
                     accepted_recent.append(txt_clean)
@@ -1448,6 +1724,7 @@ def generate_recap_beat_plan_from_cues(
         llm_director=llm_director,
         movie_name=movie_name,
         lang_mix=mix_norm,
+        keep_names=story_chars,
     )
 
     # Final safety pass: detect & rewrite any post-translation collisions in Indic/English scripts
@@ -1491,17 +1768,20 @@ def generate_recap_beat_plan_from_cues(
         ("kn", "pure_native"): "ಮುಂದೆ ಏನಾಗುತ್ತದೆ ಎಂದು ತಿಳಿಯಲು ಈಗಲೇ ಚಂದಾದಾರರಾಗಿ.",
     }
     for pos, sp in enumerate(chapter_specs):
-        nar = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language, lang_mix=mix_norm)
+        tts_txt = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language, lang_mix=mix_norm)
+        disp_txt = _transliterate_indic_to_roman(tts_txt, language=language) if (use_romanized and language != "en") else tts_txt
         is_last = (pos == len(chapter_specs) - 1)
-        cta_loc = cta_by_lang.get((language, mix_norm)) or cta_by_lang.get((language, "natural_mix")) or "Subscribe now with the bell icon to see what happens in Part 2!"
+        cta_tts = cta_by_lang.get((language, mix_norm)) or cta_by_lang.get((language, "natural_mix")) or "Subscribe now with the bell icon to see what happens in Part 2!"
+        cta_disp = _transliterate_indic_to_roman(cta_tts, language=language) if (use_romanized and language != "en") else cta_tts
         beats.append(RecapBeat(
             index=len(beats) + 1,
-            narration=nar,
+            narration=disp_txt,
+            tts_narration=(tts_txt if disp_txt != tts_txt else ""),
             scene_start=sp["scene_s"],
             scene_end=sp["scene_e"],
             shot_mode=sp["auto_mode"],
             is_cliffhanger=is_last,
-            cta_narration=(cta_loc if is_last else ""),
+            cta_narration=(cta_disp if is_last else ""),
             chapter_label=f"Chapter {sp['idx'] + 1}",
         ))
     return beats
@@ -1857,6 +2137,7 @@ def beats_to_dicts(beats: List[RecapBeat]) -> List[Dict[str, Any]]:
         {
             "index": b.index,
             "narration": b.narration,
+            "tts_narration": b.tts_narration,
             "scene_start": round(float(b.scene_start), 2),
             "scene_end": round(float(b.scene_end), 2),
             "shot_mode": b.shot_mode,
@@ -1864,6 +2145,7 @@ def beats_to_dicts(beats: List[RecapBeat]) -> List[Dict[str, Any]]:
             "is_cliffhanger": bool(b.is_cliffhanger),
             "cta_narration": b.cta_narration,
             "chapter_label": b.chapter_label,
+            "poster_path": b.poster_path,
         }
         for b in (beats or [])
     ]
@@ -1875,6 +2157,7 @@ def dicts_to_beats(items: List[Dict[str, Any]]) -> List[RecapBeat]:
         out.append(RecapBeat(
             index=int(d.get("index") or (pos + 1)),
             narration=str(d.get("narration") or "").strip(),
+            tts_narration=str(d.get("tts_narration") or "").strip(),
             scene_start=float(d.get("scene_start") or 0.0),
             scene_end=float(d.get("scene_end") or 6.0),
             shot_mode=str(d.get("shot_mode") or "scene_wide"),
@@ -1882,6 +2165,7 @@ def dicts_to_beats(items: List[Dict[str, Any]]) -> List[RecapBeat]:
             is_cliffhanger=bool(d.get("is_cliffhanger", pos == len(items) - 1)),
             cta_narration=str(d.get("cta_narration") or ""),
             chapter_label=str(d.get("chapter_label") or f"Scene {pos + 1}"),
+            poster_path=str(d.get("poster_path") or "").strip(),
         ))
     return out
 
@@ -1901,9 +2185,10 @@ def generate_recap_script_only(
     progress_cb: Optional[Callable[[int, str], None]] = None,
     script_tone: str = "viral_hook",
     lang_mix: str = "natural_mix",
+    script_style: str = "native",
 ) -> Dict[str, Any]:
-    """Runs Step 2 script generation (multi-source story browse + Whisper + OCR + frame-aware Qwen2.5-1.5B recap)."""
-    from .story_browser import browse_story_knowledge
+    """Runs Step 2 script generation (multi-source story browse + Whisper + OCR + DP-synced Qwen2.5-1.5B recap)."""
+    from .story_browser import browse_story_knowledge, download_title_poster
 
     os.makedirs(temp_dir, exist_ok=True)
     if progress_cb:
@@ -1920,6 +2205,9 @@ def generate_recap_script_only(
         if progress_cb:
             progress_cb(41, f"Scanning opening frames for '{movie_name}' title screen...")
         title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb, quick_opening_only=True)
+    poster_local = ""
+    if not title_hit and story_info.get("poster_url"):
+        poster_local = download_title_poster(story_info["poster_url"], os.path.join(temp_dir, "title_poster.jpg")) or ""
     if progress_cb:
         progress_cb(60, "Scanning scene keyframes with CineCut AI...")
     beats = generate_recap_beat_plan_from_cues(
@@ -1939,6 +2227,8 @@ def generate_recap_script_only(
         lang_mix=lang_mix,
         progress_cb=progress_cb,
         story_info=story_info,
+        script_style=script_style,
+        poster_path=poster_local,
     )
     if progress_cb:
         progress_cb(100, f"Script ready ({len(beats)} timed scenes)")
@@ -2000,7 +2290,8 @@ def synthesize_beats_voiceover(
             async with sem:
                 raw_mp3 = os.path.join(temp_dir, f"vo_raw_{i:02d}.mp3")
                 clean_wav = os.path.join(temp_dir, f"vo_{i:02d}.wav")
-                await synthesize_single_tts_audio(beat.narration, raw_mp3, voice, rate, pitch, language=language)
+                spoken_txt = (beat.tts_narration or beat.narration)
+                await synthesize_single_tts_audio(spoken_txt, raw_mp3, voice, rate, pitch, language=language)
                 dur = await asyncio.to_thread(_trim_silence_and_measure, raw_mp3, clean_wav)
                 beat.audio_path = clean_wav
                 beat.audio_dur = dur
@@ -2041,14 +2332,15 @@ def _find_bright_scene_window(
     movie_dur: float,
 ) -> Tuple[float, float]:
     """
-    Checks sampled frames across [scene_start, scene_end] and nudges window if leading
-    frames are dark/black/empty, guaranteeing crisp visible visuals on every beat.
+    Checks sampled frames STRICTLY inside [scene_start, scene_end] so narration never drifts into
+    the next scene while avoiding pitch-black opening frames.
     """
-    best_t = scene_start
+    best_t = max(0.0, scene_start)
     best_score = -1.0
-    span = max(2.0, scene_end - scene_start)
-    for off in np.linspace(0.0, max(1.0, span - min(needed_dur * 0.5, 3.0)), 6):
-        probe = max(0.0, min(movie_dur - needed_dur - 1.0, scene_start + float(off)))
+    span = max(1.0, scene_end - scene_start)
+    search_end_off = max(0.4, min(span * 0.55, span - 1.2))
+    for off in np.linspace(0.0, search_end_off, 5):
+        probe = max(0.0, min(movie_dur - 1.5, scene_start + float(off)))
         cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
         ret, fr = cap.read()
         if not ret or fr is None:
@@ -2057,12 +2349,12 @@ def _find_bright_scene_window(
         luma = float(gray.mean())
         contrast = float(gray.std())
         score = luma + contrast * 1.4
-        if luma >= 32.0 and contrast >= 18.0:
-            return probe, min(movie_dur, probe + needed_dur + 0.5)
+        if luma >= 30.0 and contrast >= 16.0:
+            return probe, min(movie_dur, probe + max(needed_dur, span))
         if score > best_score:
             best_score = score
             best_t = probe
-    return best_t, min(movie_dur, best_t + needed_dur + 0.5)
+    return best_t, min(movie_dur, best_t + max(needed_dur, span))
 
 
 def _analyze_clip_subjects(
@@ -2423,6 +2715,32 @@ def _render_single_recap_clip(
     fg_y = max(40, (target_h - fg_h) // 2 - (int(round(target_h * 0.036)) if not beat.is_title_card else int(round(target_h * 0.02))))
 
     if beat.is_title_card:
+        if beat.poster_path and os.path.isfile(beat.poster_path):
+            from PIL import ImageFilter as _ImageFilter
+            poster_card_out = os.path.join(temp_dir, "title_poster_frame.jpg")
+            p_raw = Image.open(beat.poster_path).convert("RGB")
+            bg = p_raw.resize((270, 480), Image.BILINEAR).filter(_ImageFilter.GaussianBlur(radius=14)).resize((target_w, target_h), Image.BILINEAR)
+            bg = Image.blend(bg, Image.new("RGB", (target_w, target_h), (8, 8, 12)), 0.35)
+            pw = int(target_w * 0.78)
+            ph = max(220, min(int(target_h * 0.62), int(round(pw * (p_raw.height / float(max(1, p_raw.width)))))))
+            p_fg = p_raw.resize((pw, ph), Image.LANCZOS)
+            px = (target_w - pw) // 2
+            py = max(70, (target_h - ph) // 2 - int(round(target_h * 0.04)))
+            draw_c = ImageDraw.Draw(bg)
+            draw_c.rounded_rectangle([px - 6, py - 6, px + pw + 6, py + ph + 6], radius=16, fill=(245, 185, 11))
+            bg.paste(p_fg, (px, py))
+            bg.save(poster_card_out, format="JPEG", quality=92)
+            fc_post = (
+                f"[0:v]fps={fps},scale={int(target_w*1.08)}:{int(target_h*1.08)}:flags=bilinear,"
+                f"crop={target_w}:{target_h}:x='(iw-ow)/2':y='(ih-oh)/2',"
+                f"fade=t=in:st=0:d=0.35,format=yuv420p[vout]"
+            )
+            _run_enc(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-loop", "1", "-t", f"{clip_dur:.3f}", "-i", poster_card_out, "-filter_complex", fc_post, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
+                [clip_out_path],
+            )
+            return
+
         # Full-width unclipped title card over 4x downscaled blurry backdrop -> 16x faster CPU blur!
         fc = (
             f"[0:v]setpts={title_pts_mul:.3f}*(PTS-STARTPTS),fps={fps},split=2[bg][fg];"
@@ -2521,11 +2839,12 @@ def _generate_recap_ass_subtitles(
     caption_preset: str = "slumart",
     caption_position: str = "bottom",
     caption_scale: float = 1.0,
+    video_path_for_analysis: Optional[str] = None,
 ) -> str:
     """
-    Generates crisp Indic/Telugu subtitles with two clean ASS layers:
-      - Normal Beats (`BottomRecap`): Bottom cinema margin below active foreground (`MarginV=235`)
-      - Cliffhanger CTA (`TopAboveBlur`): Positioned cleanly ABOVE the blur & Subscribe Bell popup (`MarginV=1060`)!
+    Generates crisp word-synced subtitles faithfully honoring the user's selected
+    preset (colors, font, box/outline, scale) and placement (`bottom`, `top`, `middle`, `smart`),
+    plus CliffAboveBlur CTA layer for Part 1 cliffhanger popups.
     """
     standard_words: List[Dict[str, Any]] = []
     cta_words: List[Dict[str, Any]] = []
@@ -2534,12 +2853,13 @@ def _generate_recap_ass_subtitles(
         if b.cta_words:
             cta_words.extend(b.cta_words)
 
+    eff_scale = max(0.55, min(2.0, float(caption_scale or 1.0)))
     sub_gen = SubtitleGenerator({
         "subtitles": {
             "preset": caption_preset or "slumart",
-            "font_name": "Kohinoor Telugu" if language == "te" else "Arial Bold",
             "position": caption_position or "bottom",
-            "caption_scale": float(caption_scale or 1.0),
+            "caption_scale": eff_scale,
+            "margin_v": 230,
         }
     })
     tmp_std = ass_out_path + ".std.ass"
@@ -2548,28 +2868,22 @@ def _generate_recap_ass_subtitles(
         output_ass_path=tmp_std,
         video_width=target_w,
         video_height=target_h,
+        video_path_for_analysis=video_path_for_analysis,
         custom_placement=caption_position or "bottom",
         language_hint=language,
     )
     with open(tmp_std, "r", encoding="utf-8") as f:
         ass_text = f.read()
 
-    eff_scale = max(0.55, min(2.0, float(caption_scale or 1.0)))
-    scaled_recap_sz = max(32, int(round(64 * eff_scale)))
-    scaled_cta_sz = max(34, int(round(66 * eff_scale)))
-
-    # Ensure comfortable bottom shelf margin (y ≈ 1670) below the 1152px video band
-    ass_text = re.sub(
-        r"(Style:\s*Default,[^,\n]+,)(\d+)(,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,[^,\n]+,\d+,\d+,\d+,)\d+(,\d+)",
-        rf"\g<1>{scaled_recap_sz}\g<3>230\g<4>",
-        ass_text,
-    )
-
     if cta_words:
-        # Inject CliffAboveBlur style right after Default Style & render CTA chunks cleanly at MarginV=1070 (above Subscribe bell popup at y=980!)
+        scaled_cta_sz = max(34, int(round(66 * eff_scale)))
+        combined_cta = " ".join(str(w.get("word") or "") for w in cta_words)
+        cta_font, _, _ = SubtitleGenerator.resolve_indic_font_and_case(
+            combined_cta, sub_gen.font_name, False, language_hint=language
+        )
         style_cta = (
             "Style: CliffAboveBlur,"
-            f"{'Kohinoor Telugu' if language == 'te' else 'Arial Bold'},{scaled_cta_sz},"
+            f"{cta_font},{scaled_cta_sz},"
             "&H00FFFFFF,&H0000D4FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,6.5,2.5,2,60,60,1070,1\n"
         )
         ass_text = re.sub(r"(\[Events\])", style_cta + r"\n\1", ass_text, count=1)
@@ -2631,6 +2945,7 @@ def render_movie_recap_video(
     control_cb: Optional[Callable[[], str]] = None,
     script_tone: str = "viral_hook",
     lang_mix: str = "natural_mix",
+    script_style: str = "native",
 ) -> Dict[str, Any]:
     """
     Full end-to-end AI Movie Recap Pipeline (Serious Storyteller, Part 1 Cliffhanger + Subscribe Bell):
@@ -2701,6 +3016,17 @@ def render_movie_recap_video(
                 if b.is_title_card:
                     b.scene_start = max(0.0, float(title_hit["start"]))
                     b.scene_end = float(title_hit["end"])
+                    b.poster_path = ""
+        elif beats and beats[0].is_title_card and (not beats[0].poster_path or not os.path.isfile(beats[0].poster_path)):
+            try:
+                from .story_browser import browse_story_knowledge, download_title_poster
+                s_tmp = browse_story_knowledge(movie_name, release_year=release_year, industry=industry)
+                if s_tmp.get("poster_url"):
+                    p_loc = download_title_poster(s_tmp["poster_url"], os.path.join(temp_dir, "title_poster.jpg"))
+                    if p_loc:
+                        beats[0].poster_path = p_loc
+            except Exception:
+                pass
         if use_uploaded_announcer:
             ann_dur = max(6.0, float(_ffprobe_duration(announcer_media_path) or 60.0))
             per_slot = ann_dur / float(max(1, len(beats)))
@@ -2747,6 +3073,15 @@ def render_movie_recap_video(
         )
         logger.info(f"Synced {len(beats)} human announcer beats | Total recap duration: {total_vo_dur:.2f}s")
     else:
+        poster_loc = ""
+        story_info_ren = None
+        try:
+            from .story_browser import browse_story_knowledge, download_title_poster
+            story_info_ren = browse_story_knowledge(movie_name, release_year=release_year, industry=industry)
+            if not title_hit and story_info_ren.get("poster_url"):
+                poster_loc = download_title_poster(story_info_ren["poster_url"], os.path.join(temp_dir, "title_poster.jpg")) or ""
+        except Exception:
+            story_info_ren = None
         beats = generate_recap_beat_plan_from_cues(
             cues=cues,
             duration_sec=movie_dur,
@@ -2762,6 +3097,9 @@ def render_movie_recap_video(
             video_path=movie_video_path,
             script_tone=script_tone,
             lang_mix=lang_mix,
+            story_info=story_info_ren,
+            script_style=script_style,
+            poster_path=poster_loc,
         )
 
     if not beats:
@@ -2910,6 +3248,7 @@ def render_movie_recap_video(
             caption_preset=caption_preset,
             caption_position=caption_position,
             caption_scale=caption_scale,
+            video_path_for_analysis=stitched_vid,
         )
 
     safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", movie_name).strip("_") or "Movie"

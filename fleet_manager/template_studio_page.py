@@ -504,8 +504,9 @@ def get_template_studio_html() -> str:
                 </div>
                 <div class="field" style="min-width:170px; flex:1.1;">
                   <label for="recapLangMix" id="recapLangMixLabel">Language Words Style</label>
-                  <select id="recapLangMix">
+                  <select id="recapLangMix" onchange="syncRecapLangMix(this.value)">
                     <option value="natural_mix">Natural Mix (Native + English Words)</option>
+                    <option value="tinglish">Complete Tinglish / Hinglish (Romanized)</option>
                     <option value="pure_native">Pure Native Script (No English Words)</option>
                   </select>
                 </div>
@@ -1164,24 +1165,30 @@ def get_template_studio_html() -> str:
       pill.style.fontWeight = preset === 'cinematic' ? '600' : (preset === 'tiktok' || preset === 'netflix_bar' ? '700' : '800');
       pill.style.textTransform = ['hormozi', 'mrbeast', 'neon_crimson', 'royal_purple'].includes(preset) && (lang === 'en' || script === 'romanized') ? 'uppercase' : 'none';
       pill.style.border = 'none';
-      if (preset === 'slumart' || preset === 'hormozi') {
-        pill.style.color = '#FACC15';
-        pill.style.background = 'rgba(0,0,0,0.45)';
-        pill.style.padding = '4px 10px';
-        pill.style.borderRadius = '6px';
-        pill.style.textShadow = '0 2px 4px #000, 0 0 2px #000';
+      if (preset === 'slumart') {
+        pill.style.color = '#F5B90B';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.95)';
+      } else if (preset === 'hormozi') {
+        pill.style.color = '#FFE600';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.95)';
       } else if (preset === 'mrbeast') {
-        pill.style.color = '#38BDF8';
-        pill.style.background = 'rgba(0,0,0,0.58)';
-        pill.style.padding = '5px 11px';
-        pill.style.borderRadius = '7px';
-        pill.style.textShadow = '0 2px 6px #000';
+        pill.style.color = '#00FFFF';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.95)';
       } else if (preset === 'tiktok') {
         pill.style.color = '#FAFAFA';
         pill.style.background = 'rgba(9,9,11,0.72)';
         pill.style.padding = '4px 10px';
         pill.style.borderRadius = '6px';
-        pill.style.textShadow = 'none';
+        pill.style.textShadow = '0 1px 3px #000';
       } else if (preset === 'netflix_bar') {
         pill.style.color = '#FFFFFF';
         pill.style.background = 'rgba(9,9,11,0.88)';
@@ -1190,22 +1197,22 @@ def get_template_studio_html() -> str:
         pill.style.textShadow = 'none';
       } else if (preset === 'neon_crimson') {
         pill.style.color = '#FFFFFF';
-        pill.style.background = 'rgba(20,5,8,0.65)';
-        pill.style.padding = '4px 10px';
-        pill.style.borderRadius = '6px';
-        pill.style.textShadow = '0 0 8px #EF4444, 0 2px 4px #000';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '0 0 8px #EF4444, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000';
       } else if (preset === 'emerald_pulse') {
         pill.style.color = '#4ADE80';
-        pill.style.background = 'rgba(4,20,12,0.58)';
-        pill.style.padding = '4px 10px';
-        pill.style.borderRadius = '6px';
-        pill.style.textShadow = '0 2px 6px #000';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000';
       } else if (preset === 'royal_purple') {
-        pill.style.color = '#E879F9';
-        pill.style.background = 'rgba(18,7,31,0.68)';
-        pill.style.padding = '4px 10px';
-        pill.style.borderRadius = '6px';
-        pill.style.textShadow = '0 2px 6px #000';
+        pill.style.color = '#A855F7';
+        pill.style.background = 'transparent';
+        pill.style.padding = '2px 6px';
+        pill.style.borderRadius = '4px';
+        pill.style.textShadow = '-2px -2px 0 #12071F, 2px -2px 0 #12071F, -2px 2px 0 #12071F, 2px 2px 0 #12071F';
       } else if (preset === 'outline_mono') {
         pill.style.color = '#FFFFFF';
         pill.style.background = 'transparent';
@@ -1243,10 +1250,17 @@ def get_template_studio_html() -> str:
     function onPresetChanged() {
       const pEl = document.getElementById('cfgPreset');
       const tEl = document.getElementById('cfgCaptionsToggle');
+      if (pEl) pEl.dataset.userPicked = '1';
       if (pEl && tEl) {
         tEl.value = (pEl.value === 'none') ? 'off' : 'on';
       }
       onCaptionsToggleChanged();
+    }
+
+    function syncRecapLangMix(val) {
+      const scEl = document.getElementById('cfgScript');
+      if (scEl) scEl.value = (val === 'tinglish') ? 'romanized' : 'native';
+      renderInstantCaptionOverlay();
     }
 
     function getStep2ValidationError() {
@@ -2108,8 +2122,9 @@ def get_template_studio_html() -> str:
         document.getElementById('recapNarratorMode').value = (nm === 'ai_voiceover' ? 'ai_voiceover' : 'natural');
       }
       document.getElementById('cfgScript').value = t.script_style || 'native';
-      const cpVal = ((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : ((document.getElementById('cfgPreset') || {}).value || 'slumart');
-      document.getElementById('cfgPreset').value = cpVal;
+      const cpEl = document.getElementById('cfgPreset');
+      const cpVal = ((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : ((cpEl && cpEl.dataset.userPicked) ? cpEl.value : (t.caption_preset || 'slumart'));
+      if (cpEl) cpEl.value = cpVal;
       if (document.getElementById('cfgCaptionsToggle')) {
         document.getElementById('cfgCaptionsToggle').value = (cpVal === 'none') ? 'off' : 'on';
       }
@@ -2511,6 +2526,7 @@ def get_template_studio_html() -> str:
             industry: (document.getElementById('movieIndustryInput') || {}).value.trim() || 'South Korea',
             release_year: (document.getElementById('movieYearInput') || {}).value.trim() || '2026',
             language: (document.getElementById('recapScriptLang') || {}).value || 'te',
+            script_style: (document.getElementById('cfgScript') || {}).value || 'native',
             part_mode: (document.getElementById('recapPartMode') || {}).value || 'part1_cliffhanger',
             script_tone: (document.getElementById('recapScriptTone') || {}).value || 'viral_hook',
             lang_mix: (document.getElementById('recapLangMix') || {}).value || 'natural_mix',

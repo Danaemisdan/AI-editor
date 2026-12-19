@@ -162,7 +162,7 @@ class SubtitleGenerator:
         self.border_style = int(cfg.get("border_style") or base_preset.get("border_style", 1))
         self.uppercase = cfg.get("uppercase", base_preset.get("uppercase", True))
         self.position = cfg.get("position", "smart")  # "smart", "bottom", "top", "middle"
-        self.margin_v = int(cfg.get("margin_v", 350))
+        self.margin_v = int(cfg.get("margin_v", 230))
 
     @staticmethod
     def clean_words(words: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -310,28 +310,37 @@ class SubtitleGenerator:
         language_hint: Optional[str] = None,
     ) -> tuple[str, bool, bool]:
         """
-        Ensures Telugu, Hindi (Devanagari), Tamil, Malayalam, and Kannada scripts resolve cleanly to
-        installed system fonts (e.g. Kohinoor Telugu / Kohinoor Devanagari / Tamil Sangam MN /
-        Malayalam Sangam MN / Kannada Sangam MN) and preserves native casing.
-        Returns (effective_font, effective_uppercase, is_indic_script).
+        Resolves crisp native Indic system fonts per OS (macOS Kohinoor/Sangam MN,
+        Windows Nirmala UI, Linux Noto Sans) ONLY when text actually contains Indic script,
+        preserving each preset's chosen typography (Impact/Arial Black/Futura) for Latin/Romanized captions.
         """
+        import sys as _sys
         has_telugu = any("\u0c00" <= ch <= "\u0c7f" for ch in sample_text)
         has_devanagari = any("\u0900" <= ch <= "\u097f" for ch in sample_text)
         has_tamil = any("\u0b80" <= ch <= "\u0bff" for ch in sample_text)
         has_malayalam = any("\u0d00" <= ch <= "\u0d7f" for ch in sample_text)
         has_kannada = any("\u0c80" <= ch <= "\u0cff" for ch in sample_text)
+        is_win = _sys.platform.startswith("win")
+        is_mac = (_sys.platform == "darwin")
         lang_l = (language_hint or "").strip().lower()
 
-        if has_telugu or (not (has_devanagari or has_tamil or has_malayalam or has_kannada) and lang_l in ("te", "telugu") and any(ord(c) > 127 for c in sample_text)):
-            return "Kohinoor Telugu", False, True
-        if has_tamil or (not (has_telugu or has_devanagari or has_malayalam or has_kannada) and lang_l in ("ta", "tamil") and any(ord(c) > 127 for c in sample_text)):
-            return "Tamil Sangam MN", False, True
-        if has_malayalam or (not (has_telugu or has_devanagari or has_tamil or has_kannada) and lang_l in ("ml", "malayalam") and any(ord(c) > 127 for c in sample_text)):
-            return "Malayalam Sangam MN", False, True
-        if has_kannada or (not (has_telugu or has_devanagari or has_tamil or has_malayalam) and lang_l in ("kn", "kannada") and any(ord(c) > 127 for c in sample_text)):
-            return "Kannada Sangam MN", False, True
-        if has_devanagari or (lang_l in ("hi", "hindi") and any(ord(c) > 127 for c in sample_text)):
-            return "Kohinoor Devanagari", False, True
+        if has_telugu:
+            f = "Kohinoor Telugu" if is_mac else ("Nirmala UI" if is_win else "Noto Sans Telugu")
+            return f, False, True
+        if has_tamil:
+            f = "Tamil Sangam MN" if is_mac else ("Nirmala UI" if is_win else "Noto Sans Tamil")
+            return f, False, True
+        if has_malayalam:
+            f = "Malayalam Sangam MN" if is_mac else ("Nirmala UI" if is_win else "Noto Sans Malayalam")
+            return f, False, True
+        if has_kannada:
+            f = "Kannada Sangam MN" if is_mac else ("Nirmala UI" if is_win else "Noto Sans Kannada")
+            return f, False, True
+        if has_devanagari:
+            f = "Kohinoor Devanagari" if is_mac else ("Nirmala UI" if is_win else "Noto Sans Devanagari")
+            return f, False, True
+        # Latin / English / Romanized (Tinglish / Hinglish): preserve chosen preset font cleanly!
+        _unused = lang_l
         return requested_font, requested_uppercase, False
 
     def _append_animated_word_chunks(
@@ -446,7 +455,7 @@ class SubtitleGenerator:
                 chosen_pos = "bottom"
 
         # Determine ASS alignment and margin scaled gracefully to frame height
-        vert_pad = max(110, int(round((self.margin_v or 260) * (video_height / 1920.0))))
+        vert_pad = max(100, int(round((self.margin_v or 230) * (video_height / 1920.0))))
         if chosen_pos == "top":
             alignment = 8  # Top-center
             margin_v = vert_pad

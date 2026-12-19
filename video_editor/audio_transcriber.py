@@ -185,11 +185,11 @@ class AudioTranscriber:
                     text_clean = seg.text.strip()
                     if not text_clean:
                         continue
-                    if hasattr(seg, "no_speech_prob") and seg.no_speech_prob > 0.65:
+                    if hasattr(seg, "no_speech_prob") and seg.no_speech_prob > 0.50:
                         continue
-                    if hasattr(seg, "avg_logprob") and seg.avg_logprob < -2.25:
+                    if hasattr(seg, "avg_logprob") and seg.avg_logprob < -1.35:
                         continue
-                    if hasattr(seg, "compression_ratio") and seg.compression_ratio > 3.2:
+                    if hasattr(seg, "compression_ratio") and seg.compression_ratio > 2.8:
                         continue
 
                     lower_text = text_clean.lower()
