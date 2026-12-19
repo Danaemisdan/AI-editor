@@ -2259,6 +2259,26 @@ class DubbingMergeRequest(BaseModel):
     takes: Optional[List[str]] = None
 
 
+class MovieIntelligenceAnalyzeRequest(BaseModel):
+    clips: Optional[List[str]] = None
+    video_path: Optional[str] = ""
+    movie_name: Optional[str] = ""
+    industry: Optional[str] = "Tollywood (Telugu)"
+    release_year: Optional[str] = ""
+    language: Optional[str] = "en"
+    script_style: Optional[str] = "native"
+    spoiler_policy: Optional[str] = "part1"
+    use_external_story: Optional[bool] = True
+    enable_vlm: Optional[bool] = False
+    max_shots: Optional[int] = 48
+    rerun_from: Optional[str] = None
+
+
+class MovieIntelligenceReviewRequest(BaseModel):
+    status: str = "approved"  # approved | rejected | human_edited | pending_review
+    edited_text: Optional[str] = None
+
+
 class ImportMediaUrlRequest(BaseModel):
     url_or_query: str
     folder: Optional[str] = "Imported Clips"
@@ -4307,6 +4327,136 @@ async def api_studio_generate_script(req: GenerateScriptRequest, request: Reques
 
     asyncio.create_task(_run_script_job())
     return {"status": "queued", "job_id": job_id}
+
+
+# --- Movie Intelligence Agent API (SQLite Persistent Memory + Evidence Provenance) ---
+@app.get("/api/studio/intelligence/movies")
+async def api_intel_list_movies(request: Request):
+    _require_studio_access(request)
+    from video_editor.movie_intelligence import MovieMemoryStore
+    store = MovieMemoryStore()
+    try:
+        return {"status": "ok", "movies": store.list_movies()}
+    finally:
+        store.close()
+
+
+@app.post("/api/studio/intelligence/analyze")
+async def api_intel_analyze_movie(req: MovieIntelligenceAnalyzeRequest, request: Request):
+    _require_studio_access(request)
+    from .template_studio import STUDIO_JOBS
+    from video_editor.movie_intelligence import run_movie_intelligence_pipeline
+
+    clip_name = (req.clips or [""])[0].strip() if req.clips else ""
+    src_path = (req.video_path or "").strip()
+    if not src_path and clip_name:
+        src_path = _resolve_studio_clip_path(clip_name) or ""
+    if not src_path or not os.path.exists(src_path):
+        raise HTTPException(status_code=400, detail="Select a valid movie clip or path for Movie Intelligence analysis.")
+
+    job_id = "mi_" + uuid.uuid4().hex[:8]
+    STUDIO_JOBS[job_id] = {
+        "job_id": job_id,
+        "status": "queued",
+        "progress_pct": 2,
+        "current_step": "Initializing Movie Intelligence pipeline...",
+        "error": None,
+        "movie_id": None,
+        "workspace": None,
+    }
+
+    async def _run_intel_job() -> None:
+        job = STUDIO_JOBS[job_id]
+
+        def _prog(pct: int, msg: str) -> None:
+            job["status"] = "running"
+            job["progress_pct"] = max(int(job.get("progress_pct") or 2), max(2, min(99, int(pct))))
+            job["current_step"] = msg
+
+        try:
+            job["status"] = "running"
+            ws = await asyncio.to_thread(
+                run_movie_intelligence_pipeline,
+                video_path=src_path,
+                title=(req.movie_name or "").strip(),
+                release_year=(req.release_year or "").strip(),
+                industry=(req.industry or "Tollywood (Telugu)").strip(),
+                language=(req.language or "en").strip(),
+                script_style=(req.script_style or "native").strip(),
+                spoiler_policy=(req.spoiler_policy or "part1").strip(),
+                use_external_story=bool(req.use_external_story),
+                enable_vlm=bool(req.enable_vlm),
+                max_shots=max(6, min(120, int(req.max_shots or 48))),
+                rerun_from=(req.rerun_from or None),
+                progress_cb=_prog,
+            )
+            job["movie_id"] = (ws.get("movie") or {}).get("movie_id")
+            job["workspace"] = ws
+            job["progress_pct"] = 100
+            job["status"] = "completed"
+            job["current_step"] = f"Ready ({len(ws.get('events_playback') or [])} events, {len(ws.get('characters') or [])} characters)"
+        except Exception as exc:
+            job["status"] = "failed"
+            job["progress_pct"] = 100
+            job["error"] = str(exc)
+            job["current_step"] = f"Analysis failed: {str(exc)[:140]}"
+
+    asyncio.create_task(_run_intel_job())
+    return {"status": "queued", "job_id": job_id}
+
+
+@app.get("/api/studio/intelligence/{movie_id}/workspace")
+async def api_intel_get_workspace(movie_id: str, request: Request):
+    _require_studio_access(request)
+    from video_editor.movie_intelligence import MovieMemoryStore
+    store = MovieMemoryStore()
+    try:
+        ws = store.export_workspace(movie_id)
+        if not ws.get("movie"):
+            raise HTTPException(status_code=404, detail="Movie Intelligence project not found.")
+        return ws
+    finally:
+        store.close()
+
+
+@app.post("/api/studio/intelligence/{movie_id}/narration/{segment_id}/review")
+async def api_intel_review_narration(movie_id: str, segment_id: str, req: MovieIntelligenceReviewRequest, request: Request):
+    _require_studio_access(request)
+    from video_editor.movie_intelligence import MovieMemoryStore
+    if req.status not in ("approved", "rejected", "human_edited", "pending_review"):
+        raise HTTPException(status_code=400, detail="Invalid review status.")
+    store = MovieMemoryStore()
+    try:
+        updated = store.update_narration_review(movie_id, segment_id, req.status, req.edited_text)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Narration segment not found.")
+        return {"status": "ok", "segment": updated}
+    finally:
+        store.close()
+
+
+@app.get("/api/studio/intelligence/{movie_id}/frame/{shot_id}")
+async def api_intel_get_frame(movie_id: str, shot_id: str, request: Request):
+    _require_studio_access(request)
+    from fastapi.responses import FileResponse
+    from video_editor.movie_intelligence import MovieMemoryStore
+    store = MovieMemoryStore()
+    try:
+        shots = store.get_shots(movie_id)
+        match = next((s for s in shots if s["shot_id"] == shot_id), None)
+        kfp = (match or {}).get("keyframe_path") or ""
+        if not kfp or not os.path.isfile(kfp):
+            raise HTTPException(status_code=404, detail="Keyframe not found.")
+        return FileResponse(kfp, media_type="image/jpeg")
+    finally:
+        store.close()
+
+
+@app.get("/api/studio/intelligence/benchmark")
+async def api_intel_run_benchmark(request: Request):
+    _require_studio_access(request)
+    from video_editor.movie_intelligence import run_three_movie_benchmark
+    return await asyncio.to_thread(run_three_movie_benchmark, True)
 
 
 @app.post("/api/studio/dubbing/upload-take")

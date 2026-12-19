@@ -775,6 +775,33 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("బాలికపై", "ఒక అమ్మాయిపై"),
             ("బాలిక", "అమ్మాయి"),
             ("చివరికి", "ఫైనల్ గా"),
+            # Everyday modern spoken Telugu (replace bookish/olden-days words)
+            ("సైద్ధాంతిక చీలిక", "ఆలోచనల గొడవ"),
+            ("స్వల్పకాలికం అయింది", "ఎక్కువ రోజులు నిలబడలేదు"),
+            ("స్వల్పకాలికం", "ఎక్కువ రోజులు నిలబడలేదు"),
+            ("వ్యాపారవేత్త", "బిజినెస్ మ్యాన్"),
+            ("శక్తివంతమైన", "పవర్‌ఫుల్"),
+            ("అనంతరం", "తర్వాత"),
+            ("తదనంతరం", "ఆ తర్వాత"),
+            ("ద్వంద్వ లక్ష్యంతో", "రెండు ప్లాన్లతో"),
+            ("విమోచించుకోవడానికి", "మంచిగా మారడానికి"),
+            ("సంభవించింది", "జరిగింది"),
+            ("సంప్రాప్తించింది", "వచ్చింది"),
+            ("ప్రవేశిస్తాడు", "ఎంటర్ అవుతాడు"),
+            ("నిర్ధారించాడు", "తేల్చేశాడు"),
+            ("పరిశోధించి", "చెక్ చేసి"),
+            ("వెల్లడించకూడదని", "చెప్పకూడదని"),
+            ("అంగీకరించకపోవడంతో", "ఒప్పుకోకపోవడంతో"),
+            ("అవమానించడంతో", "ఇన్సల్ట్ చేయడంతో"),
+            ("కుమార్తె", "కూతురు"),
+            ("మహిళపై", "ఒక అమ్మాయిపై"),
+            ("తహతహలాడుతున్నాడు", "చాలా వెయిట్ చేస్తున్నాడు"),
+            ("బృందం సభ్యులు", "టీమ్ మెంబర్స్"),
+            ("పర్యవసానంగా", "దాని వల్ల"),
+            ("అనారోగ్యంతో", "ఒంట్లో బాలేక"),
+            ("కనుగొంటుంది", "కనిపెట్టేస్తుంది"),
+            ("కనుగొంటాడు", "కనిపెడతాడు"),
+            ("నిర్ణయం తీసుకున్నాడు", "డిసైడ్ చేశాడు"),
         ]
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
@@ -1216,30 +1243,8 @@ _CHAR_TRANSLIT_CACHE: Dict[Tuple[str, str], str] = {}
 
 
 def _build_name_restore_map(names: List[str], lang_norm: str) -> Dict[str, str]:
-    """Maps native-script transliterations of story character/city names back to crisp English spelling."""
-    out: Dict[str, str] = {}
-    for raw_n in names:
-        clean_n = re.sub(r"[^A-Za-z0-9\- ]", "", str(raw_n or "")).strip()
-        if len(clean_n) < 3:
-            continue
-        ck = (lang_norm, clean_n.lower())
-        tr_n = _CHAR_TRANSLIT_CACHE.get(ck)
-        if tr_n is None:
-            try:
-                u = (
-                    "https://translate.googleapis.com/translate_a/single"
-                    f"?client=gtx&sl=en&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                    + urllib.parse.quote(clean_n)
-                )
-                with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=4) as resp:
-                    d = json.loads(resp.read().decode("utf-8"))
-                tr_n = "".join(seg[0] for seg in (d[0] or []) if seg and seg[0]).strip()
-            except Exception:
-                tr_n = ""
-            _CHAR_TRANSLIT_CACHE[ck] = tr_n
-        if tr_n and any(ord(c) > 255 for c in tr_n):
-            out[tr_n] = clean_n
-    return out
+    """Local-only mode keeps known names in their supplied spelling."""
+    return {}
 
 
 def _translate_texts_batch(
@@ -1302,55 +1307,7 @@ def _translate_texts_batch(
         # Keep masculine verbs strictly when the main clause subject itself is clearly male
         enforce_masc = (src_starts_male or has_male_cue) and not has_fem_subj and not (subj_tok and subj_tok in female_set)
 
-        for _attempt in range(2):
-            try:
-                src_lang_param = "en" if (sum(1 for ch in clean_src if ord(ch) < 256) >= len(clean_src) * 0.85) else "auto"
-                url = (
-                    "https://translate.googleapis.com/translate_a/single"
-                    f"?client=gtx&sl={src_lang_param}&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                    + urllib.parse.quote(clean_src)
-                )
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
-                # Retry if API echoed back pure ASCII English when an Indic script was requested
-                if out and lang_norm in ("te", "hi", "ta", "ml", "kn") and not any(ord(ch) > 255 for ch in out):
-                    time.sleep(0.35)
-                    continue
-                if out:
-                    if lang_norm == "te" and enforce_masc:
-                        # Enforce masculine verb inflections when English subject is clearly male
-                        for fem_v, masc_v in (
-                            ("చేస్తుంది", "చేస్తాడు"), ("చేసింది", "చేశాడు"),
-                            ("వస్తుంది", "వస్తాడు"), ("వచ్చింది", "వచ్చాడు"),
-                            ("వెళుతుంది", "వెళతాడు"), ("వెళ్తుంది", "వెళ్తాడు"), ("వెళ్ళింది", "వెళ్ళాడు"),
-                            ("ప్రారంభిస్తుంది", "ప్రారంభిస్తాడు"), ("ప్రారంభించింది", "ప్రారంభించాడు"),
-                            ("వెల్లడిస్తుంది", "వెల్లడిస్తాడు"), ("వెల్లడించింది", "వెల్లడించాడు"),
-                            ("బయటపెడుతుంది", "బయటపెడతాడు"), ("బయటపెట్టింది", "బయటపెట్టాడు"),
-                            ("నటిస్తుంది", "నటిస్తాడు"), ("నటించింది", "నటించాడు"),
-                            ("బెదిరిస్తుంది", "బెదిరిస్తాడు"), ("బెదిరించింది", "బెదిరించాడు"),
-                            ("తెలుసుకుంటుంది", "తెలుసుకుంటాడు"), ("తెలుసుకుంది", "తెలుసుకున్నాడు"),
-                            ("నియమిస్తుంది", "నియమిస్తాడు"), ("నియమించింది", "నియమించాడు"),
-                            ("అడుగుతుంది", "అడుగుతాడు"), ("అడిగింది", "అడిగాడు"),
-                            ("రక్షిస్తుంది", "రక్షిస్తాడు"), ("రక్షించింది", "రక్షించాడు"),
-                            ("ప్రయత్నిస్తుంది", "ప్రయత్నిస్తాడు"), ("ప్రయత్నించింది", "ప్రయత్నించాడు"),
-                            ("అంగీకరిస్తుంది", "అంగీకరిస్తాడు"), ("అంగీకరించింది", "అంగీకరించాడు"),
-                            ("నిర్ణయిస్తుంది", "నిర్ణయిస్తాడు"), ("నిర్ణయించింది", "నిర్ణయించాడు"),
-                        ):
-                            out = out.replace(fem_v, masc_v)
-                    if lang_norm == "te" and not re.search(r"\b(?:kill|killed|murder|murdered|dead|death|die|died|slay)\b", src_low):
-                        # Never translate a non-fatal shooting/attack into 'killed'
-                        out = out.replace("చంపేశాడు", "గాయపరిచాడు").replace("చంపాడు", "గాయపరిచాడు")
-                    if name_restore:
-                        for nat_k, eng_v in name_restore.items():
-                            # Consume optional trailing long vowel matra ('ా') without matching inside native words (e.g. 'వరకు'/'చివరికి')
-                            out = re.sub(rf"(?<![\u0900-\u0d7f]){re.escape(nat_k)}\u0c3e?", eng_v, out)
-                    if lang_norm in ("te", "hi", "ta", "ml", "kn"):
-                        out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
-                    return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
-            except Exception:
-                time.sleep(0.35)
+        # Local-only policy: a configured local LLM is the only translator.
         if lang_norm == "te" and llm_director is not None:
             alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
             if alt and any("\u0c00" <= c <= "\u0c7f" for c in alt):

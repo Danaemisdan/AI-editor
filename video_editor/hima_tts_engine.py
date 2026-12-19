@@ -85,11 +85,11 @@ def synthesize_hima_telugu(
     text: str,
     out_audio_path: str,
     voice_name: str = "Srinivas",
-    rate: str = "+0%",
+    rate: str = "+9%",
 ) -> bool:
     """
     Synthesizes realistic human-sounding 24 kHz speech supporting mixed Telugu + English words.
-    Writes directly to `out_audio_path` (.mp3 or .wav) with gentle studio warmth.
+    Defaults to `+9%` brisk conversational recap speed so Telugu never sounds sluggish.
     """
     from video_editor.runtime_paths import run_ffmpeg
 
@@ -108,11 +108,12 @@ def synthesize_hima_telugu(
         os.makedirs(os.path.dirname(os.path.abspath(out_audio_path)), exist_ok=True)
         tts.save(audio, raw_wav)
 
-    m_r = re.match(r"([+-]?\d+)%", str(rate or "0%"))
-    pct = int(m_r.group(1)) if m_r else 0
-    tempo = max(0.92, min(1.12, 1.0 + pct / 100.0))
-    # Studio-clean anti-echo chain: remove sub-85Hz rumble & >7.8kHz ONNX hiss, apply gentle spectral
-    # denoise + noise-gate (prevents inter-syllable vocoder ringing), NO dynaudnorm pumping & NO tiny WSOLA atempo!
+    m_r = re.match(r"([+-]?\d+)%", str(rate or "+9%"))
+    pct = int(m_r.group(1)) if m_r else 9
+    # Default `+9%` maps to natural conversational YouTube narration pace
+    tempo = max(0.95, min(1.18, 1.0 + (pct / 100.0)))
+    # Studio-clean anti-echo chain: remove sub-85Hz rumble & >7.8kHz ONNX hiss, gentle spectral
+    # denoise + noise-gate (prevents inter-syllable vocoder ringing), NO dynaudnorm pumping!
     af_parts = [
         "highpass=f=88",
         "lowpass=f=7800",
@@ -122,7 +123,7 @@ def synthesize_hima_telugu(
         "acompressor=threshold=-16dB:ratio=2.0:attack=8:release=120:makeup=1.2",
         "loudnorm=I=-16:TP=-1.5:LRA=8",
     ]
-    if abs(tempo - 1.0) >= 0.08:
+    if abs(tempo - 1.0) >= 0.05:
         af_parts.insert(4, f"atempo={tempo:.2f}")
     af_str = ",".join(af_parts)
 

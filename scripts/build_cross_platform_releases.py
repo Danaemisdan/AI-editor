@@ -26,6 +26,13 @@ RELEASES_DIR = os.path.abspath(os.path.join("dist", "releases"))
 DIST_PROTECTED = os.path.abspath("dist_protected")
 
 
+def _release_version() -> str:
+    """Use the desktop config as the single release-version source."""
+    import json
+    with open(os.path.join(ROOT, "desktop_app", "config.json"), encoding="utf-8") as fp:
+        return str(json.load(fp).get("version") or "1.0.0").lstrip("v")
+
+
 def _stage_common_vision_whisper(stage_dir: str) -> None:
     models_dst = os.path.join(stage_dir, "assets", "models")
     os.makedirs(models_dst, exist_ok=True)
@@ -235,8 +242,8 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.23</string>
-  <key>CFBundleShortVersionString</key><string>1.0.23</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -247,7 +254,7 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>LSUIElement</key><false/>
 </dict>
 </plist>
-"""
+""".replace("__VERSION__", _release_version())
     with open(os.path.join(contents, "Info.plist"), "w", encoding="utf-8") as fp:
         fp.write(plist_txt)
 
@@ -298,7 +305,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         if os.path.isfile(cfg_p):
             cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
             cfg_d["commit_sha"] = sha
-            cfg_d["version"] = "1.0.23"
+            cfg_d["version"] = _release_version()
             with open(cfg_p, "w", encoding="utf-8") as cfp:
                 _json.dump(cfg_d, cfp, indent=2)
     except Exception:

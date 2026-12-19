@@ -520,6 +520,7 @@ def get_template_studio_html() -> str:
                 </div>
                 <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
                   <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script(false)">Generate AI Script</button>
+                  <button type="button" class="btn btn-sm" id="btnOpenMovieIntel" onclick="openMovieIntelModal()" title="Inspect shots, characters, dual timeline &amp; evidence provenance">Movie Intelligence</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadSrt" onclick="downloadGeneratedScript('srt')">Download .SRT</button>
                   <button type="button" class="btn btn-sm" id="btnSaveScriptAs" onclick="downloadGeneratedScript('txt', true)" title="Choose exact save folder">Save As...</button>
@@ -3214,6 +3215,256 @@ def get_template_studio_html() -> str:
       const v = (window._lastRenderedVars || [])[i];
       if (!v) return;
       openSavedFolder(v.saved_path || '', v.output_video || '');
+    }
+
+    // --- 4-Panel Movie Intelligence Studio (Evidence Provenance Workspace) ---
+    let _miWorkspace = null;
+    let _miMode = 'full_recap';
+    let _miSelectedSegId = '';
+
+    function _miFmtMs(ms) {
+      const s = Math.max(0, Math.floor((ms || 0) / 1000));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+    }
+
+    function openMovieIntelModal() {
+      let ov = document.getElementById('miModalOverlay');
+      if (!ov) {
+        ov = document.createElement('div');
+        ov.id = 'miModalOverlay';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.78);display:flex;align-items:center;justify-content:center;padding:18px;';
+        ov.innerHTML = `
+          <div style="width:min(1260px,96vw);height:min(820px,92vh);background:#0f1115;border:1px solid #2b2f3a;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;color:#e5e7eb;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #222630;gap:10px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:14px;font-weight:700;">Movie Intelligence Studio</div>
+                <div id="miMetaSub" style="font-size:11px;color:#9ca3af;">Structured SQLite memory · Dual timelines · Claim-level evidence provenance</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="miProjectSelect" onchange="loadMiProject(this.value)" style="background:#171a21;border:1px solid #2b2f3a;color:#e5e7eb;padding:5px 8px;border-radius:6px;font-size:11.5px;"></select>
+                <button type="button" class="btn btn-primary btn-sm" id="miRunBtn" onclick="runMiAnalysis()">Analyze Selected Clip</button>
+                <button type="button" class="btn btn-sm" onclick="switchMiMode('full_recap')" id="miTabRecap">Full Recap</button>
+                <button type="button" class="btn btn-sm" onclick="switchMiMode('scene_by_scene')" id="miTabScene">Scene-by-Scene</button>
+                <button type="button" class="btn btn-sm" onclick="document.getElementById('miModalOverlay').style.display='none'">Close</button>
+              </div>
+            </div>
+            <div id="miProgressRow" style="display:none;padding:6px 16px;border-bottom:1px solid #222630;background:#14171f;font-size:11.5px;color:#93c5fd;"></div>
+            <div style="flex:1;display:grid;grid-template-columns:1.1fr 0.85fr 1fr 1.25fr;gap:10px;padding:12px;overflow:hidden;">
+              <div style="border:1px solid #222630;border-radius:8px;padding:10px;overflow:auto;background:#13161d;">
+                <div style="font-weight:600;margin-bottom:8px;">1. Proof Frame Viewer</div>
+                <div id="miFramePanel" style="color:#9ca3af;">Select any narration line to inspect its proof frame and timestamp.</div>
+              </div>
+              <div style="border:1px solid #222630;border-radius:8px;padding:10px;overflow:auto;background:#13161d;">
+                <div style="font-weight:600;margin-bottom:8px;">2. Character Registry</div>
+                <div id="miCharPanel" style="color:#9ca3af;">No characters loaded.</div>
+              </div>
+              <div style="border:1px solid #222630;border-radius:8px;padding:10px;overflow:auto;background:#13161d;">
+                <div style="font-weight:600;margin-bottom:8px;">3. Event &amp; Timeline Proof</div>
+                <div id="miEventPanel" style="color:#9ca3af;">No event selected.</div>
+              </div>
+              <div style="border:1px solid #222630;border-radius:8px;padding:10px;overflow:auto;background:#13161d;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <span style="font-weight:600;">4. Narration &amp; Claims</span>
+                  <span id="miScoreBadge" style="font-size:11px;padding:2px 7px;border-radius:999px;background:#1f2937;color:#93c5fd;">—</span>
+                </div>
+                <div id="miNarrPanel" style="color:#9ca3af;">Click "Analyze Selected Clip" to build structured movie memory.</div>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(ov);
+      }
+      ov.style.display = 'flex';
+      refreshMiMoviesList();
+    }
+
+    async function refreshMiMoviesList(selectId) {
+      try {
+        const res = await fetch('/api/studio/intelligence/movies');
+        const data = await res.json();
+        const sel = document.getElementById('miProjectSelect');
+        if (!sel) return;
+        const movies = data.movies || [];
+        sel.innerHTML = movies.length
+          ? movies.map(m => `<option value="${m.movie_id}">${m.title} (${m.processing_status})</option>`).join('')
+          : '<option value="">No indexed movies yet</option>';
+        const target = selectId || (movies[0] && movies[0].movie_id) || '';
+        if (target) {
+          sel.value = target;
+          loadMiProject(target);
+        }
+      } catch (e) {}
+    }
+
+    async function runMiAnalysis() {
+      const btn = document.getElementById('miRunBtn');
+      const prow = document.getElementById('miProgressRow');
+      const clips = (typeof selectedClips !== 'undefined' && selectedClips) ? Array.from(selectedClips) : [];
+      const movieName = (document.getElementById('recapMovieName') || {}).value || (document.getElementById('inputMovieName') || {}).value || '';
+      const relYear = (document.getElementById('recapReleaseYear') || {}).value || (document.getElementById('inputReleaseYear') || {}).value || '';
+      const industry = (document.getElementById('recapIndustry') || {}).value || 'Tollywood (Telugu)';
+      if (!clips.length) {
+        if (prow) { prow.style.display = 'block'; prow.textContent = 'Select a movie clip in Step 2 first.'; }
+        return;
+      }
+      if (btn) btn.disabled = true;
+      if (prow) { prow.style.display = 'block'; prow.textContent = 'Starting 8-stage Movie Intelligence pipeline...'; }
+      try {
+        const r = await fetch('/api/studio/intelligence/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clips, movie_name: movieName, release_year: relYear, industry, language: 'en', spoiler_policy: 'part1' }),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.detail || 'Failed to start analysis');
+        const poll = setInterval(async () => {
+          try {
+            const sr = await fetch('/api/studio/jobs/' + j.job_id);
+            const sj = await sr.json();
+            if (prow) prow.textContent = `[${sj.progress_pct || 0}%] ${sj.current_step || ''}`;
+            if (sj.status === 'completed') {
+              clearInterval(poll);
+              if (btn) btn.disabled = false;
+              if (prow) prow.style.display = 'none';
+              await refreshMiMoviesList(sj.movie_id);
+            } else if (sj.status === 'failed') {
+              clearInterval(poll);
+              if (btn) btn.disabled = false;
+              if (prow) prow.textContent = 'Error: ' + (sj.error || sj.current_step || 'failed');
+            }
+          } catch (e) { clearInterval(poll); if (btn) btn.disabled = false; }
+        }, 1200);
+      } catch (e) {
+        if (btn) btn.disabled = false;
+        if (prow) prow.textContent = 'Error: ' + e.message;
+      }
+    }
+
+    async function loadMiProject(movieId) {
+      if (!movieId) return;
+      try {
+        const r = await fetch('/api/studio/intelligence/' + encodeURIComponent(movieId) + '/workspace');
+        if (!r.ok) return;
+        _miWorkspace = await r.json();
+        const segs = (_miMode === 'scene_by_scene' ? _miWorkspace.narrations_scene : _miWorkspace.narrations_recap) || [];
+        _miSelectedSegId = (segs[0] && segs[0].segment_id) || '';
+        renderMiWorkspace();
+      } catch (e) {}
+    }
+
+    function switchMiMode(mode) {
+      _miMode = mode;
+      if (!_miWorkspace) return;
+      const segs = (_miMode === 'scene_by_scene' ? _miWorkspace.narrations_scene : _miWorkspace.narrations_recap) || [];
+      _miSelectedSegId = (segs[0] && segs[0].segment_id) || '';
+      renderMiWorkspace();
+    }
+
+    function selectMiSegment(segId) {
+      _miSelectedSegId = segId;
+      renderMiWorkspace();
+    }
+
+    async function reviewMiSegment(segId, status) {
+      if (!_miWorkspace || !_miWorkspace.movie) return;
+      const editedEl = document.getElementById('miEdit_' + segId.replace(/[^a-zA-Z0-9_]/g, '_'));
+      const editedText = (status === 'human_edited' && editedEl) ? editedEl.value : undefined;
+      await fetch('/api/studio/intelligence/' + encodeURIComponent(_miWorkspace.movie.movie_id) + '/narration/' + encodeURIComponent(segId) + '/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, edited_text: editedText }),
+      });
+      await loadMiProject(_miWorkspace.movie.movie_id);
+    }
+
+    function renderMiWorkspace() {
+      if (!_miWorkspace) return;
+      const mov = _miWorkspace.movie || {};
+      const sub = document.getElementById('miMetaSub');
+      if (sub) sub.textContent = `${mov.title || 'Movie'} · ${(_miWorkspace.shots || []).length} shots · ${(_miWorkspace.events_playback || []).length} events · ${(_miWorkspace.characters || []).length} characters · Status: ${mov.processing_status}`;
+
+      const chars = _miWorkspace.characters || [];
+      const charPanel = document.getElementById('miCharPanel');
+      if (charPanel) {
+        const badgeColor = { verified: '#22c55e', probable: '#eab308', candidate: '#60a5fa', disputed: '#ef4444', unknown: '#6b7280' };
+        charPanel.innerHTML = chars.length ? chars.map(c => `
+          <div style="padding:7px;margin-bottom:6px;border:1px solid #222630;border-radius:6px;background:#0f1115;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong style="color:#f3f4f6;">${c.display_name}</strong>
+              <span style="font-size:10px;padding:1px 6px;border-radius:999px;border:1px solid ${badgeColor[c.identity_status] || '#6b7280'};color:${badgeColor[c.identity_status] || '#9ca3af'};">${c.identity_status}</span>
+            </div>
+            <div style="font-size:10.5px;color:#9ca3af;margin-top:3px;">Gender: ${c.gender} · Conf: ${(c.identity_confidence || 0).toFixed(2)}</div>
+          </div>
+        `).join('') : '<div style="color:#9ca3af;">No characters extracted yet.</div>';
+      }
+
+      const segs = (_miMode === 'scene_by_scene' ? _miWorkspace.narrations_scene : _miWorkspace.narrations_recap) || [];
+      const evEval = (_miWorkspace.evaluations || []).find(e => e.mode === _miMode) || {};
+      const sb = document.getElementById('miScoreBadge');
+      if (sb) {
+        sb.textContent = evEval.total_score != null
+          ? `${evEval.total_score}/100 ${evEval.hard_rejected ? '(HARD REJECTED)' : '(PASSED)'}`
+          : '—';
+        sb.style.color = evEval.hard_rejected ? '#f87171' : '#4ade80';
+      }
+
+      const narrPanel = document.getElementById('miNarrPanel');
+      if (narrPanel) {
+        narrPanel.innerHTML = segs.map(sg => {
+          const active = sg.segment_id === _miSelectedSegId;
+          const safeId = sg.segment_id.replace(/[^a-zA-Z0-9_]/g, '_');
+          const statusCol = sg.quality_status === 'approved' ? '#4ade80' : (sg.quality_status === 'rejected' ? '#f87171' : '#fbbf24');
+          const claimsHtml = (sg.claims || []).map(cl => `<div style="font-size:10.5px;color:${cl.status === 'supported' ? '#86efac' : (cl.status === 'inferred' ? '#fde68a' : '#fca5a5')};">• [${cl.status}] ${cl.claim_text}</div>`).join('');
+          return `
+            <div onclick="selectMiSegment('${sg.segment_id}')" style="cursor:pointer;padding:8px;margin-bottom:7px;border:1px solid ${active ? '#3b82f6' : '#222630'};border-radius:6px;background:${active ? '#162033' : '#0f1115'};">
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#9ca3af;margin-bottom:3px;">
+                <span>#${sg.segment_index} · ${_miFmtMs(sg.start_ms)}–${_miFmtMs(sg.end_ms)} · ${sg.section}</span>
+                <span style="color:${statusCol};font-weight:600;">${sg.quality_status}</span>
+              </div>
+              <div style="color:#f3f4f6;line-height:1.4;">${sg.narration_text}</div>
+              ${active ? `<div style="margin-top:6px;">${claimsHtml}
+                <textarea id="miEdit_${safeId}" rows="2" onclick="event.stopPropagation()" style="width:100%;margin-top:6px;background:#0b0d12;color:#f3f4f6;border:1px solid #2b2f3a;border-radius:5px;padding:5px;font-size:11px;">${sg.narration_text}</textarea>
+                <div style="display:flex;gap:5px;margin-top:5px;" onclick="event.stopPropagation()">
+                  <button type="button" class="btn btn-sm" onclick="reviewMiSegment('${sg.segment_id}', 'approved')">Approve</button>
+                  <button type="button" class="btn btn-sm" onclick="reviewMiSegment('${sg.segment_id}', 'human_edited')">Save Edit</button>
+                  <button type="button" class="btn btn-sm" onclick="reviewMiSegment('${sg.segment_id}', 'rejected')">Reject</button>
+                </div>
+              </div>` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      const selSeg = segs.find(s => s.segment_id === _miSelectedSegId) || segs[0];
+      const evPanel = document.getElementById('miEventPanel');
+      const frPanel = document.getElementById('miFramePanel');
+      if (selSeg) {
+        const evs = (_miWorkspace.events_playback || []).filter(e => (selSeg.story_event_ids || []).includes(e.event_id));
+        const evdMap = Object.fromEntries((_miWorkspace.evidence || []).map(x => [x.evidence_id, x]));
+        const linkedEvd = (selSeg.evidence_ids || []).map(id => evdMap[id]).filter(Boolean);
+        if (evPanel) {
+          evPanel.innerHTML = (evs.map(e => `
+            <div style="padding:7px;margin-bottom:7px;border:1px solid #222630;border-radius:6px;background:#0f1115;">
+              <div><strong style="color:#f3f4f6;">${e.event_type}</strong> · Playback #${e.playback_order} / Story #${e.story_order} ${e.is_flashback ? '<span style="color:#f59e0b;">[FLASHBACK]</span>' : ''}</div>
+              <div style="color:#d1d5db;margin-top:3px;">${e.summary}</div>
+              <div style="color:#9ca3af;font-size:10.5px;margin-top:4px;">Location: ${e.location || '—'} · Visual: ${e.visual_observation || '—'}</div>
+            </div>
+          `).join('')) + `<div style="font-weight:600;margin:8px 0 4px;">Linked Evidence (${linkedEvd.length})</div>` +
+          linkedEvd.map(x => `<div style="font-size:10.5px;padding:5px;margin-bottom:4px;border:1px solid #1f2937;border-radius:5px;background:#0b0d12;"><strong style="color:#93c5fd;">${x.evidence_type}</strong> (${x.is_external ? 'external' : 'footage'}): ${x.description}</div>`).join('');
+        }
+        const shots = _miWorkspace.shots || [];
+        const matchShot = shots.find(sh => selSeg.start_ms >= sh.start_ms && selSeg.start_ms <= sh.end_ms) || shots[0];
+        if (frPanel) {
+          frPanel.innerHTML = matchShot
+            ? `<img src="/api/studio/intelligence/${encodeURIComponent(mov.movie_id)}/frame/${encodeURIComponent(matchShot.shot_id)}" style="width:100%;border-radius:6px;border:1px solid #222630;margin-bottom:8px;" onerror="this.style.display='none'" />
+               <div style="color:#f3f4f6;font-weight:600;">Shot ${matchShot.shot_index} · ${_miFmtMs(matchShot.start_ms)}–${_miFmtMs(matchShot.end_ms)}</div>
+               <div style="font-size:11px;color:#9ca3af;margin-top:4px;">Mode: ${matchShot.sampling_mode} · Motion: ${matchShot.motion_energy} · Transition: ${matchShot.transition_type}</div>
+               <div style="font-size:11px;color:#d1d5db;margin-top:4px;">${matchShot.visual_description}</div>`
+            : '<div style="color:#9ca3af;">No cached frame available.</div>';
+        }
+      }
     }
 
     bootWithSplash();

@@ -131,7 +131,7 @@ class MainActivity : Activity() {
         const val KEY_CUSTOM_URL_PINNED = "custom_url_pinned"
         const val KEY_SETUP_STEP = "volunteer_setup_step"
         const val KEY_SETUP_COMPLETED = "volunteer_setup_completed"
-        const val DEFAULT_SERVER_URL = "wss://chem-mass-experienced-leone.trycloudflare.com"
+        const val DEFAULT_SERVER_URL = "wss://recorder-eddie-usually-pittsburgh.trycloudflare.com"
         const val REQUEST_CODE_PICK_VIDEO = 202
 
         @Volatile
