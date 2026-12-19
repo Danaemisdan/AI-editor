@@ -152,7 +152,9 @@ def is_ad_or_bumper_frame(frame: Any) -> bool:
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
         mean_l = float(gray.mean())
         std_l = float(gray.std())
-        if mean_l < 20.0 or std_l < 8.5:
+        p98 = float(np.percentile(gray, 98))
+        # Reject dead-black / murky fade slates while preserving high-contrast dark cinema title cards
+        if std_l < 8.5 or (mean_l < 7.0 and p98 < 70.0) or (mean_l < 16.0 and std_l < 14.0):
             return True
         # White/cream paper documents / CBFC censor certificates (accounts for TV-range YUV 16-235 white ~190-235)
         white_frac = float(np.mean(gray > 185))

@@ -258,11 +258,19 @@ def find_movie_title_card_ocr(
     quick_opening_only: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Runs thread-safe EasyOCR across opening (and optional closing) credit windows to locate
-    standalone movie title cards without stalling low-spec CPUs.
+    Hybrid Multilingual + Graphical Title Screen Detector:
+    1) Fast OpenCV visual triage across cold-open (0..12s), opening credits (..480s), and optional closing credits.
+    2) Fuzzy ASCII + multi-word EasyOCR matching (tolerates stylized 3D letter artifacts & subtitles/presents text).
+    3) Language-agnostic CRAFT typography/logo detection (`reader.detect`) + SmolVLM graphic title verification
+       so Telugu/Hindi/Tamil/Korean scripts and 3D graphical title videos are caught accurately.
     """
-    target_clean = re.sub(r"[^a-z0-9]", "", (movie_name or "").lower())
-    if not target_clean:
+    import difflib
+    from .scene_vision import classify_title_card_candidates
+
+    target_raw = (movie_name or "").strip().lower()
+    target_clean = re.sub(r"[^a-z0-9]", "", target_raw)
+    target_words = [w for w in re.findall(r"[a-z0-9]+", target_raw) if len(w) >= 3]
+    if not target_clean and not target_raw:
         return None
 
     cap = cv2.VideoCapture(video_path)
@@ -276,40 +284,95 @@ def find_movie_title_card_ocr(
         cap.release()
         return None
 
+    yunet = _get_yunet_detector()
     hw = HardwareOptimizer.get_hardware_profile()
-    ocr_step = max(5.0, float(hw.get("ocr_step_sec") or 4.0))
-    ocr_cap = 9 if quick_opening_only else min(16, int(hw.get("ocr_max_samples") or 16))
     pct_base = 42 if quick_opening_only else 6
 
-    ignore_tokens = {"neon", "westworld", "plus", "entertainment", "forged", "films", "presents", "directed"}
-    win_opening = list(np.arange(12.0, min(185.0, duration_sec * 0.06), ocr_step))
-    win_closing = []
-    if duration_sec > 600.0 and not quick_opening_only:
-        c_start = max(240.0, duration_sec - 280.0)
-        win_closing = list(np.arange(c_start, max(c_start + 10.0, duration_sec - 140.0), ocr_step + 2.0))
+    pure_bumper_tokens = {"censor", "certificate", "certification", "dolby", "dts", "cbbfc", "cbfc", "statutory", "smoking", "injurious"}
+    studio_credit_only = {"presents", "productions", "entertainment", "directedby", "producedby", "musicby", "starring", "screenplay", "cinematography"}
 
-    sample_times = win_opening + win_closing
-    if len(sample_times) > ocr_cap:
-        idxs = np.linspace(0, len(sample_times) - 1, ocr_cap, dtype=int)
-        sample_times = [sample_times[int(k)] for k in idxs]
+    # Broad scan window covering cold open (1.5s+), delayed post-intro titles (up to 8m), and closing cards
+    if duration_sec <= 120.0:
+        dense_times = list(np.arange(0.5, max(2.0, duration_sec * 0.88), 1.5))
+    else:
+        open_end = min(480.0, max(120.0, duration_sec * 0.14))
+        open_step = 3.0 if quick_opening_only else 2.2
+        dense_times = list(np.arange(1.5, open_end, open_step))
+        if duration_sec > 600.0 and not quick_opening_only:
+            c_start = max(240.0, duration_sec - 280.0)
+            dense_times.extend(list(np.arange(c_start, max(c_start + 10.0, duration_sec - 100.0), 4.0)))
+
+    # 1. Fast OpenCV visual & face triage (<0.6s) to bubble dark/stylized graphic plates to the front!
+    scored_times: List[Tuple[float, float]] = []
+    if len(dense_times) > 28:
+        for ts in dense_times:
+            cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
+            ok_t, fr_t = cap.read()
+            if not ok_t or fr_t is None or is_ad_or_bumper_frame(fr_t):
+                continue
+            sm = cv2.resize(fr_t, (320, 180), interpolation=cv2.INTER_AREA)
+            gr = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
+            edges = cv2.Canny(gr, 70, 180)
+            c_edge = float(edges[36:144, 56:264].mean())
+            b_edge = float(edges[:30, :].mean() + edges[-30:, :].mean()) * 0.5
+            # Title cards have strong centered graphic contrast vs borders and fewer talking foreground faces
+            face_pen = 0.0
+            if yunet is not None:
+                try:
+                    yunet.setInputSize((320, 180))
+                    _, fcs = yunet.detect(sm)
+                    if fcs is not None and len(fcs) > 0:
+                        max_fa = max((float(fc[2] * fc[3]) / (320.0 * 180.0)) for fc in fcs)
+                        if max_fa > 0.09:
+                            face_pen = 18.0
+                except Exception:
+                    pass
+            dark_plate_bonus = 6.0 if (10.0 <= float(gr.mean()) <= 95.0 and b_edge < max(2.0, c_edge * 0.55)) else 0.0
+            vscore = (c_edge - b_edge * 0.9) + dark_plate_bonus - face_pen
+            scored_times.append((vscore, float(ts)))
+        scored_times.sort(key=lambda x: x[0], reverse=True)
+        top_visual = [t for _, t in scored_times[:(16 if quick_opening_only else 22)]]
+        anchor_step = max(1, len(dense_times) // 8)
+        anchors = [float(dense_times[k]) for k in range(0, len(dense_times), anchor_step)]
+        sample_times = sorted({round(t, 2) for t in (top_visual + anchors)})
+    else:
+        sample_times = [round(float(t), 2) for t in dense_times]
 
     def _resize_ocr(fr: np.ndarray) -> np.ndarray:
         fh, fw = fr.shape[:2]
-        if fw > 400:
-            sc = 400.0 / float(fw)
-            return cv2.resize(fr, (400, max(80, int(fh * sc))), interpolation=cv2.INTER_AREA)
+        if fw > 480:
+            sc = 480.0 / float(fw)
+            return cv2.resize(fr, (480, max(96, int(fh * sc))), interpolation=cv2.INTER_AREA)
         return fr
+
+    def _matches_target_text(txt: str, joined_clean: str) -> float:
+        """Returns confidence bonus > 0 if text/joined matches movie_name (exact, token, or fuzzy 3D OCR)."""
+        t_clean = re.sub(r"[^a-z0-9]", "", (txt or "").lower())
+        if not t_clean or not target_clean:
+            return 0.0
+        if target_clean == t_clean:
+            return 1.2
+        if len(target_clean) >= 4 and (target_clean in t_clean or target_clean in joined_clean):
+            return 1.0
+        if target_words and len(target_words) >= 2 and all(w in joined_clean for w in target_words):
+            return 0.95
+        if len(target_clean) >= 4 and len(t_clean) >= 4:
+            sim = difflib.SequenceMatcher(None, target_clean, t_clean).ratio()
+            if sim >= 0.72:
+                return sim
+        return 0.0
 
     best_hit: Optional[Dict[str, Any]] = None
     best_score = -1.0
+    craft_cands: List[Dict[str, Any]] = []
     t_ocr_start = time.time()
-    max_ocr_wall_sec = 14.0 if quick_opening_only else 24.0
+    max_ocr_wall_sec = 18.0 if quick_opening_only else 28.0
 
     for idx, ts in enumerate(sample_times):
         if time.time() - t_ocr_start > max_ocr_wall_sec:
             break
         if progress_cb:
-            progress_cb(min(pct_base + 14, pct_base + int((idx / max(1, len(sample_times))) * 14)), f"OCR scanning title screen ({idx + 1}/{len(sample_times)}) at {int(ts)}s...")
+            progress_cb(min(pct_base + 14, pct_base + int((idx / max(1, len(sample_times))) * 14)), f"Scanning title screen ({idx + 1}/{len(sample_times)}) at {int(ts)}s...")
         cap.set(cv2.CAP_PROP_POS_MSEC, float(ts) * 1000.0)
         ret, frame = cap.read()
         if not ret or frame is None or is_ad_or_bumper_frame(frame):
@@ -319,41 +382,137 @@ def find_movie_title_card_ocr(
         oh, ow = ocr_frame.shape[:2]
         with _EASYOCR_LOCK:
             res = reader.readtext(ocr_frame, detail=1)
-        if not res:
-            continue
-        texts = [r[1].strip() for r in res if r[1].strip()]
+            det_boxes = []
+            try:
+                horiz, _ = reader.detect(ocr_frame)
+                det_boxes = horiz[0] if (horiz and len(horiz) > 0) else []
+            except Exception:
+                det_boxes = []
+
+        texts = [r[1].strip() for r in (res or []) if r[1].strip()]
         joined_raw = " ".join(texts)
-        if is_ad_or_bumper_text(joined_raw):
+        if joined_raw and is_ad_or_bumper_text(joined_raw):
             continue
         joined_clean = re.sub(r"[^a-z0-9]", "", joined_raw.lower())
-        if any(bad in joined_clean for bad in ignore_tokens) and target_clean not in joined_clean:
+        if any(bt in joined_clean for bt in pure_bumper_tokens):
             continue
 
-        for box, txt, conf in res:
+        # A. Direct / Fuzzy ASCII Title Match (works even when studio 'Presents' or stylized font twists letters)
+        for box, txt, conf in (res or []):
             if is_ad_or_bumper_text(txt):
                 continue
-            t_clean = re.sub(r"[^a-z0-9]", "", txt.lower())
-            if target_clean == t_clean or (len(target_clean) >= 4 and target_clean in t_clean and len(t_clean) <= len(target_clean) + 2):
-                xs = [p[0] for p in box]
-                ys = [p[1] for p in box]
-                area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, ow * oh))
-                cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, ow))
-                center_bonus = 1.0 - abs(cx_norm - 0.5) * 1.2
-                score = area_ratio * 10.0 + center_bonus * 0.6 + float(conf) * 0.4 + (0.5 if len(texts) <= 2 else 0.0)
-                if score > best_score and area_ratio >= 0.018:
+            m_conf = _matches_target_text(txt, joined_clean)
+            if m_conf <= 0.0:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            area_ratio = ((max(xs) - min(xs)) * (max(ys) - min(ys))) / float(max(1, ow * oh))
+            cx_norm = ((min(xs) + max(xs)) / 2.0) / float(max(1, ow))
+            center_bonus = 1.0 - abs(cx_norm - 0.5) * 1.2
+            score = area_ratio * 10.0 + center_bonus * 0.6 + float(conf) * 0.4 + m_conf * 0.8 + (0.4 if len(texts) <= 3 else 0.0)
+            if score > best_score and area_ratio >= 0.014:
+                best_score = score
+                best_hit = {
+                    "peak": float(ts),
+                    "text": txt,
+                    "area_ratio": round(area_ratio, 4),
+                    "score": round(score, 3),
+                    "kind": "ocr_text",
+                }
+        # Fallback if joined_clean across 2 boxes matched target_clean (e.g. stacked 'BUSINESS' + 'MAN')
+        if best_hit is None and res and _matches_target_text(joined_raw, joined_clean) >= 0.85:
+            xs_all = [p[0] for r in res for p in r[0]]
+            ys_all = [p[1] for r in res for p in r[0]]
+            area_ratio = ((max(xs_all) - min(xs_all)) * (max(ys_all) - min(ys_all))) / float(max(1, ow * oh))
+            if area_ratio >= 0.018:
+                score = area_ratio * 8.0 + 0.9
+                if score > best_score:
                     best_score = score
                     best_hit = {
                         "peak": float(ts),
-                        "text": txt,
+                        "text": joined_raw[:80],
                         "area_ratio": round(area_ratio, 4),
                         "score": round(score, 3),
+                        "kind": "ocr_joined",
                     }
-        # Early-stop OCR once we find a strong centered title card instead of scanning ~100 more frames
-        if best_hit is not None and best_score >= 1.8:
+
+        # B. Language-Agnostic CRAFT Centered Graphic / Non-English / 3D Video Title Candidate
+        if det_boxes and 1 <= len(det_boxes) <= 6 and not any(st in joined_clean for st in studio_credit_only):
+            # Reject extreme close-up talking-head shots (>12% frame area), but allow hero freeze-frame title cards!
+            has_face = False
+            if yunet is not None:
+                try:
+                    yunet.setInputSize((ow, oh))
+                    _, fcs = yunet.detect(ocr_frame)
+                    if fcs is not None and any((float(fc[2] * fc[3]) / float(max(1, ow * oh))) > 0.12 for fc in fcs):
+                        has_face = True
+                except Exception:
+                    pass
+            if not has_face:
+                big_boxes = []
+                for bx in det_boxes:
+                    x0, x1, y0, y1 = float(bx[0]), float(bx[1]), float(bx[2]), float(bx[3])
+                    bw_r = (x1 - x0) / float(max(1, ow))
+                    bh_r = (y1 - y0) / float(max(1, oh))
+                    cx_r = (x0 + x1) * 0.5 / float(max(1, ow))
+                    cy_r = (y0 + y1) * 0.5 / float(max(1, oh))
+                    if bw_r >= 0.16 and bh_r >= 0.045 and 0.18 <= cx_r <= 0.82 and 0.18 <= cy_r <= 0.80:
+                        big_boxes.append((bw_r * bh_r, 1.0 - abs(cx_r - 0.5) - abs(cy_r - 0.5)))
+                if big_boxes:
+                    tot_area = sum(a for a, _ in big_boxes)
+                    best_cen = max(c for _, c in big_boxes)
+                    cscore = tot_area * 12.0 + best_cen * 0.8 + (0.4 if float(ts) >= 20.0 else 0.0)
+                    craft_cands.append({
+                        "peak": float(ts),
+                        "text": joined_raw[:60] or "Graphical Title Screen",
+                        "area_ratio": round(tot_area, 4),
+                        "score": round(cscore, 3),
+                        "kind": "craft_graphic",
+                        "pil": Image.fromarray(cv2.cvtColor(ocr_frame, cv2.COLOR_BGR2RGB)),
+                    })
+
+        if best_hit is not None and best_score >= 1.9:
             break
+
+    # If English OCR missed (e.g. Telugu/Hindi/Tamil script or 3D graphical motion logo), verify top CRAFT/graphic plates via SmolVLM!
+    if best_hit is None and craft_cands:
+        craft_cands.sort(key=lambda c: c["score"], reverse=True)
+        top_cands = craft_cands[:4]
+        vlm_yes = classify_title_card_candidates([c["pil"] for c in top_cands], movie_name=movie_name)
+        if vlm_yes:
+            pick = top_cands[vlm_yes[0]]
+            best_hit = {k: v for k, v in pick.items() if k != "pil"}
+        else:
+            # High-confidence centered graphic fallback (e.g. offline without SmolVLM cached yet)
+            top_g = top_cands[0]
+            if float(top_g["score"]) >= 1.85 and float(top_g["area_ratio"]) >= 0.03:
+                best_hit = {k: v for k, v in top_g.items() if k != "pil"}
 
     if best_hit is not None:
         peak = best_hit["peak"]
+        cap.set(cv2.CAP_PROP_POS_MSEC, peak * 1000.0)
+        ok_pk, fr_pk = cap.read()
+        pk_hist = None
+        if ok_pk and fr_pk is not None:
+            hsv_pk = cv2.cvtColor(cv2.resize(fr_pk, (160, 90)), cv2.COLOR_BGR2HSV)
+            pk_hist = cv2.calcHist([hsv_pk], [0, 1], None, [16, 16], [0, 180, 0, 256])
+            cv2.normalize(pk_hist, pk_hist)
+
+        def _same_title_shot(fr_cand: np.ndarray) -> bool:
+            if best_hit.get("kind") in ("ocr_text", "ocr_joined"):
+                with _EASYOCR_LOCK:
+                    texts_c = [r[1].strip() for r in reader.readtext(_resize_ocr(fr_cand), detail=1)]
+                jc = re.sub(r"[^a-z0-9]", "", " ".join(texts_c).lower())
+                if _matches_target_text(" ".join(texts_c), jc) >= 0.70:
+                    return True
+            if pk_hist is not None:
+                hsv_c = cv2.cvtColor(cv2.resize(fr_cand, (160, 90)), cv2.COLOR_BGR2HSV)
+                h_c = cv2.calcHist([hsv_c], [0, 1], None, [16, 16], [0, 180, 0, 256])
+                cv2.normalize(h_c, h_c)
+                if float(cv2.compareHist(pk_hist, h_c, cv2.HISTCMP_CORREL)) >= 0.76:
+                    return True
+            return False
+
         t_start = peak
         for off in np.arange(0.5, 4.5, 0.5):
             probe = max(0.0, peak - float(off))
@@ -361,26 +520,20 @@ def find_movie_title_card_ocr(
             ret, fr = cap.read()
             if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            with _EASYOCR_LOCK:
-                texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
-            jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
-            if target_clean in jc:
+            if _same_title_shot(fr):
                 t_start = probe
             else:
-                t_start = max(0.0, probe - 0.8)
+                t_start = max(0.0, probe - 0.5)
                 break
 
         t_end = peak + 1.0
         for off in np.arange(0.5, 4.5, 0.5):
-            probe = min(duration_sec - 1.0, peak + float(off))
+            probe = min(duration_sec - 0.5, peak + float(off))
             cap.set(cv2.CAP_PROP_POS_MSEC, probe * 1000.0)
             ret, fr = cap.read()
             if not ret or fr is None or is_ad_or_bumper_frame(fr):
                 break
-            with _EASYOCR_LOCK:
-                texts = [r[1].strip() for r in reader.readtext(_resize_ocr(fr), detail=1)]
-            jc = re.sub(r"[^a-z0-9]", "", " ".join(texts).lower())
-            if target_clean in jc:
+            if _same_title_shot(fr):
                 t_end = probe + 0.5
             else:
                 break

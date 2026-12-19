@@ -221,3 +221,52 @@ def describe_keyframes_batch(
             done_n = min(total_pairs, b_s + len(chunk))
             progress_cb(72 + int((done_n / max(1, total_pairs)) * 14), f"Scene Vision reading keyframes {done_n}/{total_pairs}...")
     return results
+
+
+def classify_title_card_candidates(
+    images: List[Image.Image],
+    movie_name: str = "",
+) -> List[int]:
+    """
+    Uses offline SmolVLM-256M (when cached/available) to verify which candidate plates are genuine
+    movie title cards / stylized graphical title logos in ANY language, vs censor slates, rolling
+    crew credit lists, or normal live-action scenes. Returns 0-based indices that scored YES.
+    """
+    if not images:
+        return []
+    model_src = resolve_scene_vision_dir()
+    if not (os.path.isfile(os.path.join(model_src, "config.json")) and os.path.isfile(os.path.join(model_src, "model.safetensors"))):
+        # Never block title detection on first-run network download; return [] gracefully if uncached
+        if _VLM_CACHE.get("model") is None:
+            return []
+    proc, model = _get_vlm()
+    if proc is None or model is None:
+        return []
+
+    import torch
+    title_hint = f" (possibly for the movie '{movie_name}')" if movie_name else ""
+    q_prompt = (
+        f"Is this frame a movie main title card, stylized title graphic, or opening title logo screen{title_hint}? "
+        "Say NO if it is a white government censor certificate, a long rolling list of small crew credits, "
+        "a studio distributor logo alone, or a regular live-action people dialogue shot. Answer strictly YES or NO."
+    )
+    prompt_txt = proc.apply_chat_template(
+        [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": q_prompt}]}],
+        add_generation_prompt=True,
+    )
+    hits: List[int] = []
+    try:
+        imgs_b = [[im.resize((384, 384))] for im in images[:5]]
+        texts_b = [prompt_txt] * len(imgs_b)
+        with _VLM_LOCK:
+            inputs = proc(text=texts_b, images=imgs_b, padding=True, return_tensors="pt").to("cpu")
+            with torch.no_grad():
+                out_ids = model.generate(**inputs, max_new_tokens=8, do_sample=False)
+            in_len = int(inputs["input_ids"].shape[1])
+            for idx_r in range(len(imgs_b)):
+                ans = proc.decode(out_ids[idx_r][in_len:], skip_special_tokens=True).strip().upper()
+                if ans.startswith("YES") or " YES" in f" {ans}":
+                    hits.append(idx_r)
+    except Exception as exc:
+        logger.debug("Title VLM classification skipped (%s)", exc)
+    return hits
