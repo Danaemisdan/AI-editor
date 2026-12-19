@@ -590,6 +590,104 @@ def browse_story_knowledge(
     return dict(out)
 
 
+def _scoped_story_pool(
+    story_info: Dict[str, Any],
+    part: int = 1,
+    num_parts: int = 2,
+) -> List[str]:
+    beats = list(story_info.get("story_beats") or [])
+    if not beats:
+        return []
+    n = len(beats)
+    if part == 1 and num_parts >= 2 and n >= 6:
+        max_idx = max(3, int(round(n * 0.70)))
+        raw_pool = beats[:max_idx]
+    elif part >= 2 and num_parts >= 2 and n >= 6:
+        start_idx = max(0, int(round(n * 0.50)))
+        raw_pool = beats[start_idx:]
+    else:
+        raw_pool = beats
+
+    # Deduplicate overlapping plot turns merged from multiple sources (Wikipedia + IMDb + Web)
+    stop_w = {"the", "a", "an", "and", "or", "but", "to", "in", "on", "of", "for", "with", "his", "her", "their", "then", "that", "this", "from", "into"}
+    deduped: List[str] = []
+    seen_sets: List[set[str]] = []
+    for s in raw_pool:
+        toks = {w for w in re.findall(r"[a-z]{3,}", s.lower()) if w not in stop_w}
+        if not toks:
+            continue
+        is_dup = False
+        for prev in seen_sets:
+            if (len(toks & prev) / float(max(1, len(toks | prev)))) >= 0.48:
+                is_dup = True
+                break
+        if not is_dup:
+            deduped.append(s)
+            seen_sets.append(toks)
+    return deduped
+
+
+def allocate_story_slices_for_chapters(
+    story_info: Dict[str, Any],
+    num_chapters: int,
+    part: int = 1,
+    num_parts: int = 2,
+) -> List[Dict[str, str]]:
+    """
+    Distributes unique, non-overlapping chronological plot beats 1-to-1 across `num_chapters`.
+    Each plot sentence is assigned to AT MOST ONE chapter (never duplicated across adjacent
+    chapters); any extra intermediate scenes carry empty `plot` + a concise `bridge` hint so
+    the AI narrates the actual movie footage connecting those story milestones.
+    """
+    pool = _scoped_story_pool(story_info, part=part, num_parts=num_parts)
+    n_ch = max(1, int(num_chapters))
+    if not pool:
+        return [{"plot": "", "bridge": ""} for _ in range(n_ch)]
+
+    # Expand compound multi-event sentences only if we have more chapters than atomic sentences
+    expanded: List[str] = []
+    for s in pool:
+        if len(pool) < n_ch and len(s) > 125 and re.search(r",\s+(?:where|which|while|resulting in|after which)\s+", s, re.IGNORECASE):
+            parts = re.split(r",\s+(?=(?:where|which|while|resulting in|after which)\s+)", s, maxsplit=1, flags=re.IGNORECASE)
+            if len(parts) == 2 and len(parts[0]) >= 35 and len(parts[1]) >= 35:
+                expanded.extend([parts[0].strip().rstrip(",") + ".", parts[1].strip()])
+                continue
+        expanded.append(s)
+
+    m = len(expanded)
+    out = [{"plot": "", "bridge": ""} for _ in range(n_ch)]
+
+    if m >= n_ch:
+        # Pick n_ch strictly increasing indices from expanded without repeating any index
+        prev_idx = -1
+        for i in range(n_ch):
+            ideal = int(round(i * (m - 1) / float(max(1, n_ch - 1))))
+            idx = max(prev_idx + 1, min(m - (n_ch - i), ideal))
+            out[i]["plot"] = expanded[idx]
+            prev_idx = idx
+    else:
+        # Spread m unique beats evenly across n_ch slots; intermediate slots get bridge context
+        used_slots: Dict[int, str] = {}
+        prev_slot = -1
+        for j in range(m):
+            ideal_slot = int(round(j * (n_ch - 1) / float(max(1, m - 1))))
+            slot = max(prev_slot + 1, min(n_ch - (m - j), ideal_slot))
+            used_slots[slot] = expanded[j]
+            out[slot]["plot"] = expanded[j]
+            prev_slot = slot
+        sorted_slots = sorted(used_slots.keys())
+        for i in range(n_ch):
+            if out[i]["plot"]:
+                continue
+            prev_b = next((used_slots[k] for k in reversed(sorted_slots) if k < i), "")
+            next_b = next((used_slots[k] for k in sorted_slots if k > i), "")
+            b_parts = []
+            if next_b:
+                b_parts.append(f"Next turn: {next_b[:130]}")
+            out[i]["bridge"] = " ".join(b_parts)
+    return out
+
+
 def get_story_slice_for_fraction(
     story_info: Dict[str, Any],
     frac: float,
@@ -597,26 +695,13 @@ def get_story_slice_for_fraction(
     num_parts: int = 2,
 ) -> str:
     """
-    Maps normalized video timeline fraction `[0.0 .. 1.0]` cleanly onto the corresponding
-    chronological window of `story_beats` (scoping Part 1 to the opening 0%..68% arc).
+    Maps normalized video timeline fraction `[0.0 .. 1.0]` cleanly onto a single chronological sentence.
     """
-    beats = list(story_info.get("story_beats") or [])
-    if not beats:
+    pool = _scoped_story_pool(story_info, part=part, num_parts=num_parts)
+    if not pool:
         return ""
-    n = len(beats)
-    if part == 1 and num_parts >= 2 and n >= 6:
-        max_idx = max(3, int(round(n * 0.68)))
-        pool = beats[:max_idx]
-    elif part >= 2 and num_parts >= 2 and n >= 6:
-        start_idx = max(0, int(round(n * 0.52)))
-        pool = beats[start_idx:]
-    else:
-        pool = beats
-    m = len(pool)
-    center = max(0, min(m - 1, int(round(max(0.0, min(1.0, frac)) * (m - 1)))))
-    lo = max(0, center - 1)
-    hi = min(m, center + 2)
-    return " ".join(pool[lo:hi])[:420]
+    center = max(0, min(len(pool) - 1, int(round(max(0.0, min(1.0, frac)) * (len(pool) - 1)))))
+    return pool[center][:320]
 
 
 def download_title_poster(poster_url: str, dest_path: str) -> Optional[str]:

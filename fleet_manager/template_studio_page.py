@@ -1260,6 +1260,7 @@ def get_template_studio_html() -> str:
     function syncRecapLangMix(val) {
       const scEl = document.getElementById('cfgScript');
       if (scEl) scEl.value = (val === 'tinglish') ? 'romanized' : 'native';
+      invalidateStaleScriptIfChanged();
       renderInstantCaptionOverlay();
     }
 
@@ -1350,12 +1351,57 @@ def get_template_studio_html() -> str:
       previewDebounce = setTimeout(() => refreshPreviewFrame(true), 140);
     }
 
+    function _currentScriptSig() {
+      const clips = Array.from(selectedClips || []).join(',');
+      const links = _parseInputLinks().join(',');
+      const lang = (document.getElementById('cfgLanguage') || document.getElementById('recapScriptLang') || {}).value || 'te';
+      const mix = (document.getElementById('recapLangMix') || {}).value || 'natural_mix';
+      const sc = (document.getElementById('cfgScript') || {}).value || 'native';
+      const tone = (document.getElementById('recapScriptTone') || {}).value || 'viral_hook';
+      const part = (document.getElementById('recapPartMode') || {}).value || 'part1_cliffhanger';
+      const mv = ((document.getElementById('movieTitleInput') || {}).value || '').trim();
+      const yr = ((document.getElementById('movieYearInput') || {}).value || '').trim();
+      const dur = _getTargetDurationSeconds();
+      return [clips, links, mv, yr, lang, mix, sc, tone, part, dur].join('|');
+    }
+
+    function invalidateStaleScriptIfChanged() {
+      if (!generatedScriptData || !generatedScriptData._sig) return;
+      if (generatedScriptData._sig !== _currentScriptSig()) {
+        generatedScriptData = null;
+        const badge = document.getElementById('scriptLockBadge');
+        const btn = document.getElementById('btnGenerateScript');
+        if (badge) {
+          badge.textContent = 'Settings Changed — Regenerate Script';
+          badge.style.color = '#fbbf24';
+        }
+        if (btn && !activeScriptJobId) btn.textContent = 'Regenerate Script';
+        const box = document.getElementById('generatedScriptBox');
+        if (box) box.style.display = 'none';
+      }
+    }
+
     function bindAutoPreviewControls() {
       if (window._autoPrevBound) return;
       window._autoPrevBound = true;
       ['cfgLanguage', 'cfgScript', 'cfgPreset', 'cfgCapSize', 'cfgPos'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('change', () => renderInstantCaptionOverlay());
+        if (el) el.addEventListener('change', () => {
+          if (id === 'cfgLanguage') syncRecapScriptLang(el.value);
+          if (id === 'cfgScript') {
+            const lm = document.getElementById('recapLangMix');
+            if (lm) {
+              if (el.value === 'romanized' && lm.value !== 'tinglish') lm.value = 'tinglish';
+              else if (el.value === 'native' && lm.value === 'tinglish') lm.value = 'natural_mix';
+            }
+          }
+          invalidateStaleScriptIfChanged();
+          renderInstantCaptionOverlay();
+        });
+      });
+      ['recapLangMix', 'recapScriptTone', 'recapPartMode', 'recapOcrTitle', 'cfgDurationVal', 'cfgDurationUnit'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', () => invalidateStaleScriptIfChanged());
       });
       ['cfgAspect', 'cfgBgMode'].forEach(id => {
         const el = document.getElementById(id);
@@ -1363,9 +1409,9 @@ def get_template_studio_html() -> str:
       });
       const sampleEl = document.getElementById('cfgSampleCap');
       if (sampleEl) sampleEl.addEventListener('input', () => renderInstantCaptionOverlay());
-      ['movieTitleInput', 'sourceLinkInput', 'recapAnnouncerUrl'].forEach(id => {
+      ['movieTitleInput', 'movieYearInput', 'movieIndustryInput', 'sourceLinkInput', 'recapAnnouncerUrl'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.addEventListener('input', () => refreshStep2Gate(false));
+        if (el) el.addEventListener('input', () => { refreshStep2Gate(false); invalidateStaleScriptIfChanged(); });
       });
       ['recapNarratorMode', 'recapAnnouncerClip', 'reviewNarratorMode'].forEach(id => {
         const el = document.getElementById(id);
@@ -2348,6 +2394,7 @@ def get_template_studio_html() -> str:
       if (cfgL && val && cfgL.value !== val) cfgL.value = val;
       if (recL && val && val !== 'auto' && recL.value !== val) recL.value = val;
       if (revL && val && val !== 'auto' && revL.value !== val) revL.value = val;
+      invalidateStaleScriptIfChanged();
       renderInstantCaptionOverlay();
     }
 
@@ -2562,6 +2609,7 @@ def get_template_studio_html() -> str:
               activeScriptPollTimer = null;
               activeScriptJobId = null;
               generatedScriptData = job.script_result;
+              if (generatedScriptData) generatedScriptData._sig = _currentScriptSig();
               renderGeneratedScriptUI();
               if (btn) { btn.disabled = false; btn.textContent = 'Regenerate Script'; }
               showToast('Script ready! Download (.txt / .srt), Captions-Only, or Dub Live.');
@@ -2938,6 +2986,7 @@ def get_template_studio_html() -> str:
       const movieNm = document.getElementById('movieTitleInput').value.trim();
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
+      invalidateStaleScriptIfChanged();
       const targetDurSec = _getTargetDurationSeconds();
 
       if (activePollTimer) clearInterval(activePollTimer);
