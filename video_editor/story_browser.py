@@ -187,7 +187,11 @@ def _extract_story_characters(sentences: List[str], movie_name: str = "") -> Lis
             continue
         counts[cand] = counts.get(cand, 0) + 1
     ranked = [name for name, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]))) if cnt >= 2]
-    return ranked[:8]
+    if len(ranked) < 12:
+        # Include important secondary characters mentioned once (e.g. lawyer/rival names in a pivotal beat)
+        singles = [name for name, cnt in counts.items() if cnt == 1 and name not in ranked and len(name) >= 4]
+        ranked.extend(singles[: max(0, 14 - len(ranked))])
+    return ranked[:14]
 
 
 def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
@@ -662,26 +666,30 @@ def allocate_story_slices_for_chapters(
     if not pool:
         return [{"plot": "", "bridge": ""} for _ in range(n_ch)]
 
-    # Expand compound multi-event sentences into atomic ~10-20 word turns when needed
+    # Expand ONLY long multi-event sentences where every split piece is a complete >=8-word clause with its own subject
     expanded: List[str] = []
     _split_re = re.compile(
-        r"(?:;\s+|,\s+(?:and\s+(?=he\b|she\b|they\b|[A-Z])|where\s+|which\s+|while\s+|resulting\s+in\s+|making\s+|exposing\s+|thereby\s+|after\s+which\s+)|\s+(?=where\s+(?:he|she|they)\b)|\s+(?=before\s+(?:[A-Z]|he\b|she\b|they\b|shooting\b|killing\b|joining\b)))",
+        r"(?:;\s+|,\s+(?:and\s+(?=(?:he|she|they|[A-Z][a-z]+)\b)|where\s+(?=(?:he|she|they|[A-Z][a-z]+)\b))|\s+(?=where\s+(?:he|she|they)\b))",
         re.IGNORECASE,
     )
+    _weak_starts = ("later ", "eventually ", "soon ", "then ", "the media ", "this incident ")
     for s in pool:
-        if len(pool) < n_ch and len(s) > 78:
+        if len(pool) < n_ch and len(s) > 105:
             parts = _split_re.split(s)
             good_parts = []
+            valid_split = len(parts) >= 2
             for raw_p in parts:
-                p = re.sub(r"^(?:and|but|while|where|which)\s+", "", raw_p.strip().lstrip(",; ")).strip()
-                p = p.rstrip(",; ")
-                if len(p) >= 22:
-                    if p[0].islower():
-                        p = p[0].upper() + p[1:]
-                    if not p.endswith((".", "!", "?")):
-                        p += "."
-                    good_parts.append(p)
-            if len(good_parts) >= 2:
+                p = re.sub(r"^(?:and|but|while|where|which)\s+", "", raw_p.strip().lstrip(",; ")).strip().rstrip(",; ")
+                p_low = p.lower()
+                if len(p.split()) < 8 or any(p_low.startswith(ws) for ws in _weak_starts):
+                    valid_split = False
+                    break
+                if p[0].islower():
+                    p = p[0].upper() + p[1:]
+                if not p.endswith((".", "!", "?")):
+                    p += "."
+                good_parts.append(p)
+            if valid_split and len(good_parts) >= 2:
                 expanded.extend(good_parts)
                 continue
         expanded.append(s)

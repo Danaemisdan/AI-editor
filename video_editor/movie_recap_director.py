@@ -770,12 +770,19 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("గుర్తించాడు", "చూస్తాడు"),
             ("షాడోలు", "నీడలు"),
             ("ఉపరితలాలు", "బయటపడతాయి"),
+            ("విక్రయించడానికి", "అమ్మడానికి"),
+            ("విక్రయించి", "అమ్మి"),
+            ("బాలికపై", "ఒక అమ్మాయిపై"),
+            ("బాలిక", "అమ్మాయి"),
+            ("చివరికి", "ఫైనల్ గా"),
         ]
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
         s = re.sub(r"\s+,", ",", s)
         if lang_mix in ("natural_mix", "tinglish"):
             loan_pairs = [
+                ("ధనవంతులైన", "rich"),
+                ("దయగల", "kind"),
                 ("క్రూరమైన వ్యక్తి", "ruthless person"),
                 ("క్రూరమైన", "ruthless"),
                 ("స్థానికులూ", "local people"),
@@ -902,6 +909,19 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("బ్రాంచ్", "branch"),
                 ("క్రైమ్", "crime"),
                 ("ఫేక్", "fake"),
+                ("లాయర్", "lawyer"),
+                ("రైతులను", "farmers ని"),
+                ("రైతులకు", "farmers కి"),
+                ("రైతుల", "farmers"),
+                ("రైతులు", "farmers"),
+                ("పైపులైన్లు", "pipelines"),
+                ("పైపులైన్ల", "pipelines"),
+                ("బ్లాక్‌మెయిల్", "blackmail"),
+                ("మీడియా", "media"),
+                ("కోర్టులో", "court లో"),
+                ("కోర్టు", "court"),
+                ("గుడిలో", "temple లో"),
+                ("ఆత్మహత్య", "suicide"),
                 ("ఆపరేషన్", "operation"),
                 ("షూటౌట్", "shootout"),
                 ("స్టాఫ్", "staff"),
@@ -1033,6 +1053,10 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
     # Polish natural spoken Hyderabad Tinglish spelling & clean English loanwords
     res = res.replace("oo", "u").replace("maa", "ma").replace("naa", "na").replace("kaa", "ka").replace("taa", "ta")
     for raw_t, clean_t in (
+        ("tollywud", "Tollywood"), ("indiyan aarmee", "Indian Army"),
+        ("emmelye", "MLA"), ("myaach", "match"), ("phait", "fight"),
+        ("drag ovar dos", "drug overdose"), ("blaak meyil", "blackmail"),
+        ("aayil paip lain lu", "oil pipelines"), ("paip lain", "pipeline"), ("shaak", "shock"),
         ("cheshaadu", "chesadu"), ("vachchaadu", "vachadu"), ("adugutundi", "aduguthundi"),
         ("maphiyaa", "mafia"), ("byaank", "bank"), ("gyaang star", "gangster"), ("gyaang", "gang"),
         ("rikrut", "recruit"), ("shutaut", "shootout"), ("aapareshan", "operation"),
@@ -1136,6 +1160,8 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
     rewrites = (
         (r"^\s*Past\s*:\s*", "Years earlier, "),
         (r"^\s*Present\s*:\s*", "Back in the present, "),
+        (r"^\s*Eventually,\s*", "Finally, "),
+        (r"\bfalls?\s+for\s+([A-Z][a-z]+|her|him|them)\b", r"starts liking \1"),
         (r"\bwhile\s+the\s+locals\s+hail\s+him\s+as\s+their\s+savior,\s*", "Locals praise him as a hero, even while "),
         (r"\bbecomes?\s+feared\s+for\s+([^.,;]+)", r"secretly controls the streets through fear and \1"),
         (r"\b(?:is|was)\s+feared\s+for\s+([^.,;]+)", r"controls the area through \1"),
@@ -1149,7 +1175,15 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bin\s+order\s+to\s+", "to "),
         (r"\bfurther\s+helps\b", "also helps"),
         (r"\bin\s+the\s+respective\s+areas\b", "everywhere"),
-        (r"\bends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
+        (r"\bbends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
+        (r"\bfor\s+the\s+laying\s+down\s+of\s+([^.,;]+)", r"to build \1"),
+        (r"\bso\s+that\s+they\s+would\s+not\s+have\s+to\s+", "refusing to let them "),
+        (r"\bdue\s+to\s+(?:the\s+)?lack\s+of\s+evidence\s+and\s+(?:the\s+)?embarrassment\s+faced\s+in\s+(?:the\s+)?court,?\s*", "when the court rejects their case and humiliates them, "),
+        (r"\b(?:is|was)\s+thrown\s+into\s+an\s+uproar\b", "erupts in shock over those exposed crimes"),
+        (r"\bindulge\s+in\s+violence\b", "use violence"),
+        (r"\bin\s+the\s+presence\s+of\s+God\b", "inside the temple"),
+        (r"\bprospective\s+bride\b", "arranged match"),
+        (r"\bbadly\s+injured\b", "seriously wounded"),
     )
     for pat, rep in rewrites:
         s = re.sub(pat, rep, s, flags=re.IGNORECASE)
@@ -1239,16 +1273,23 @@ def _translate_texts_batch(
 
         src_low = clean_src.lower()
         src_words = re.findall(r"[a-z]+", src_low)
-        src_starts_male = bool(src_words and src_words[0] in male_set)
-        has_fem_subj = bool(re.search(r"\b(?:she|her|herself)\b", src_low)) or (src_words and src_words[0] in female_set)
-        has_fem_cue = bool(re.search(r"\b(?:she|her|herself|girl|daughter|wife|mother|woman)\b", src_low)) or any(fn in src_words for fn in female_set)
+        lead_stripped = re.sub(
+            r"^(?:after|before|while|when|upon|once|in order to|to|meanwhile,|finally,|at home,|in fear,)\s+(?:[^,]+,\s*)?",
+            "",
+            src_low,
+        ).strip()
+        lead_words = re.findall(r"[a-z]+", lead_stripped)
+        subj_tok = lead_words[0] if lead_words else (src_words[0] if src_words else "")
+        src_starts_male = bool(subj_tok in male_set) or bool(re.match(r"^(?:he)\b", lead_stripped))
+        has_fem_subj = bool(subj_tok in female_set) or bool(re.match(r"^(?:she)\b", lead_stripped)) or bool(re.search(r"\bshe\b", src_low))
+        has_fem_cue = bool(re.search(r"\b(?:she|herself|girl|daughter|wife|mother|woman)\b", src_low)) or any(fn in src_words for fn in female_set)
         has_male_cue = (
-            bool(re.search(r"\b(?:he|his|him|himself)\b", src_low))
-            or src_starts_male
-            or (any(mn in src_words for mn in male_set) and not has_fem_cue)
+            src_starts_male
+            or bool(re.match(r"^(?:he)\b", lead_stripped))
+            or bool(re.search(rf"^(?:{re.escape(subj_tok)})\s+[^.,;]*\bhimself\b", lead_stripped))
         )
-        # If the sentence clearly starts with a male character and 'she/her' is not the subject, keep masculine verbs
-        enforce_masc = (src_starts_male and not has_fem_subj) or (has_male_cue and not has_fem_cue)
+        # Keep masculine verbs strictly when the main clause subject itself is clearly male
+        enforce_masc = (src_starts_male or has_male_cue) and not has_fem_subj and not (subj_tok and subj_tok in female_set)
 
         for _attempt in range(2):
             try:
@@ -1292,7 +1333,8 @@ def _translate_texts_batch(
                         out = out.replace("చంపేశాడు", "గాయపరిచాడు").replace("చంపాడు", "గాయపరిచాడు")
                     if name_restore:
                         for nat_k, eng_v in name_restore.items():
-                            out = out.replace(nat_k, eng_v)
+                            # Consume optional trailing long vowel matra ('ా') attached by translator (e.g. 'హాన్సితా')
+                            out = re.sub(re.escape(nat_k) + r"\u0c3e?", eng_v, out)
                     if lang_norm in ("te", "hi", "ta", "ml", "kn"):
                         out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
                     return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
@@ -1783,11 +1825,14 @@ def generate_recap_beat_plan_from_cues(
     total_chaps = max(1, num_beats - 2)
     story_beats_list = list((story_info or {}).get("story_beats") or [])
     has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
+    pre_non_empty: Optional[List[Dict[str, str]]] = None
     if has_story_beats:
         pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
-        real_plot_cnt = sum(1 for a in pre_alloc if a.get("plot"))
-        if real_plot_cnt >= 10 and total_chaps > real_plot_cnt and target_duration <= real_plot_cnt * 14.0:
+        non_empty = [a for a in pre_alloc if a.get("plot")]
+        real_plot_cnt = len(non_empty)
+        if real_plot_cnt >= 10 and total_chaps > real_plot_cnt and target_duration <= real_plot_cnt * 15.0:
             total_chaps = real_plot_cnt
+            pre_non_empty = non_empty
     cand_count = max(total_chaps, min(40, int(round(total_chaps * 1.45)))) if has_story_beats else total_chaps
     cand_step = (end_t - start_t) / float(max(1, cand_count))
 
@@ -1858,9 +1903,13 @@ def generate_recap_beat_plan_from_cues(
         dp_indices = [min(len(cand_specs) - 1, int(round(i * (len(cand_specs) - 1) / float(max(1, total_chaps - 1))))) for i in range(total_chaps)]
 
     allocated_slices = (
-        allocate_story_slices_for_chapters(story_info or {}, len(dp_indices), part=part, num_parts=num_parts)
-        if has_story_beats
-        else [{"plot": "", "bridge": ""} for _ in dp_indices]
+        pre_non_empty
+        if (pre_non_empty is not None and len(pre_non_empty) == len(dp_indices))
+        else (
+            allocate_story_slices_for_chapters(story_info or {}, len(dp_indices), part=part, num_parts=num_parts)
+            if has_story_beats
+            else [{"plot": "", "bridge": ""} for _ in dp_indices]
+        )
     )
     chapter_specs: List[Dict[str, Any]] = []
     for pos_c, cand_i in enumerate(dp_indices):
@@ -1961,40 +2010,44 @@ def generate_recap_beat_plan_from_cues(
     role_card = ""
     male_names: List[str] = []
     female_names: List[str] = []
-    if story_chars and story_bible:
-        bible_sents = re.split(r"(?<=[.!?])\s+", story_bible)
-        for ch_n in story_chars:
-            ch_low = ch_n.lower()
-            m_hits = 0
-            f_hits = 0
-            for bs in bible_sents:
-                if re.search(rf"\b{re.escape(ch_low)}\b", bs.lower()):
-                    m_hits += len(re.findall(r"\b(?:he|his|him|himself|gangster|boss|minister|commissioner|mayor|father|boy|man)\b", bs.lower()))
-                    f_hits += len(re.findall(r"\b(?:she|her|herself|daughter|wife|mother|sister|girl|woman|lover)\b", bs.lower()))
-            if f_hits > m_hits and f_hits >= 1:
-                female_names.append(ch_n)
-            elif m_hits > f_hits:
-                male_names.append(ch_n)
     if has_ready_llm and chapter_specs:
         if story_bible:
             role_sys = (
                 f"Read this synopsis of '{(story_info or {}).get('title_resolved') or movie_name}'. "
-                "List up to 7 main characters, their exact relationship/role, and he/she in ONE concise comma-separated line "
-                "(e.g. 'Surya (he, ruthless protagonist), Ajay (he, police commissioner), Chitra (she, Ajay daughter), Jaidev (he, corrupt minister), Lalu (he, local ally), Gokhale (he, rival)')."
+                "List up to 10 main characters, their exact relationship/role, and he/she in ONE concise comma-separated line "
+                "(e.g. 'Gana (he, ex-army hero), Umapathi (he, Gana father), Jaanu (she, ex-IAS daughter), Hansitha (she, MLA), Dhanush (he, CM son villain), Veerendra (he, spoilt friend)')."
             )
-            raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:2600], max_tokens=140) or ""
-            role_card = (raw_role.splitlines() or [""])[0].strip()[:340]
+            raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:3200], max_tokens=200) or ""
+            role_card = (raw_role.splitlines() or [""])[0].strip()[:480]
             if role_card:
                 for ch_n in story_chars:
-                    if ch_n not in male_names and ch_n not in female_names:
-                        m_rc = re.search(rf"\b{re.escape(ch_n)}\b\s*\(([^)]+)\)", role_card, re.IGNORECASE)
-                        if m_rc:
-                            desc_l = m_rc.group(1).lower()
-                            if re.search(r"\b(?:she|her|daughter|wife|girl|woman|actress)\b", desc_l):
-                                female_names.append(ch_n)
-                            elif re.search(r"\b(?:he|his|man|protagonist|hero|minister|commissioner|gangster|ally|rival|boss)\b", desc_l):
-                                male_names.append(ch_n)
-        else:
+                    m_rc = re.search(rf"\b{re.escape(ch_n)}\b\s*\(([^)]+)\)", role_card, re.IGNORECASE)
+                    if m_rc:
+                        desc_l = m_rc.group(1).lower()
+                        if re.search(r"\b(?:she|her|daughter|wife|girl|woman|actress)\b", desc_l):
+                            female_names.append(ch_n)
+                        elif re.search(r"\b(?:he|his|man|protagonist|hero|minister|commissioner|gangster|ally|rival|boss|father|son)\b", desc_l):
+                            male_names.append(ch_n)
+    if story_chars and story_bible:
+        bible_sents = re.split(r"(?<=[.!?])\s+", story_bible)
+        for ch_n in story_chars:
+            if ch_n in male_names or ch_n in female_names:
+                continue
+            ch_low = ch_n.lower()
+            m_hits = 0
+            f_hits = 0
+            for bs in bible_sents:
+                bs_l = bs.lower()
+                if re.match(rf"^(?:mla|inspector|major|commissioner|minister|doctor)?\s*{re.escape(ch_low)}\b", bs_l):
+                    m_hits += len(re.findall(r"\b(?:he|his|him|himself)\b", bs_l))
+                    f_hits += len(re.findall(r"\b(?:she|herself)\b", bs_l))
+                f_hits += len(re.findall(rf"(?:his\s+|their\s+)?(?:daughter|wife|sister|mother)\s+{re.escape(ch_low)}\b", bs_l))
+            if f_hits > m_hits and f_hits >= 1:
+                female_names.append(ch_n)
+            elif m_hits > f_hits:
+                male_names.append(ch_n)
+    if has_ready_llm and chapter_specs and not story_bible:
+        if True:
             sample_digest = "\n".join(
                 f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
                 for sp in chapter_specs[::max(1, len(chapter_specs) // 10)][:10]
@@ -2016,7 +2069,9 @@ def generate_recap_beat_plan_from_cues(
                 f"[{sp['idx']}] {sp['snippet'][:340]}"
                 for sp in chunk
             )
-            prev_ctx = f"ALREADY NARRATED (connect smoothly; NEVER repeat these facts or emotions):\n{prev_tail}\n" if prev_tail else ""
+            prev_plot_line = chapter_specs[b_start - 1].get("story_slice", "")[:180] if b_start > 0 else ""
+            prev_plot_ctx = f"PREVIOUS PLOT EVENT (for pronoun clarity only, do NOT re-narrate it): {prev_plot_line}\n" if prev_plot_line else ""
+            prev_ctx = f"{prev_plot_ctx}ALREADY NARRATED (connect smoothly; NEVER repeat these facts or emotions):\n{prev_tail}\n" if prev_tail else prev_plot_ctx
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
                 "Style (Viral Hook): Tell a gripping continuous story aloud — frame each turn around WHY the character acts and what curiosity/tension it sparks next."
@@ -2033,7 +2088,7 @@ def generate_recap_beat_plan_from_cues(
                 "STRICT STORYTELLING RULES:\n"
                 f"1. Write ONE crisp, natural spoken sentence ({len_rule}) per [index] focused on ONE key turning point & motive so it fits effortlessly in 9 seconds.\n"
                 "2. Connect smoothly from ALREADY NARRATED (cause-and-effect), and NEVER repeat an emotion or reveal already stated.\n"
-                "3. Stay 100% faithful ONLY to that [index]'s own Plot line (never invent money laundering, lies, or traps not in Plot).\n"
+                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, resolving any 'he/she/they' clearly via CHARACTER ROLES and PREVIOUS PLOT EVENT (never mix up characters or invent facts).\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
