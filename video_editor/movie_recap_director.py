@@ -425,7 +425,7 @@ def _translate_or_clean_telugu_llm(llm_director: Any, english_line: str, movie_n
             max_tokens=140,
         )
         if any("\u0c00" <= ch <= "\u0c7f" for ch in cleaned):
-            return cleaned.splitlines()[0].strip()
+            return (cleaned.splitlines() or [english_line])[0].strip()
     except Exception as e:
         logger.debug(f"LLM Telugu adaptation fallback: {e}")
     return english_line
@@ -1553,7 +1553,8 @@ def generate_recap_beat_plan_from_cues(
                 "List ONLY the top 5 main character names and their exact roles in ONE concise comma-separated line "
                 "(e.g. 'Surya (ambitious gangster), Ajay Bhardwaj (police commissioner), Chitra (Ajay's daughter), Jaidev (rival minister)')."
             )
-            role_card = (_llm_chat_generate(llm_director, role_sys, story_bible[:2400], max_tokens=110) or "").splitlines()[0].strip()[:260]
+            raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:1400], max_tokens=110) or ""
+            role_card = (raw_role.splitlines() or [""])[0].strip()[:260]
         else:
             sample_digest = "\n".join(
                 f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
@@ -1675,7 +1676,7 @@ def generate_recap_beat_plan_from_cues(
                 max_tokens=55,
             )
             if alt_out:
-                alt_ln = _clean_english_plot_line(alt_out.splitlines()[0])
+                alt_ln = _clean_english_plot_line((alt_out.splitlines() or [""])[0])
                 if alt_ln and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     cand = alt_ln
         # 3. Direct browsed story slice or SmolVLM + dialogue synthesis (unique per timestamp)
@@ -1885,7 +1886,7 @@ def generate_recap_beat_plan_from_announcer(
                     max_tokens=45,
                 )
                 if tr_out:
-                    eng_q = tr_out.splitlines()[0].strip()
+                    eng_q = (tr_out.splitlines() or [""])[0].strip() or eng_q
 
             q_toks = {w for w in re.findall(r"[a-z]{3,}", eng_q.lower()) if w not in ("the", "and", "this", "that", "with", "from", "movie", "then")}
             prog = idx / float(max(1, n_grp))

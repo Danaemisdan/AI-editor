@@ -329,13 +329,14 @@ class LLMDirector:
                     data=body,
                     headers={"Content-Type": "application/json"},
                 )
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                with urllib.request.urlopen(req, timeout=110) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 choices = data.get("choices") or []
                 txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
                 return re.sub(r"<think>.*?(?:</think>|$)", "", txt, flags=re.DOTALL).strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(f"llama_server chat request skipped: {exc}")
+                return ""
 
         if self.backend == "llama_cpp" and self.gguf_model is not None:
             try:
@@ -348,8 +349,9 @@ class LLMDirector:
                 choices = out.get("choices") or []
                 txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
                 return re.sub(r"<think>.*?(?:</think>|$)", "", txt, flags=re.DOTALL).strip()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(f"llama_cpp chat request skipped: {exc}")
+                return ""
 
         prompt = (
             f"<|im_start|>system\n{sys_clean}<|im_end|>\n"
