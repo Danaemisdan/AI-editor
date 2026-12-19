@@ -2410,7 +2410,18 @@ def _resolve_review_url_cached(
     with _REVIEW_DL_GUARD:
         lock = _REVIEW_DL_LOCKS.setdefault(prefix, threading.Lock())
 
-    with lock:
+    waited = 0.0
+    acquired = False
+    while not lock.acquire(timeout=0.5):
+        if cancel_check and cancel_check():
+            raise RuntimeError("Cancelled while waiting for active download.")
+        waited += 0.5
+        if progress_cb and int(waited) % 2 == 0:
+            progress_cb(9, f"Waiting for active link download ({int(waited)}s)...")
+        if waited >= 180.0:
+            raise RuntimeError("Previous link download timed out; please retry.")
+    acquired = True
+    try:
         existing = sorted(
             [p for p in _glob.glob(os.path.join(TEMP_DIR, f"{prefix}*.mp4")) if os.path.getsize(p) > 50_000]
         )
@@ -2434,6 +2445,9 @@ def _resolve_review_url_cached(
             cancel_check=cancel_check,
         )
         return dl.get("path")
+    finally:
+        if acquired:
+            lock.release()
 
 
 @app.get("/api/health")

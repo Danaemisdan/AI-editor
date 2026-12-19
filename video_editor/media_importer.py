@@ -14,26 +14,58 @@ import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
+def _find_node_bin() -> str:
+    import glob as _glob
+    cand = shutil.which("node") or ""
+    if cand and os.path.isfile(cand):
+        return cand
+    for static_p in ("/opt/homebrew/bin/node", "/usr/local/bin/node", r"C:\Program Files\nodejs\node.exe"):
+        if os.path.isfile(static_p):
+            return static_p
+    for nvm_p in sorted(_glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")), reverse=True):
+        if os.path.isfile(nvm_p):
+            return nvm_p
+    return ""
+
+
 def get_ytdlp_cookie_attempts() -> List[Optional[Tuple[str, ...]]]:
     """
-    Tries clean fast stream first (~2s), then immediately uses local Chrome/Edge/Safari
-    cookies cleanly when YouTube requests sign-in, age verification, or session auth.
+    Returns safe browser cookie fallbacks only when cookie-free YouTube clients fail:
+    - Always puts None (cookie-free) first so normal public links never touch browser DBs.
+    - Prefers Firefox (never locks SQLite or prompts macOS Keychain).
+    - Skips Chrome/Safari on macOS (avoids GUI Keychain password prompt hang at 8%),
+      and tries Chrome/Edge last on Windows only if Firefox is absent.
     """
     attempts: List[Optional[Tuple[str, ...]]] = [None]
-    chrome_paths = [
-        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data"),
-        os.path.expanduser("~/.config/google-chrome"),
+    ff_paths = [
+        os.path.expanduser("~/Library/Application Support/Firefox/Profiles"),
+        os.path.join(os.environ.get("APPDATA", ""), "Mozilla", "Firefox", "Profiles"),
+        os.path.expanduser("~/.mozilla/firefox"),
     ]
-    if any(p and os.path.isdir(p) for p in chrome_paths):
-        attempts.append(("chrome",))
+    if any(p and os.path.isdir(p) for p in ff_paths):
+        attempts.append(("firefox",))
     if sys.platform.startswith("win"):
-        attempts.append(("edge",))
-    elif sys.platform == "darwin":
-        attempts.append(("safari",))
-    if ("chrome",) not in attempts:
+        chrome_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data")
+        edge_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Edge", "User Data")
+        if os.path.isdir(chrome_dir):
+            attempts.append(("chrome",))
+        if os.path.isdir(edge_dir):
+            attempts.append(("edge",))
+    elif sys.platform == "darwin" and os.environ.get("CINECUT_ALLOW_BROWSER_KEYCHAIN") == "1":
         attempts.append(("chrome",))
     return attempts
+
+
+def _get_ytdlp_strategies() -> List[Tuple[Optional[Tuple[str, ...]], List[str]]]:
+    """Dual cookie-free mobile/VR clients first (fast, zero Keychain/DB locks), then safe cookie fallbacks."""
+    strats: List[Tuple[Optional[Tuple[str, ...]], List[str]]] = [
+        (None, ["android_vr", "android_sdkless", "tv_simply"]),
+        (None, ["ios", "mweb", "android_vr"]),
+    ]
+    for ck in get_ytdlp_cookie_attempts():
+        if ck is not None:
+            strats.append((ck, ["web", "android_vr"]))
+    return strats
 
 logger = logging.getLogger("video_editor.media_importer")
 
@@ -324,8 +356,30 @@ def download_media_from_url(
 
             if not stream_ok:
                 import gdown
+                import threading as _th
                 _emit(10, "Downloading Google Drive media via fallback stream...")
-                res_path = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
+                g_err: List[Optional[Exception]] = [None]
+                g_res: List[Optional[str]] = [None]
+                g_done = _th.Event()
+
+                def _run_gdown() -> None:
+                    try:
+                        g_res[0] = gdown.download(url=target, output=dl_target, quiet=True, fuzzy=True)
+                    except Exception as exc_g:
+                        g_err[0] = exc_g
+                    finally:
+                        g_done.set()
+
+                _th.Thread(target=_run_gdown, daemon=True).start()
+                while not g_done.wait(timeout=0.6):
+                    if cancel_check and cancel_check():
+                        raise RuntimeError("Render cancelled by user.")
+                    if os.path.exists(dl_target):
+                        mb_g = os.path.getsize(dl_target) / (1024 * 1024)
+                        _emit(min(22, 10 + int(min(12, mb_g / 25.0))), f"Downloading Drive video ({mb_g:.1f} MB)...")
+                if g_err[0] is not None:
+                    raise g_err[0]
+                res_path = g_res[0]
                 if not res_path or not os.path.exists(res_path):
                     raise PermissionError(
                         "Google Drive download failed or link is private. Set sharing to 'Anyone with the link' or click 'Download in Browser'."
@@ -347,7 +401,7 @@ def download_media_from_url(
             import yt_dlp
             is_url = target.startswith(("http://", "https://"))
             query = target if is_url else f"ytsearch1:{target}"
-            node_p = shutil.which("node") or ""
+            node_p = _find_node_bin()
 
             last_hook_ts = [0.0]
 
@@ -366,7 +420,7 @@ def download_media_from_url(
                     mb = dl_b / (1024 * 1024)
                     if tot_b > 0:
                         frac = min(1.0, dl_b / tot_b)
-                        pct = min(22, 6 + int(frac * 16))
+                        pct = min(23, 9 + int(frac * 14))
                         tot_mb = tot_b / (1024 * 1024)
                         spd_str = f" · {spd:.1f} MB/s" if spd > 0.05 else ""
                         _emit(pct, f"Downloading video {int(frac * 100)}% ({mb:.1f}/{tot_mb:.1f} MB{spd_str})...")
@@ -375,7 +429,7 @@ def download_media_from_url(
                 elif st == "finished":
                     _emit(23, "Download complete, finalizing stream...")
 
-            _emit(5, f"Resolving media stream (max {max_height}p)...")
+            _emit(9, f"Resolving media stream (max {max_height}p)...")
             from video_editor.runtime_paths import ffmpeg_exe
             ff_bin = ffmpeg_exe()
             ff_loc = os.path.dirname(ff_bin) if (ff_bin and os.path.isfile(ff_bin)) else ff_bin
@@ -383,6 +437,7 @@ def download_media_from_url(
                 "quiet": True,
                 "no_warnings": True,
                 "noplaylist": True,
+                "socket_timeout": 20,
                 "format": f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/b[height<={max_height}][ext=mp4]/bv*[height<={max_height}]+ba/b",
                 "merge_output_format": "mp4",
                 "outtmpl": f"{raw_tmp}.%(ext)s",
@@ -391,8 +446,7 @@ def download_media_from_url(
                 "writeautomaticsub": False,
                 "subtitleslangs": ["en", "te"] if fetch_subtitles else [],
                 "subtitlesformat": "vtt",
-                "extractor_args": {"youtube": {"player_client": ["android_vr", "web_safari", "tv", "web"]}},
-                "remote_components": ["ejs:github"],
+                "extractor_args": {"youtube": {"player_client": ["android_vr", "android_sdkless", "tv_simply"]}},
                 "ignoreerrors": False,
                 "retries": 3,
                 "fragment_retries": 3,
@@ -407,10 +461,12 @@ def download_media_from_url(
 
             info = None
             last_err = None
-            for attempt_cookies in get_ytdlp_cookie_attempts():
+            cookie_lock_hit = False
+            for attempt_cookies, yt_clients in _get_ytdlp_strategies():
                 if cancel_check and cancel_check():
                     raise RuntimeError("Render cancelled by user.")
                 opts = dict(base_opts)
+                opts["extractor_args"] = {"youtube": {"player_client": yt_clients}}
                 if attempt_cookies is not None:
                     opts["cookiesfrombrowser"] = attempt_cookies
                 try:
@@ -427,14 +483,18 @@ def download_media_from_url(
                     if downloaded_path and os.path.exists(downloaded_path):
                         break
                 except Exception as dl_exc:
-                    last_err = dl_exc
                     msg_low = str(dl_exc).lower()
                     if "cancelled" in msg_low:
                         raise RuntimeError("Render cancelled by user.")
-                    if any(k in msg_low for k in ("private video", "this video is private", "members-only", "login required")):
+                    if "could not copy" in msg_low and "cookie database" in msg_low:
+                        cookie_lock_hit = True
+                        logger.info("Skipping locked browser cookie DB (%s) and trying next...", attempt_cookies)
+                        continue
+                    last_err = dl_exc
+                    if any(k in msg_low for k in ("private video", "this video is private", "members-only")):
                         if attempt_cookies is None:
                             raise PermissionError("Rejected: This video is private or requires channel access.")
-                    logger.info("yt_dlp attempt (cookies=%s) note: %s; trying next...", attempt_cookies, str(dl_exc)[:120])
+                    logger.info("yt_dlp attempt (cookies=%s, clients=%s) note: %s; trying next...", attempt_cookies, yt_clients, str(dl_exc)[:120])
                     continue
 
             if (not downloaded_path or not os.path.exists(downloaded_path)) and is_url and target.lower().split("?")[0].endswith((".mp4", ".mov", ".mkv", ".webm", ".m4v")):
@@ -469,7 +529,12 @@ def download_media_from_url(
                     raise
                 except Exception:
                     pass
-            if (not downloaded_path or not os.path.exists(downloaded_path)) and last_err is not None:
+            if (not downloaded_path or not os.path.exists(downloaded_path)) and (last_err is not None or cookie_lock_hit):
+                if cookie_lock_hit:
+                    raise RuntimeError(
+                        "YouTube requested browser verification and your open Chrome/Edge locked its cookies file. "
+                        "Close Chrome/Edge once and retry, or upload the MP4/MKV file directly."
+                    )
                 raise RuntimeError(f"Could not import video link: {last_err}")
 
         if not downloaded_path or not os.path.exists(downloaded_path):

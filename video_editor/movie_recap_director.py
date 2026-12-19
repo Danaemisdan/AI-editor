@@ -1487,6 +1487,7 @@ def _describe_chapter_visual(
             except Exception:
                 pass
 
+        subj = f"{n_people} characters" if n_people >= 2 else ("1 character" if n_people == 1 else "scene")
         pace = "high-stakes confrontation" if mot >= 10.0 else ("fast movement" if mot >= 4.5 else "tense exchange")
         prop_txt = f" around a {props[0]}" if props else ""
         vis_tag = f"{subj}, {pace}{prop_txt}"
