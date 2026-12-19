@@ -50,25 +50,47 @@ class LLMDirector:
         return bool(self.has_llm)
 
     def _find_local_gguf(self) -> Optional[str]:
-        """Resolves lightweight bundled CineCut AI 0.6B GGUF weights (or legacy cached GGUF)."""
+        """Resolves unified CineCut AI (Qwen2.5-1.5B-Instruct Q4_K_M GGUF) or fallback GGUF."""
+        all_matches: List[str] = []
         for subdir in ("cinecut_ai_gguf", "llama_3b_gguf"):
             bundled_dir = os.path.abspath(os.path.join("assets", "models", subdir))
             if os.path.isdir(bundled_dir):
-                matches = sorted(glob.glob(os.path.join(bundled_dir, "*.gguf")))
-                if matches:
-                    return matches[0]
+                all_matches.extend(sorted(glob.glob(os.path.join(bundled_dir, "*.gguf"))))
+        if all_matches:
+            # Prefer unified Qwen2.5-1.5B model ahead of legacy 0.6B/3B if both exist on disk
+            for pref in ("qwen2.5-1.5b", "1.5b", "qwen3-1.7b"):
+                for p in all_matches:
+                    if pref in os.path.basename(p).lower():
+                        return p
+            return all_matches[0]
         for hf_dir in (
+            "models--Qwen--Qwen2.5-1.5B-Instruct-GGUF",
             "models--unsloth--Qwen3-0.6B-GGUF",
             "models--Qwen--Qwen2.5-0.5B-Instruct-GGUF",
-            "models--Qwen--Qwen2.5-1.5B-Instruct-GGUF",
             "models--bartowski--Llama-3.2-3B-Instruct-GGUF",
         ):
             hf_snaps = os.path.expanduser(f"~/.cache/huggingface/hub/{hf_dir}/snapshots")
             if os.path.isdir(hf_snaps):
                 for snap in sorted(os.listdir(hf_snaps), reverse=True):
-                    cand = glob.glob(os.path.join(hf_snaps, snap, "*.gguf"))
+                    cand = sorted(glob.glob(os.path.join(hf_snaps, snap, "*.gguf")))
                     if cand:
-                        return os.path.realpath(cand[0])
+                        q4 = next((c for c in cand if "q4_k_m" in c.lower()), cand[0])
+                        return os.path.realpath(q4)
+        # Self-heal OTA updates on Windows/Linux: download unified Qwen2.5-1.5B-Instruct Q4_K_M GGUF once
+        try:
+            dst_dir = os.path.abspath(os.path.join("assets", "models", "cinecut_ai_gguf"))
+            os.makedirs(dst_dir, exist_ok=True)
+            dst_gguf = os.path.join(dst_dir, "qwen2.5-1.5b-instruct-q4_k_m.gguf")
+            if not os.path.isfile(dst_gguf):
+                url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+                req = urllib.request.Request(url, headers={"User-Agent": "CineCut-Studio/1.0"})
+                with urllib.request.urlopen(req, timeout=180) as resp, open(dst_gguf + ".part", "wb") as fp:
+                    shutil.copyfileobj(resp, fp, length=1024 * 1024)
+                os.replace(dst_gguf + ".part", dst_gguf)
+            if os.path.isfile(dst_gguf) and os.path.getsize(dst_gguf) > 100_000_000:
+                return dst_gguf
+        except Exception as exc:
+            logger.debug(f"Auto-download Qwen2.5-1.5B GGUF skipped: {exc}")
         return None
 
     def _find_llama_server_bin(self) -> Optional[str]:
@@ -175,20 +197,36 @@ class LLMDirector:
             import mlx_lm
             lite_bundled = os.path.abspath(os.path.join("assets", "models", "cinecut_ai_mlx"))
             legacy_bundled = os.path.abspath(os.path.join("assets", "models", "llama_3b_mlx"))
+            unified_repo = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
+            # Check bundled weights first, but prefer unified Qwen2.5-1.5B over legacy bundled 0.6B
+            use_bundled = False
             if os.path.isfile(os.path.join(lite_bundled, "config.json")):
+                try:
+                    cfg_m = json.load(open(os.path.join(lite_bundled, "config.json"), "r", encoding="utf-8"))
+                    if int(cfg_m.get("hidden_size") or 0) >= 1536:
+                        use_bundled = True
+                except Exception:
+                    use_bundled = True
+            if use_bundled:
                 model_ref = lite_bundled
             elif os.path.isfile(os.path.join(legacy_bundled, "config.json")):
                 model_ref = legacy_bundled
             else:
-                model_ref = "mlx-community/Qwen3-0.6B-4bit"
-            logger.info(f"Initializing CineCut AI Lite via MLX ({model_ref})...")
-            self.model, self.tokenizer = mlx_lm.load(model_ref)
+                model_ref = unified_repo
+            logger.info(f"Initializing CineCut AI (Unified 1.5B) via MLX ({model_ref})...")
+            try:
+                self.model, self.tokenizer = mlx_lm.load(model_ref)
+            except Exception:
+                if os.path.isfile(os.path.join(lite_bundled, "config.json")):
+                    self.model, self.tokenizer = mlx_lm.load(lite_bundled)
+                else:
+                    raise
             self.backend = "mlx"
             LLMDirector._SHARED_BACKEND = "mlx"
             LLMDirector._SHARED_MODEL = self.model
             LLMDirector._SHARED_TOKENIZER = self.tokenizer
             self.has_llm = True
-            logger.info("CineCut AI Lite (MLX) ready.")
+            logger.info("CineCut AI (MLX) ready.")
             return
         except Exception as e:
             logger.debug(f"MLX backend skipped ({e}); trying cross-platform GGUF...")
@@ -198,11 +236,11 @@ class LLMDirector:
             from .low_spec_optimizer import HardwareOptimizer
             gguf_path = self._find_local_gguf()
             if not gguf_path or not os.path.isfile(gguf_path):
-                raise FileNotFoundError("Bundled CineCut AI Lite GGUF not found in assets/models/cinecut_ai_gguf")
+                raise FileNotFoundError("Bundled CineCut AI GGUF not found in assets/models/cinecut_ai_gguf")
             hw = HardwareOptimizer.get_hardware_profile()
-            n_ctx = int(hw.get("llm_n_ctx") or 1536)
+            n_ctx = max(2048, int(hw.get("llm_n_ctx") or 2048))
             n_threads = max(2, int(hw.get("max_threads") or 4))
-            logger.info(f"Initializing CineCut AI Lite GGUF (ctx={n_ctx}, threads={n_threads}): {os.path.basename(gguf_path)}")
+            logger.info(f"Initializing CineCut AI GGUF (ctx={n_ctx}, threads={n_threads}): {os.path.basename(gguf_path)}")
             self.gguf_model = Llama(
                 model_path=gguf_path,
                 n_ctx=n_ctx,
@@ -216,7 +254,8 @@ class LLMDirector:
             LLMDirector._SHARED_BACKEND = "llama_cpp"
             LLMDirector._SHARED_MODEL = self.gguf_model
             self.has_llm = True
-            logger.info("CineCut AI Lite (GGUF) ready.")
+            logger.info("CineCut AI (GGUF) ready.")
+            return
         except Exception as e:
             logger.debug(f"Could not load llama_cpp python binding ({e}); trying prebuilt llama-server binary...")
 
@@ -224,12 +263,12 @@ class LLMDirector:
             from .low_spec_optimizer import HardwareOptimizer
             gguf_path = self._find_local_gguf()
             if not gguf_path or not os.path.isfile(gguf_path):
-                raise FileNotFoundError("Bundled CineCut AI Lite GGUF not found in assets/models/cinecut_ai_gguf")
+                raise FileNotFoundError("Bundled CineCut AI GGUF not found in assets/models/cinecut_ai_gguf")
             srv_bin = self._find_llama_server_bin()
             if not srv_bin:
                 raise FileNotFoundError("llama-server executable not found")
             hw = HardwareOptimizer.get_hardware_profile()
-            n_ctx = int(hw.get("llm_n_ctx") or 1536)
+            n_ctx = max(2048, int(hw.get("llm_n_ctx") or 2048))
             n_threads = max(2, int(hw.get("max_threads") or 4))
             url = self._start_llama_server(srv_bin, gguf_path, n_ctx=n_ctx, n_threads=n_threads)
             if not url:
@@ -238,7 +277,8 @@ class LLMDirector:
             self.server_url = url
             LLMDirector._SHARED_BACKEND = "llama_server"
             self.has_llm = True
-            logger.info(f"CineCut AI Lite (llama-server CPU) ready at {url}.")
+            logger.info(f"CineCut AI (llama-server CPU) ready at {url}.")
+            return
         except Exception as e:
             logger.warning(f"Could not load local CineCut AI LLM ({e}). Falling back to fast local NLP.")
             self.has_llm = False
@@ -267,13 +307,13 @@ class LLMDirector:
             out = self.gguf_model(prompt, max_tokens=max_tokens, stop=["<|im_end|>", "<|eot_id|>", "</s>"], echo=False)
             choices = out.get("choices") or []
             txt = str(choices[0].get("text") or "") if choices else ""
-        return re.sub(r"<think>.*?</think>", "", txt or "", flags=re.DOTALL).strip()
+        return re.sub(r"<think>.*?(?:</think>|$)", "", txt or "", flags=re.DOTALL).strip()
 
     def generate_chat(self, system_msg: str, user_msg: str, max_tokens: int = 240) -> str:
-        """Cross-platform chat generation using native MLX or GGUF embedded chat template (fast non-thinking mode)."""
+        """Cross-platform chat generation using unified Qwen2.5-1.5B (MLX or GGUF)."""
         if not self.ensure_loaded():
             return ""
-        sys_clean = f"{system_msg}\n/no_think" if "/no_think" not in (system_msg or "") else system_msg
+        sys_clean = system_msg or ""
         msgs = [{"role": "system", "content": sys_clean}, {"role": "user", "content": user_msg}]
 
         if self.backend == "llama_server" and self.server_url:
@@ -281,8 +321,8 @@ class LLMDirector:
                 body = json.dumps({
                     "messages": msgs,
                     "max_tokens": max_tokens,
-                    "temperature": 0.25,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "temperature": 0.35,
+                    "repeat_penalty": 1.12,
                 }).encode("utf-8")
                 req = urllib.request.Request(
                     f"{self.server_url}/v1/chat/completions",
@@ -293,7 +333,7 @@ class LLMDirector:
                     data = json.loads(resp.read().decode("utf-8"))
                 choices = data.get("choices") or []
                 txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
-                return re.sub(r"<think>.*?</think>", "", txt, flags=re.DOTALL).strip()
+                return re.sub(r"<think>.*?(?:</think>|$)", "", txt, flags=re.DOTALL).strip()
             except Exception:
                 pass
 
@@ -302,18 +342,19 @@ class LLMDirector:
                 out = self.gguf_model.create_chat_completion(
                     messages=msgs,
                     max_tokens=max_tokens,
-                    temperature=0.25,
+                    temperature=0.35,
+                    repeat_penalty=1.12,
                 )
                 choices = out.get("choices") or []
                 txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
-                return re.sub(r"<think>.*?</think>", "", txt, flags=re.DOTALL).strip()
+                return re.sub(r"<think>.*?(?:</think>|$)", "", txt, flags=re.DOTALL).strip()
             except Exception:
                 pass
 
         prompt = (
             f"<|im_start|>system\n{sys_clean}<|im_end|>\n"
             f"<|im_start|>user\n{user_msg}<|im_end|>\n"
-            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            "<|im_start|>assistant\n"
         )
         if self.backend == "mlx" and self.tokenizer is not None and hasattr(self.tokenizer, "apply_chat_template"):
             try:
@@ -321,17 +362,7 @@ class LLMDirector:
                     msgs,
                     tokenize=False,
                     add_generation_prompt=True,
-                    enable_thinking=False,
                 )
-            except TypeError:
-                try:
-                    prompt = self.tokenizer.apply_chat_template(
-                        msgs,
-                        tokenize=False,
-                        add_generation_prompt=True,
-                    )
-                except Exception:
-                    pass
             except Exception:
                 pass
         return self._generate_raw(prompt, max_tokens=max_tokens)

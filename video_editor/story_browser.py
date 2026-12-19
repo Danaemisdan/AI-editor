@@ -1,0 +1,588 @@
+"""
+Multi-Source Movie & TV Show Story Browser & Resource Library.
+Searches and extracts clean chronological storylines, premises, character rosters,
+and episode arcs across public film/TV databases and recap wikis:
+  1. Wikipedia (English + Regional Film Wikis: Plot / Synopsis / Episodes sections only)
+  2. TVMaze API (TV Shows, Web Series, & Episode-by-Episode Summaries)
+  3. IMDb Public Suggestion & Plot Summary Pages
+  4. Curated Film/TV Web Resources via DuckDuckGo (`ddgs`) + Clean HTML Story Extractor
+     (Fandom Wikis, AsianWiki, MyDramaList, TheMovieSpoiler, ScreenRant, Collider,
+      RottenTomatoes, 123Telugu, OTTPlay, BollywoodHungama, TMDB)
+  5. Apple iTunes Store Movie/TV API Fallback
+
+Explicitly strips actor bios, box-office stats, and production credits so only
+authentic narrative plot beats and character roles reach the AI Director.
+"""
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import difflib
+from html import unescape
+from html.parser import HTMLParser
+import json
+import logging
+import re
+import time
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("video_editor.story_browser")
+
+# Curated external story & recap websites organized by media category
+STORY_SOURCE_LIBRARY: Dict[str, List[str]] = {
+    "general_movies": [
+        "en.wikipedia.org",
+        "www.imdb.com",
+        "www.rottentomatoes.com",
+        "www.themoviedb.org",
+        "themoviespoiler.com",
+        "screenrant.com",
+        "collider.com",
+    ],
+    "tv_shows_and_series": [
+        "api.tvmaze.com",
+        "en.wikipedia.org",
+        "www.imdb.com",
+        "fandom.com",
+        "decider.com",
+    ],
+    "korean_and_asian": [
+        "asianwiki.com",
+        "mydramalist.com",
+        "en.wikipedia.org",
+        "www.imdb.com",
+    ],
+    "indian_regional": [
+        "en.wikipedia.org",
+        "te.wikipedia.org",
+        "hi.wikipedia.org",
+        "ta.wikipedia.org",
+        "www.123telugu.com",
+        "www.ottplay.com",
+        "www.bollywoodhungama.com",
+        "www.filmibeat.com",
+    ],
+}
+
+_STORY_CACHE: Dict[str, Dict[str, Any]] = {}
+_BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+_WIKI_UA = "CineCutStudio/1.0 (https://cinecut.app; support@cinecut.app)"
+
+_BOILERPLATE_PATTERNS = (
+    "box office", "grossed", "collected", "starring", "directed by", "produced by",
+    "music was composed", "soundtrack album", "cinematography", "editing by",
+    "released theatrically", "worldwide on", "rotten tomatoes", "metacritic",
+    "critical acclaim", "mixed reviews", "positive reviews", "negative reviews",
+    "cookie policy", "privacy policy", "subscribe to", "sign up for",
+    "read more", "click here", "advertisement", "all rights reserved",
+    "cast includes", "ensemble cast", "principal photography", "remake of",
+    "budget of", "highest-grossing", "film festival", "nominated for",
+)
+
+
+class _ParagraphHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._skip_depth = 0
+        self._in_p = False
+        self._buf: List[str] = []
+        self.paragraphs: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        t = tag.lower()
+        if t in ("script", "style", "noscript", "nav", "header", "footer", "aside", "form", "svg"):
+            self._skip_depth += 1
+        elif t in ("p", "li") and self._skip_depth == 0:
+            self._in_p = True
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("script", "style", "noscript", "nav", "header", "footer", "aside", "form", "svg"):
+            self._skip_depth = max(0, self._skip_depth - 1)
+        elif t in ("p", "li") and self._in_p:
+            self._in_p = False
+            txt = re.sub(r"\s+", " ", unescape("".join(self._buf))).strip()
+            if len(txt) >= 35:
+                self.paragraphs.append(txt)
+            self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth == 0 and self._in_p:
+            self._buf.append(data)
+
+
+def _http_get_text(url: str, timeout: float = 4.5, headers: Optional[Dict[str, str]] = None, wiki: bool = False) -> str:
+    hdrs = {"User-Agent": (_WIKI_UA if wiki else _BROWSER_UA), "Accept-Language": "en-US,en;q=0.9"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
+
+
+def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> List[str]:
+    out: List[str] = []
+    seen: set[str] = set()
+    _abbr_re = re.compile(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr|St|No)\.\s+", re.IGNORECASE)
+    for raw_p in paragraphs:
+        p = re.sub(r"\[[^\]]{1,16}\]", "", str(raw_p or ""))
+        p = re.sub(r"\s+", " ", p).strip()
+        if not p or len(p) < 28:
+            continue
+        p_safe = _abbr_re.sub(r"\1<DOT> ", p)
+        raw_sents = re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", p_safe)
+        expanded: List[str] = []
+        for s in raw_sents:
+            sc = s.replace("<DOT>", ".").strip()
+            if sc and not sc.endswith((".", "!", "?")):
+                sc += "."
+            if len(sc) > 195 and "; " in sc:
+                for sub in sc.split("; "):
+                    sub_c = sub.strip()
+                    if sub_c:
+                        if not sub_c.endswith((".", "!", "?")):
+                            sub_c += "."
+                        expanded.append(sub_c)
+            elif sc:
+                expanded.append(sc)
+        for s in expanded:
+            sl = s.lower()
+            if not (28 <= len(s) <= 230):
+                continue
+            if any(bp in sl for bp in _BOILERPLATE_PATTERNS):
+                continue
+            if s.count("http") or "@" in s:
+                continue
+            sig = re.sub(r"[^a-z0-9]+", "", sl)[:48]
+            if sig and sig not in seen:
+                seen.add(sig)
+                out.append(s)
+            if len(out) >= max_sentences:
+                return out
+    return out
+
+
+def _extract_story_characters(sentences: List[str], movie_name: str = "") -> List[str]:
+    """Extracts recurring character names solely from clean plot sentences (never actor names)."""
+    stop = {
+        "the", "a", "an", "in", "on", "at", "after", "before", "when", "while", "during", "soon",
+        "later", "meanwhile", "however", "suddenly", "although", "because", "they", "their", "then",
+        "one", "two", "three", "four", "five", "six", "several", "both", "despite", "following",
+        "police", "inspector", "officer", "detective", "doctor", "king", "queen", "minister",
+        "hospital", "house", "village", "city", "station", "family", "friends", "india", "korea",
+        "seoul", "hyderabad", "delhi", "mumbai", "london", "new", "york", "part", "film", "movie",
+    }
+    for tok in re.findall(r"[a-z]+", (movie_name or "").lower()):
+        stop.add(tok)
+
+    counts: Dict[str, int] = {}
+    joined = " ".join(sentences)
+    for m in re.finditer(r"(?<![.!?]\s)\b([A-Z][a-z]{2,15}(?:\s+[A-Z][a-z]{2,15})?)\b", joined):
+        cand = m.group(1).strip()
+        parts = [p.lower() for p in cand.split()]
+        if any(p in stop for p in parts):
+            continue
+        counts[cand] = counts.get(cand, 0) + 1
+    ranked = [name for name, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]))) if cnt >= 2]
+    return ranked[:8]
+
+
+def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
+    """Fetches Plot/Synopsis/Episodes section ONLY from English Wikipedia (with typo resolution)."""
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name:
+        return {}
+    candidate_titles: List[str] = []
+    for oq in (f"{clean_name} {release_year}".strip(), clean_name):
+        if not oq:
+            continue
+        try:
+            ou = "https://en.wikipedia.org/w/api.php?action=opensearch&limit=5&search=" + urllib.parse.quote(oq)
+            odata = json.loads(_http_get_text(ou, timeout=3.5, wiki=True))
+            if isinstance(odata, list) and len(odata) >= 2 and isinstance(odata[1], list):
+                for t in odata[1]:
+                    if str(t) not in candidate_titles:
+                        candidate_titles.append(str(t))
+        except Exception:
+            pass
+
+    for q in (f"{clean_name} {release_year} film", f"{clean_name} TV series", f"{clean_name} film", clean_name):
+        try:
+            u = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&srsearch=" + urllib.parse.quote(q)
+            qobj = json.loads(_http_get_text(u, timeout=3.5, wiki=True)).get("query") or {}
+            hits = qobj.get("search") or []
+            if not hits:
+                sugg = str((qobj.get("searchinfo") or {}).get("suggestion") or "").strip()
+                if sugg:
+                    u_s = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&srsearch=" + urllib.parse.quote(sugg)
+                    hits = (json.loads(_http_get_text(u_s, timeout=3.5, wiki=True)).get("query") or {}).get("search") or []
+            for h in hits:
+                t = str(h.get("title") or "")
+                if t and t not in candidate_titles:
+                    candidate_titles.append(t)
+        except Exception:
+            pass
+
+    bad_toks = ("soundtrack", "discography", "album", "video game", "awards", "list of")
+    ranked: List[Tuple[float, str]] = []
+    for t in candidate_titles:
+        tl = t.lower()
+        if any(nf in tl for nf in bad_toks):
+            continue
+        t_base = re.sub(r"\s*\([^)]*\)\s*", "", t).strip().lower()
+        sim = difflib.SequenceMatcher(None, clean_name.lower(), t_base).ratio()
+        if clean_name.lower() in t_base or sim >= 0.60:
+            bonus = 0.0
+            if any(tag in tl for tag in ("film", "series", "drama", "show")):
+                bonus += 0.25
+            if release_year and release_year in tl:
+                bonus += 0.20
+            ranked.append((sim + bonus, t))
+    ranked.sort(key=lambda x: x[0], reverse=True)
+
+    for _, title in ranked[:4]:
+        try:
+            eu = "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=" + urllib.parse.quote(title)
+            pages = (json.loads(_http_get_text(eu, timeout=4.0, wiki=True)).get("query") or {}).get("pages") or {}
+            for p in pages.values():
+                raw_ext = str(p.get("extract") or "").strip()
+                if len(raw_ext) < 160:
+                    continue
+                m_plot = re.search(
+                    r"==+\s*(?:Plot|Premise|Synopsis|Storyline|Story|Episodes|Season\s+\d+)\s*==+\s*(.*?)(?:\n==\s*(?:Cast|Production|Release|Reception|Music|Soundtrack|References|External)|\Z)",
+                    raw_ext,
+                    re.DOTALL | re.IGNORECASE,
+                )
+                if not m_plot:
+                    continue
+                body = re.sub(r"==+[^=]+==+", "\n", m_plot.group(1))
+                sents = _clean_story_sentences(body.splitlines(), max_sentences=55)
+                if len(sents) >= 3:
+                    is_tv = "series" in title.lower() or "episodes" in m_plot.group(0).lower()
+                    return {
+                        "source": "Wikipedia",
+                        "title_resolved": re.sub(r"\s*\([^)]*\)\s*", "", title).strip(),
+                        "media_type": "tv_show" if is_tv else "movie",
+                        "story_beats": sents,
+                    }
+        except Exception:
+            pass
+    return {}
+
+
+def _fetch_tvmaze_story(movie_name: str, release_year: str = "", industry: str = "") -> Dict[str, Any]:
+    """Fetches TV series premise + episode-by-episode storyline from TVMaze API."""
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name:
+        return {}
+    # Skip TVMaze if single generic word and non-series industry/year likely refers to a feature film unless year matches
+    try:
+        u = "https://api.tvmaze.com/singlesearch/shows?embed=episodes&q=" + urllib.parse.quote(clean_name)
+        data = json.loads(_http_get_text(u, timeout=3.5))
+        show_name = str(data.get("name") or "").strip()
+        if not show_name:
+            return {}
+        sim = difflib.SequenceMatcher(None, clean_name.lower(), show_name.lower()).ratio()
+        if clean_name.lower() not in show_name.lower() and sim < 0.65:
+            return {}
+        prem_yr = str(data.get("premiered") or "")[:4]
+        if release_year and prem_yr and abs(int(release_year) - int(prem_yr)) > 2 and sim < 0.90:
+            return {}
+        if release_year and prem_yr and release_year != prem_yr and len(clean_name.split()) == 1:
+            return {}
+        summary_html = str(data.get("summary") or "")
+        summary = re.sub(r"<[^>]+>", " ", unescape(summary_html)).strip()
+        paras = [summary] if summary else []
+        eps = ((data.get("_embedded") or {}).get("episodes") or [])[:24]
+        for ep in eps:
+            ep_sum = re.sub(r"<[^>]+>", " ", unescape(str(ep.get("summary") or ""))).strip()
+            if ep_sum and len(ep_sum) >= 24:
+                paras.append(ep_sum)
+        sents = _clean_story_sentences(paras, max_sentences=45)
+        if len(sents) >= 2:
+            return {
+                "source": "TVMaze",
+                "title_resolved": show_name,
+                "media_type": "tv_show",
+                "story_beats": sents,
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def _fetch_imdb_story(movie_name: str, release_year: str) -> Dict[str, Any]:
+    """Fetches plot summary & synopsis from IMDb's public suggestion & plotsummary endpoints."""
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name:
+        return {}
+    try:
+        q = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_")
+        if not q:
+            return {}
+        sug_url = f"https://v3.sg.media-imdb.com/suggestion/{q[0]}/{urllib.parse.quote(q[:40])}.json"
+        sdata = json.loads(_http_get_text(sug_url, timeout=3.5))
+        rows = [r for r in (sdata.get("d") or []) if str(r.get("id") or "").startswith("tt")]
+        best_tt = None
+        best_sc = -1.0
+        for r in rows[:8]:
+            title = str(r.get("l") or "")
+            yr = str(r.get("y") or "")
+            sim = difflib.SequenceMatcher(None, clean_name.lower(), title.lower()).ratio()
+            sc = sim + (0.25 if (release_year and release_year == yr) else 0.0)
+            if sc > best_sc and (clean_name.lower() in title.lower() or sim >= 0.58):
+                best_sc = sc
+                best_tt = r
+        if not best_tt:
+            return {}
+        tt_id = best_tt["id"]
+        is_tv = "series" in str(best_tt.get("qid") or "").lower()
+        html_txt = _http_get_text(f"https://www.imdb.com/title/{tt_id}/plotsummary/", timeout=4.0)
+        parser = _ParagraphHTMLParser()
+        parser.feed(html_txt)
+        # Keep only story-like paragraphs (exclude short UI crumbs & spoiler disclaimers)
+        plot_paras = [
+            p for p in parser.paragraphs
+            if len(p) >= 65 and "spoiler" not in p.lower() and "imdb" not in p.lower() and "sign in" not in p.lower()
+        ]
+        sents = _clean_story_sentences(plot_paras, max_sentences=45)
+        if len(sents) >= 2:
+            return {
+                "source": "IMDb",
+                "title_resolved": str(best_tt.get("l") or clean_name),
+                "media_type": "tv_show" if is_tv else "movie",
+                "story_beats": sents,
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
+    """Browses movie/TV plot & recap resource websites via DuckDuckGo (`ddgs`) + article parser."""
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name:
+        return {}
+    try:
+        from ddgs import DDGS
+        queries = [
+            f"{clean_name} {release_year} plot synopsis ending explained story",
+            f"{clean_name} {industry} film plot summary",
+        ]
+        urls: List[str] = []
+        snippets: List[str] = []
+        preferred_hosts = tuple(
+            h for vals in STORY_SOURCE_LIBRARY.values() for h in vals
+        )
+        with DDGS() as ddgs:
+            for q in queries[:1]:
+                items = []
+                for bk in ("duckduckgo", "auto"):
+                    try:
+                        items = list(ddgs.text(q, max_results=6, backend=bk) or [])
+                        if items:
+                            break
+                    except Exception:
+                        continue
+                for item in items:
+                    href = str(item.get("href") or "").strip()
+                    body = str(item.get("body") or "").strip()
+                    if body:
+                        snippets.append(body)
+                    if href.startswith("http") and "youtube.com" not in href and href not in urls:
+                        urls.append(href)
+        urls.sort(key=lambda u: 0 if any(h in u.lower() for h in preferred_hosts) else 1)
+
+        collected_paras: List[str] = []
+        sources_hit: List[str] = []
+        for u in urls[:2]:
+            try:
+                html_txt = _http_get_text(u, timeout=3.5)
+                parser = _ParagraphHTMLParser()
+                parser.feed(html_txt)
+                good_p = [
+                    p for p in parser.paragraphs
+                    if len(p) >= 60 and clean_name.split()[0].lower() in (html_txt[:8000].lower())
+                ]
+                if len(good_p) >= 2:
+                    collected_paras.extend(good_p[:18])
+                    host = urllib.parse.urlparse(u).netloc.replace("www.", "")
+                    if host and host not in sources_hit:
+                        sources_hit.append(host)
+            except Exception:
+                continue
+        if not collected_paras and snippets:
+            collected_paras = snippets
+            sources_hit.append("Web Synopsis")
+        sents = _clean_story_sentences(collected_paras, max_sentences=35)
+        if len(sents) >= 2:
+            return {
+                "source": ", ".join(sources_hit) or "Film Web",
+                "title_resolved": clean_name,
+                "media_type": "movie",
+                "story_beats": sents,
+            }
+    except Exception:
+        pass
+    return {}
+
+
+def _fetch_itunes_story(movie_name: str) -> Dict[str, Any]:
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name:
+        return {}
+    try:
+        itu = "https://itunes.apple.com/search?entity=movie&limit=5&term=" + urllib.parse.quote(clean_name)
+        res_it = json.loads(_http_get_text(itu, timeout=3.5)).get("results") or []
+        for row in res_it:
+            tn = str(row.get("trackName") or "")
+            desc = re.sub(r"\s+", " ", str(row.get("longDescription") or "")).strip()
+            if len(desc) >= 85 and (clean_name.lower() in tn.lower() or difflib.SequenceMatcher(None, clean_name.lower(), tn.lower()).ratio() >= 0.65):
+                sents = _clean_story_sentences([desc], max_sentences=12)
+                if sents:
+                    return {
+                        "source": "Apple Film Catalog",
+                        "title_resolved": tn,
+                        "media_type": "movie",
+                        "genre_tone": str(row.get("primaryGenreName") or ""),
+                        "story_beats": sents,
+                    }
+    except Exception:
+        pass
+    return {}
+
+
+def browse_story_knowledge(
+    movie_name: str,
+    release_year: str = "",
+    industry: str = "",
+    max_wall_sec: float = 7.5,
+) -> Dict[str, Any]:
+    """
+    Concurrently queries Wikipedia, IMDb, TVMaze, curated recap sites (`ddgs`), and iTunes
+    to build a verified chronological story outline + character names for any movie or TV show.
+    """
+    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    if not clean_name or clean_name.lower() in ("movie", "test", "video", "clip", "sample"):
+        return {
+            "found": False,
+            "title_resolved": clean_name or "Movie",
+            "media_type": "movie",
+            "sources_used": [],
+            "characters": [],
+            "story_beats": [],
+            "opening_premise": "",
+            "full_story_arc": "",
+        }
+
+    cache_k = f"{clean_name}|{release_year}|{industry}".lower()
+    if cache_k in _STORY_CACHE:
+        return dict(_STORY_CACHE[cache_k])
+
+    results: List[Dict[str, Any]] = []
+    pool = ThreadPoolExecutor(max_workers=5)
+    futs = [
+        pool.submit(_fetch_wikipedia_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
+        pool.submit(_fetch_imdb_story, clean_name, str(release_year or "").strip()),
+        pool.submit(_fetch_tvmaze_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
+        pool.submit(_fetch_web_recap_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
+        pool.submit(_fetch_itunes_story, clean_name),
+    ]
+    try:
+        for fut in as_completed(futs, timeout=max_wall_sec):
+            try:
+                res = fut.result(timeout=0.5)
+                if res and res.get("story_beats"):
+                    results.append(res)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    if not results:
+        out_empty = {
+            "found": False,
+            "title_resolved": clean_name,
+            "media_type": "movie",
+            "sources_used": [],
+            "characters": [],
+            "story_beats": [],
+            "opening_premise": "",
+            "full_story_arc": "",
+        }
+        _STORY_CACHE[cache_k] = out_empty
+        return dict(out_empty)
+
+    # Prefer detailed chronological sources (Wikipedia > IMDb > TVMaze > Film Web > Apple)
+    prio = {"Wikipedia": 0, "IMDb": 1, "TVMaze": 2, "Apple Film Catalog": 4}
+    results.sort(key=lambda r: (prio.get(r.get("source", ""), 3), -len(r.get("story_beats") or [])))
+    primary = results[0]
+
+    merged_beats: List[str] = list(primary.get("story_beats") or [])
+    seen_sigs = {re.sub(r"[^a-z0-9]+", "", s.lower())[:40] for s in merged_beats}
+    for extra in results[1:]:
+        if len(merged_beats) >= 55:
+            break
+        for s in (extra.get("story_beats") or []):
+            sig = re.sub(r"[^a-z0-9]+", "", s.lower())[:40]
+            if sig and sig not in seen_sigs and len(merged_beats) < 55:
+                seen_sigs.add(sig)
+                merged_beats.append(s)
+
+    sources_used = []
+    for r in results:
+        src = str(r.get("source") or "").strip()
+        if src and src not in sources_used:
+            sources_used.append(src)
+
+    chars = _extract_story_characters(merged_beats, clean_name)
+    opening_premise = " ".join(merged_beats[:2])[:320]
+    full_arc = " ".join(merged_beats[:18])[:2200]
+    out = {
+        "found": True,
+        "title_resolved": str(primary.get("title_resolved") or clean_name),
+        "media_type": str(primary.get("media_type") or "movie"),
+        "sources_used": sources_used,
+        "characters": chars,
+        "story_beats": merged_beats,
+        "opening_premise": opening_premise,
+        "full_story_arc": full_arc,
+    }
+    _STORY_CACHE[cache_k] = out
+    logger.info(
+        "StoryBrowser resolved '%s' -> '%s' (%s, %d beats via %s)",
+        clean_name, out["title_resolved"], out["media_type"], len(merged_beats), ", ".join(sources_used),
+    )
+    return dict(out)
+
+
+def get_story_slice_for_fraction(
+    story_info: Dict[str, Any],
+    frac: float,
+    part: int = 1,
+    num_parts: int = 2,
+) -> str:
+    """
+    Maps normalized video timeline fraction `[0.0 .. 1.0]` cleanly onto the corresponding
+    chronological window of `story_beats` (scoping Part 1 to the opening 0%..68% arc).
+    """
+    beats = list(story_info.get("story_beats") or [])
+    if not beats:
+        return ""
+    n = len(beats)
+    if part == 1 and num_parts >= 2 and n >= 6:
+        max_idx = max(3, int(round(n * 0.68)))
+        pool = beats[:max_idx]
+    elif part >= 2 and num_parts >= 2 and n >= 6:
+        start_idx = max(0, int(round(n * 0.52)))
+        pool = beats[start_idx:]
+    else:
+        pool = beats
+    m = len(pool)
+    center = max(0, min(m - 1, int(round(max(0.0, min(1.0, frac)) * (m - 1)))))
+    lo = max(0, center - 1)
+    hi = min(m, center + 2)
+    return " ".join(pool[lo:hi])[:420]

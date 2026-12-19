@@ -44,14 +44,15 @@ def _stage_common_vision_whisper(stage_dir: str) -> None:
 
 
 def _resolve_gguf_file() -> str:
-    for repo_dir in ("models--unsloth--Qwen3-0.6B-GGUF", "models--Qwen--Qwen2.5-0.5B-Instruct-GGUF", "models--bartowski--Llama-3.2-3B-Instruct-GGUF"):
+    for repo_dir in ("models--Qwen--Qwen2.5-1.5B-Instruct-GGUF", "models--unsloth--Qwen3-0.6B-GGUF", "models--Qwen--Qwen2.5-0.5B-Instruct-GGUF", "models--bartowski--Llama-3.2-3B-Instruct-GGUF"):
         snaps_root = os.path.expanduser(f"~/.cache/huggingface/hub/{repo_dir}/snapshots")
         if not os.path.isdir(snaps_root):
             continue
         for d in sorted(os.listdir(snaps_root), reverse=True):
-            cands = glob.glob(os.path.join(snaps_root, d, "*.gguf"))
+            cands = sorted(glob.glob(os.path.join(snaps_root, d, "*.gguf")))
             if cands:
-                p = os.path.realpath(cands[0])
+                q4 = next((c for c in cands if "q4_k_m" in c.lower()), cands[0])
+                p = os.path.realpath(q4)
                 if os.path.isfile(p):
                     return p
     return ""
@@ -69,7 +70,7 @@ def _resolve_hima_files() -> list:
 
 
 def _resolve_mlx_files() -> list:
-    for repo_dir in ("models--mlx-community--Qwen3-0.6B-4bit", "models--mlx-community--Qwen2.5-0.5B-Instruct-4bit", "models--mlx-community--Llama-3.2-3B-Instruct-4bit"):
+    for repo_dir in ("models--mlx-community--Qwen2.5-1.5B-Instruct-4bit", "models--mlx-community--Qwen3-0.6B-4bit", "models--mlx-community--Qwen2.5-0.5B-Instruct-4bit", "models--mlx-community--Llama-3.2-3B-Instruct-4bit"):
         snaps_root = os.path.expanduser(f"~/.cache/huggingface/hub/{repo_dir}/snapshots")
         if not os.path.isdir(snaps_root):
             continue
@@ -234,8 +235,8 @@ def _build_macos_app_bundle(stage_resources: str, app_dir: str, mlx_extra: list)
   <key>CFBundleName</key><string>CineCut Studio</string>
   <key>CFBundleDisplayName</key><string>CineCut Studio</string>
   <key>CFBundleIdentifier</key><string>com.cinecut.studio</string>
-  <key>CFBundleVersion</key><string>1.0.22</string>
-  <key>CFBundleShortVersionString</key><string>1.0.22</string>
+  <key>CFBundleVersion</key><string>1.0.23</string>
+  <key>CFBundleShortVersionString</key><string>1.0.23</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>CineCut Studio</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -297,7 +298,7 @@ def build_all_releases(mac_only: bool = False) -> None:
         if os.path.isfile(cfg_p):
             cfg_d = _json.load(open(cfg_p, "r", encoding="utf-8"))
             cfg_d["commit_sha"] = sha
-            cfg_d["version"] = "1.0.22"
+            cfg_d["version"] = "1.0.23"
             with open(cfg_p, "w", encoding="utf-8") as cfp:
                 _json.dump(cfg_d, cfp, indent=2)
     except Exception:

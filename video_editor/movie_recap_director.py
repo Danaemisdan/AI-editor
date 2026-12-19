@@ -984,14 +984,25 @@ def generate_recap_beat_plan_from_cues(
     script_tone: str = "viral_hook",
     lang_mix: str = "natural_mix",
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    story_info: Optional[Dict[str, Any]] = None,
 ) -> List[RecapBeat]:
     """
-    Autonomous movie recap script + frame-by-frame visual matcher.
-    Analyzes chronological SRT chapters across Part 1 / Part 2, locates the cliffhanger peak,
-    inspects visual frames in every chapter via OpenCV + YuNet/YOLOv8n to select clear non-dark shots
-    and assign camera behavior (`two_speaker_cut`, `track_pan`, `scene_wide`), binds the OCR title screen,
-    and crafts serious narration beats via local LLMDirector.
+    Hybrid Story-Browser + Video-Scene Bifurcation Director:
+    Combines external film/TV storyline & character knowledge (`story_browser`) with
+    actual video frame inspection (SmolVLM + YuNet + YOLOv8n) and spoken Whisper cues
+    to craft hooking, non-repetitive scene-by-scene narration across every beat.
     """
+    from .story_browser import browse_story_knowledge, get_story_slice_for_fraction
+
+    if story_info is None:
+        try:
+            story_info = browse_story_knowledge(movie_name, release_year=release_year, industry=industry)
+        except Exception:
+            story_info = {"found": False, "story_beats": [], "characters": [], "opening_premise": ""}
+    has_ready_llm = bool(
+        llm_director is not None
+        and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
+    )
     # Deduplicate repetitive consecutive dialogue and strip short meaningless filler cues
     _filler_re = re.compile(r"^(?:yes|no|yeah|ok|okay|hello|hi|hey|please|sorry|thank you|thanks|madam|sir|hm+|uh+|ah+|what|why)[.!?, ]*$", re.IGNORECASE)
     filtered_cues: List[Tuple[float, float, str]] = []
@@ -1063,29 +1074,57 @@ def generate_recap_beat_plan_from_cues(
     if language == "te" and mix_norm == "natural_mix":
         yr_tag = f"{yr_str} లో " if yr_str else ""
         ind_tag = f"{ind_str} నుండి వచ్చిన " if ind_str else ""
-        intro_raw = f"హలో ఫ్రెండ్స్, ఈరోజు మనం చూడబోయే {yr_tag}{ind_tag}movie story, {movie_name}."
+        intro_base = f"ఈరోజు మనం చూడబోయే {yr_tag}{ind_tag}movie, {movie_name}."
     elif language == "te":
         yr_tag = f"{yr_str} లో " if yr_str else ""
         ind_tag = f"{ind_pure} నుండి వచ్చిన " if ind_pure else ""
-        intro_raw = f"ఈరోజు మనం చెప్పుకోబోతున్న {yr_tag}{ind_tag}సినిమా కథ, {movie_name}."
+        intro_base = f"ఈరోజు మనం చెప్పుకోబోతున్న {yr_tag}{ind_tag}సినిమా కథ, {movie_name}."
     elif language == "hi" and mix_norm == "natural_mix":
-        intro_raw = f"हेलो दोस्तों, आज हम देखने वाले हैं {en_meta} की जबरदस्त movie story, {movie_name}."
+        intro_base = f"आज हम देखने वाले हैं {en_meta} की जबरदस्त movie story, {movie_name}."
     elif language == "hi":
-        intro_raw = f"आज हम सुनाने जा रहे हैं {en_meta} फिल्म की कहानी, {movie_name}."
+        intro_base = f"आज हम सुनाने जा रहे हैं {en_meta} फिल्म की कहानी, {movie_name}."
     elif language == "ta" and mix_norm == "natural_mix":
-        intro_raw = f"ஹலோ நண்பர்களே, இன்னைக்கு நம்ம பார்க்கப் போற {en_meta} movie story, {movie_name}."
+        intro_base = f"இன்னைக்கு நம்ம பார்க்கப் போற {en_meta} movie story, {movie_name}."
     elif language == "ta":
-        intro_raw = f"இன்று நாம் பார்க்கப்போகும் திரைப்பட கதை, {movie_name}."
+        intro_base = f"இன்று நாம் பார்க்கப்போகும் திரைப்பட கதை, {movie_name}."
     elif language == "ml" and mix_norm == "natural_mix":
-        intro_raw = f"ഹലോ ഫ്രണ്ട്സ്, ഇന്ന് നമ്മൾ കാണാൻ പോകുന്ന {en_meta} movie story, {movie_name}."
+        intro_base = f"ഇന്ന് നമ്മൾ കാണാൻ പോകുന്ന {en_meta} movie story, {movie_name}."
     elif language == "ml":
-        intro_raw = f"ഇന്ന് നമ്മൾ പറയാൻ പോകുന്ന സിനിമയുടെ കഥ, {movie_name}."
+        intro_base = f"ഇന്ന് നമ്മൾ പറയാൻ പോകുന്ന സിനിമയുടെ കഥ, {movie_name}."
     elif language == "kn" and mix_norm == "natural_mix":
-        intro_raw = f"ಹಲೋ ಫ್ರೆಂಡ್ಸ್, ಇವತ್ತು ನಾವು ನೋಡೋ {en_meta} movie story, {movie_name}."
+        intro_base = f"ಇವತ್ತು ನಾವು ನೋಡೋ {en_meta} movie story, {movie_name}."
     elif language == "kn":
-        intro_raw = f"ಇಂದು ನಾವು ಹೇಳబోతున్న {movie_name} ಚಿತ್ರದ ಕಥೆ."
+        intro_base = f"ಇಂದು ನಾವು ಹೇಳబోతున్న {movie_name} ಚಿತ್ರದ ಕಥೆ."
     else:
-        intro_raw = f"Today we are recapping the {en_prefix}{movie_name}."
+        intro_base = f"Today we dive into the story of {en_prefix}{movie_name}."
+
+    # Build a curiosity-gap cold-open hook from external story premise when available
+    intro_hook_en = ""
+    if story_info and story_info.get("opening_premise") and has_ready_llm:
+        raw_hk = _llm_chat_generate(
+            llm_director,
+            (
+                f"Write ONE dramatic declarative YouTube recap opening hook (14-20 words) for '{story_info.get('title_resolved') or movie_name}' "
+                "from this premise. Tease the shocking setup or central dilemma without spoiling the ending. NO questions, NO greetings, NO quotes."
+            ),
+            str(story_info["opening_premise"])[:320],
+            max_tokens=55,
+        )
+        if raw_hk:
+            cand_hk = _clean_english_plot_line(re.split(r"(?<=[.!?])\s+", raw_hk)[0])
+            if len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?"):
+                intro_hook_en = cand_hk
+        if not intro_hook_en:
+            premise_first = _clean_english_plot_line(
+                re.split(r"(?<=[.!?])\s+", str(story_info["opening_premise"]))[0]
+            )
+            if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
+                intro_hook_en = premise_first
+    if intro_hook_en:
+        hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm)[0]
+        intro_raw = f"{hook_loc} — ఇదే {movie_name} story!" if language == "te" else f"{hook_loc} ({movie_name})"
+    else:
+        intro_raw = intro_base
     intro_line = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
     beats.append(RecapBeat(
         index=1,
@@ -1094,11 +1133,11 @@ def generate_recap_beat_plan_from_cues(
         scene_end=title_e,
         shot_mode="title_wide",
         is_title_card=True,
-        chapter_label="Title Card",
+        chapter_label="Title Card & Hook",
     ))
 
-    # Derive character/speaker names strictly from actual movie cues (never inject Wikipedia cast/actor surnames!)
-    char_glossary = ""
+    story_chars = list((story_info or {}).get("characters") or [])
+    char_glossary = ", ".join(story_chars[:6])
 
     # 1. Select exact visual shot + extract real video keyframe + gather window dialogue per chapter
     from .scene_vision import describe_keyframes_batch, extract_clean_chapter_frame
@@ -1160,18 +1199,24 @@ def generate_recap_beat_plan_from_cues(
     if progress_cb:
         progress_cb(68, f"Analyzing {len(chapter_frames)} movie keyframes with Scene Vision AI...")
     vlm_descriptions = describe_keyframes_batch(chapter_frames, batch_size=6, progress_cb=progress_cb)
-    for sp, vlm_txt in zip(chapter_specs, vlm_descriptions):
+    total_ch_m1 = max(1, len(chapter_specs) - 1)
+    for pos_c, (sp, vlm_txt) in enumerate(zip(chapter_specs, vlm_descriptions)):
         sp["vlm_desc"] = vlm_txt
         vis_combined = f"{vlm_txt} ({sp['vis_yolo']})".strip(" ()") if vlm_txt else sp["vis_yolo"]
         sp["shot_hint"] = f"{sp['arc_role']} [{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] | ON SCREEN: {vis_combined}"
+        frac = pos_c / float(total_ch_m1)
+        story_slice = get_story_slice_for_fraction(story_info or {}, frac, part=part, num_parts=num_parts) if (story_info and story_info.get("found")) else ""
+        sp["story_slice"] = story_slice
         ev_parts = []
+        if story_slice:
+            ev_parts.append(f"Plot: {story_slice[:210]}")
         if vlm_txt:
-            ev_parts.append(f"Visual: {vlm_txt}")
+            ev_parts.append(f"Screen: {vlm_txt}")
         elif sp["vis_yolo"] and sp["vis_yolo"] != "dramatic story moment":
-            ev_parts.append(f"Visual: {sp['vis_yolo']}")
+            ev_parts.append(f"Screen: {sp['vis_yolo']}")
         if sp["spoken_clues"]:
-            ev_parts.append(f"Dialogue: {sp['spoken_clues']}")
-        sp["snippet"] = " | ".join(ev_parts)[:340] or sp["vis_px_fallback"]
+            ev_parts.append(f"Said: {sp['spoken_clues'][:150]}")
+        sp["snippet"] = " | ".join(ev_parts)[:420] or sp["vis_px_fallback"]
         sp["fallback"] = _clean_english_plot_line(vlm_txt or sp["vis_px_fallback"])[:155]
 
     _STOP_WORDS = {
@@ -1230,57 +1275,54 @@ def generate_recap_beat_plan_from_cues(
                 return True
         return False
 
-    # 2. Video-First 2-Stage Storyteller Pipeline (Grounded STRICTLY in Visual Frames + Translated Scene Speech!)
+    # 2. Combined Story-Arc + Video-Scene Bifurcation Storyteller Pipeline (Qwen2.5-1.5B)
     narrations: Dict[int, str] = {}
-    story_bible = ""
-    has_ready_llm = bool(
-        llm_director is not None
-        and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
-    )
+    story_bible = str((story_info or {}).get("full_story_arc") or "")[:900]
     if has_ready_llm and chapter_specs:
-        sample_digest = "\n".join(
-            f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
-            for sp in chapter_specs[::max(1, len(chapter_specs) // 10)][:10]
-        )
-        glossary_hint = f"Character names in this film (use ONLY when matching what is seen/spoken): {char_glossary}\n" if char_glossary else ""
-        bible_sys = (
-            f"You are watching the video frames and listening to dialogue of '{movie_name}' ({release_year} {industry}) chronologically. "
-            "Write a brief 2-sentence summary of what visibly unfolds across the timestamps shown below without spoiling unseen endings."
-        )
-        story_bible = (_llm_chat_generate(llm_director, bible_sys, f"{glossary_hint}{sample_digest}", max_tokens=140) or "")[:400]
+        if not story_bible:
+            sample_digest = "\n".join(
+                f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
+                for sp in chapter_specs[::max(1, len(chapter_specs) // 10)][:10]
+            )
+            bible_sys = (
+                f"You are analyzing '{movie_name}' ({release_year} {industry}) chronologically. "
+                "Write a crisp 2-sentence summary of the unfolding story without spoilers."
+            )
+            story_bible = (_llm_chat_generate(llm_director, bible_sys, sample_digest, max_tokens=140) or "")[:400]
 
         prev_tail = ""
-        bible_note = f"{glossary_hint}OBSERVED FLOW: {story_bible}\n" if (story_bible or glossary_hint) else ""
+        glossary_hint = f"CHARACTERS: {char_glossary}\n" if char_glossary else ""
+        bible_note = f"{glossary_hint}STORY ARC CONTEXT: {story_bible}\n" if (story_bible or glossary_hint) else ""
         total_chaps_n = max(1, len(chapter_specs))
         for b_start in range(0, total_chaps_n, 4):
             if progress_cb:
                 progress_cb(86 + int((b_start / total_chaps_n) * 9), f"Writing scene narration {b_start + 1}-{min(total_chaps_n, b_start + 4)}/{total_chaps_n}...")
             chunk = chapter_specs[b_start:b_start + 4]
             menu = "\n".join(
-                f"[{sp['idx']}] {sp['snippet'][:240]}"
+                f"[{sp['idx']}] {sp['snippet'][:320]}"
                 for sp in chunk
             )
-            prev_ctx = f"ALREADY NARRATED (never repeat):\n{prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"ALREADY NARRATED (never repeat verbs or phrasing):\n{prev_tail}\n" if prev_tail else ""
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style: Engaging YouTube/Reels narrator — vivid, natural, suspenseful storytelling describing what viewers actually see happening."
+                "Style: High-retention YouTube/Reels movie recap narrator — vivid, hooking, emotional, suspenseful storytelling that makes viewers unable to scroll away."
                 if tone_norm == "viral_hook"
                 else (
-                    "Style: Fast action thriller narrator — sharp concrete verbs matching on-screen action."
+                    "Style: Fast action thriller breakdown — crisp active verbs matching rapid scene cuts and high stakes."
                     if tone_norm == "fast_thriller"
-                    else "Style: Clear chronological narrator faithful to the visible scenes and dialogue."
+                    else "Style: Rich chronological movie storyteller keeping every plot turn clear, natural, and engaging."
                 )
             )
             sys_p = (
-                f"You are watching '{movie_name}' scene by scene and narrating what PHYSICALLY HAPPENS on screen. {tone_guide}\n"
+                f"You are writing a captivating movie recap narration for '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
                 "STRICT RULES:\n"
-                "1. For every [index] item below, write ONE complete active-voice storyteller sentence (10-18 words) faithful to THAT item's visual and dialogue clues.\n"
-                "2. Do NOT copy labels like 'Visual:', 'Dialogue:', timestamps, or tags — rewrite them into smooth movie narration.\n"
-                "3. Never leave a trailing ', and' / incomplete clause, never output questions, greetings, or repeated phrasing.\n"
-                "Output strictly one numbered line per scene using [index] followed by your sentence."
+                "1. For EVERY [index] item below, write ONE compelling, complete active-voice sentence (13-23 words) combining that beat's Plot context, on-screen visual action, and spoken clues.\n"
+                "2. Retell the action naturally in your own gripping words — NEVER copy raw wiki sentences or labels like 'Plot:', 'Screen:', 'Said:'.\n"
+                "3. Vary your sentence openings and verbs every single line — NEVER repeat earlier phrasing, clichés ('tension builds'), questions, or trailing incomplete clauses.\n"
+                "Output strictly one line per item formatted as: [index] Sentence."
             )
-            usr_p = f"{bible_note}{prev_ctx}SCENES ON SCREEN NOW:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(420, 75 * len(chunk)))
+            usr_p = f"{bible_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(480, 95 * len(chunk)))
             accepted_recent: List[str] = []
             # Primary parser: clean [idx] / idx: / idx. numbered lines
             for raw_ln in (raw_out or "").splitlines():
@@ -1321,7 +1363,7 @@ def generate_recap_beat_plan_from_cues(
         low = s.lower()
         if not s or "|" in s or "–" in s or s.startswith("-") or s.endswith("?"):
             return False
-        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger)\b", low) or "dramatic story moment" in low or "visual:" in low or "dialogue:" in low:
+        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger)\b", low) or "dramatic story moment" in low or "visual:" in low or "dialogue:" in low or "plot:" in low or "screen:" in low or "said:" in low:
             return False
         toks = re.findall(r"[a-z]{3,}", low)
         if len(s.split()) < 5:
@@ -1360,7 +1402,13 @@ def generate_recap_beat_plan_from_cues(
                 alt_ln = _clean_english_plot_line(alt_out.splitlines()[0])
                 if alt_ln and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     cand = alt_ln
-        # 3. Direct SmolVLM + spoken-dialogue grounded synthesis from this exact video timestamp!
+        # 3. Direct browsed story slice or SmolVLM + dialogue synthesis (unique per timestamp)
+        if not cand and sp.get("story_slice"):
+            for st_s in re.split(r"(?<=[.!?])\s+", str(sp["story_slice"])):
+                ss_c = _clean_english_plot_line(st_s)
+                if ss_c and _is_clean_story_narration(ss_c) and not _is_repetitive(ss_c, seen_en):
+                    cand = ss_c
+                    break
         if not cand and (sp.get("vlm_desc") or sp.get("scene_cues")):
             vd = _clean_english_plot_line(sp.get("vlm_desc") or "")
             cue_best = _clean_english_plot_line((sp.get("scene_cues") or [""])[0])
@@ -1854,8 +1902,13 @@ def generate_recap_script_only(
     script_tone: str = "viral_hook",
     lang_mix: str = "natural_mix",
 ) -> Dict[str, Any]:
-    """Runs Step 2 script generation (subtitle/Whisper extraction + OCR title + frame-aware LLM recap beats)."""
+    """Runs Step 2 script generation (multi-source story browse + Whisper + OCR + frame-aware Qwen2.5-1.5B recap)."""
+    from .story_browser import browse_story_knowledge
+
     os.makedirs(temp_dir, exist_ok=True)
+    if progress_cb:
+        progress_cb(6, f"Browsing film & TV story sources for '{movie_name}'...")
+    story_info = browse_story_knowledge(movie_name, release_year=release_year, industry=industry)
     info = _ffprobe_info(movie_video_path)
     movie_dur = float((info.get("format") or {}).get("duration") or _ffprobe_duration(movie_video_path) or 0.0)
     if progress_cb:
@@ -1868,7 +1921,7 @@ def generate_recap_script_only(
             progress_cb(41, f"Scanning opening frames for '{movie_name}' title screen...")
         title_hit = find_movie_title_card_ocr(movie_video_path, movie_name, movie_dur, progress_cb=progress_cb, quick_opening_only=True)
     if progress_cb:
-        progress_cb(60, "Scanning scene keyframes with CineCut Lite AI...")
+        progress_cb(60, "Scanning scene keyframes with CineCut AI...")
     beats = generate_recap_beat_plan_from_cues(
         cues=cues,
         duration_sec=movie_dur,
@@ -1885,6 +1938,7 @@ def generate_recap_script_only(
         script_tone=script_tone,
         lang_mix=lang_mix,
         progress_cb=progress_cb,
+        story_info=story_info,
     )
     if progress_cb:
         progress_cb(100, f"Script ready ({len(beats)} timed scenes)")
@@ -1913,6 +1967,8 @@ def generate_recap_script_only(
         "srt_text": "\n".join(srt_lines),
         "movie_duration": movie_dur,
         "title_card_hit": title_hit,
+        "story_sources": list(story_info.get("sources_used") or []),
+        "resolved_title": str(story_info.get("title_resolved") or movie_name),
     }
 
 

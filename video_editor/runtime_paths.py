@@ -29,14 +29,9 @@ def install_windows_no_console_guard() -> None:
 
         def _silent_popen_init(self, *args, **kwargs):
             flags = int(kwargs.get("creationflags") or 0)
-            # Only inject CREATE_NO_WINDOW if caller didn't explicitly ask for CREATE_NEW_CONSOLE/DETACHED_PROCESS
+            # CREATE_NO_WINDOW suppresses flashing console windows while still allowing GUI file dialogs
             if not (flags & (0x00000010 | 0x00000008)):
                 kwargs["creationflags"] = flags | 0x08000000
-            if kwargs.get("startupinfo") is None:
-                si = subprocess.STARTUPINFO()
-                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                si.wShowWindow = 0
-                kwargs["startupinfo"] = si
             return orig_init(self, *args, **kwargs)
 
         _silent_popen_init._cinecut_no_console = True

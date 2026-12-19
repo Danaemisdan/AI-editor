@@ -77,11 +77,6 @@ def _install_win_no_console_guard() -> None:
             flags = int(kwargs.get("creationflags") or 0)
             if not (flags & (0x00000010 | 0x00000008)):
                 kwargs["creationflags"] = flags | 0x08000000
-            if kwargs.get("startupinfo") is None:
-                si = subprocess.STARTUPINFO()
-                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                si.wShowWindow = 0
-                kwargs["startupinfo"] = si
             return orig_init(self, *args, **kwargs)
 
         _silent_popen_init._cinecut_no_console = True

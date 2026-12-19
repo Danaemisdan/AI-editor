@@ -32,14 +32,14 @@ jobs:
           .\dist_protected\python_embed\python.exe -c "import sys; sys.path.insert(0, 'dist_protected'); from boot_vault import install_encrypted_import_hook; install_encrypted_import_hook('dist_protected/engine_core.bin'); import main, fleet_manager.server as s; print('WIN_SERVER_IMPORT_OK routes=' + str(len(s.app.routes)))"
           .\dist_protected\python_embed\python.exe -c "import webview; print('WIN_WEBVIEW_OK')" || Write-Host "[CI] webview deferred to Edge/Chrome app fallback"
 
-      - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + CineCut AI Lite 0.6B GGUF)
+      - name: Pre-bundle Offline AI Models (EasyOCR + Faster-Whisper + Unified Qwen2.5-1.5B GGUF)
         shell: pwsh
         run: |
           .\dist_protected\python_embed\python.exe -c "import os, easyocr, webview, imageio_ffmpeg; os.makedirs('dist_protected/assets/models/easyocr/model', exist_ok=True); os.environ['EASYOCR_MODULE_PATH']=os.path.abspath('dist_protected/assets/models/easyocr'); easyocr.Reader(['en','ko'], gpu=False, verbose=False)"
           .\dist_protected\python_embed\python.exe -c "import os; from faster_whisper import WhisperModel; os.makedirs('dist_protected/assets/models/hf_cache', exist_ok=True); os.environ['HF_HOME']=os.path.abspath('dist_protected/assets/models/hf_cache'); WhisperModel('tiny', device='cpu', compute_type='int8')"
           New-Item -ItemType Directory -Force -Path dist_protected\assets\models\cinecut_ai_gguf | Out-Null
-          $ggufUrl = "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
-          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\cinecut_ai_gguf\Qwen3-0.6B-Q4_K_M.gguf
+          $ggufUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          Invoke-WebRequest -Uri $ggufUrl -OutFile dist_protected\assets\models\cinecut_ai_gguf\qwen2.5-1.5b-instruct-q4_k_m.gguf
           python scripts/ci_package_helpers.py install-win-llama dist_protected\assets\bin\llama
           .\dist_protected\python_embed\python.exe -c "from video_editor.hima_tts_engine import ensure_hima_model_downloaded; print('HIMA_OK', ensure_hima_model_downloaded('dist_protected/assets/models/hima_te_int8'))"
 
@@ -53,7 +53,7 @@ jobs:
           windres --include-dir=scripts scripts/win_icon.rc -O coff -o temp_win_icon.o
           gcc -O2 -Wall -municode -mwindows scripts/win_launcher.c temp_win_icon.o -lole32 -lshell32 -luser32 -o "stage_win\CineCut-Studio\CineCut Studio.exe"
           $relVer = ("${{ github.ref_name }}" -replace '^v','')
-          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.22" }
+          if (-not ($relVer -match '^\d+\.\d+')) { $relVer = "1.0.23" }
           $probePy = "import sys; sys.path.insert(0, 'stage_win/CineCut-Studio/_internal'); import main, fleet_manager.server as s; assert 'ctranslate2' not in sys.modules, 'eager ctranslate2 import'; from video_editor.runtime_paths import configure_bundled_ai_environment, ffmpeg_exe; configure_bundled_ai_environment('stage_win/CineCut-Studio/_internal'); open('win_inproc_ok.txt', 'w').write('WIN_EXE_INPROC_OK routes=' + str(len(s.app.routes)) + ' ff=' + str(ffmpeg_exe()))"
           Set-Content -Path "win_probe.py" -Value $probePy
           Start-Process -Wait -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "--py", "win_probe.py"
@@ -66,7 +66,7 @@ jobs:
           $ud = Join-Path $env:LOCALAPPDATA "CineCut Studio"
           $jStyle = Join-Path $ud "styles"
           if ((Test-Path $jStyle) -and ((Get-Item $jStyle -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "styles directory must not be a reparse point/junction" }
-          $udProbe = "import os, sys; out_p = os.path.abspath('win_ud_ok.txt'); ud = os.path.expandvars(r'%LOCALAPPDATA%\CineCut Studio'); os.chdir(ud); sys.path.insert(0, ud); import main, fleet_manager.server as s; open(out_p, 'w').write('WIN_UD_BOOT_OK routes=' + str(len(s.app.routes)))"
+          $udProbe = "import os, sys; out_p = os.path.abspath('win_ud_ok.txt'); ud = os.path.expandvars(r'%LOCALAPPDATA%\CineCut Studio'); os.chdir(ud); sys.path.insert(0, ud); import main, fleet_manager.server as s; from video_editor.llm_director import LLMDirector; d = LLMDirector(); assert d.ensure_loaded(), 'Windows LLM failed to load'; reply = d.generate_chat('Reply in 5 words.', 'Say hello to viewer.', max_tokens=24); assert reply, 'Empty LLM reply'; open(out_p, 'w').write('WIN_UD_BOOT_OK routes=' + str(len(s.app.routes)) + ' llm=' + d.backend + ' reply=' + reply[:40])"
           Set-Content -Path "win_ud_probe.py" -Value $udProbe
           $pRaw = Start-Process -Wait -PassThru -FilePath "stage_win\CineCut-Studio\CineCut Studio.exe" -ArgumentList "win_ud_probe.py"
           Remove-Item "win_ud_probe.py" -ErrorAction SilentlyContinue

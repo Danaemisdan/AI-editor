@@ -109,8 +109,9 @@ def _get_vlm(progress_cb: Optional[Any] = None) -> Tuple[Optional[Any], Optional
             return _VLM_CACHE["proc"], _VLM_CACHE["model"]
         if _VLM_CACHE["failed"]:
             return None, None
+        has_tf = False
         try:
-            _ensure_transformers_available(progress_cb=progress_cb)
+            has_tf = _ensure_transformers_available(progress_cb=progress_cb)
             import torch
             from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -132,7 +133,8 @@ def _get_vlm(progress_cb: Optional[Any] = None) -> Tuple[Optional[Any], Optional
             return proc, model
         except Exception as exc:
             logger.warning("Scene Vision AI unavailable (%s); using OpenCV+YOLO vision.", exc)
-            _VLM_CACHE["failed"] = True
+            if not has_tf:
+                _VLM_CACHE["failed"] = True
             return None, None
 
 

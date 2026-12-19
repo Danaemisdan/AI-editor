@@ -73,19 +73,30 @@ def copy_win_runtime(dst_dir: str) -> None:
                     shutil.copy2(sd, dd)
                 except OSError:
                     pass
-    # Keep pip & core packages intact so OTA updates can self-install new packages cleanly; prune only headers/tests/cache
+    # Keep pip & core packages intact so OTA updates can self-install; prune tests/headers/caches so Setup & MSIX fit <2 GiB cleanly
     sp = os.path.join(dst_dir, "Lib", "site-packages")
     for prune in (
         "torch/include",
         "torch/test",
+        "torch/share",
         "matplotlib/mpl-data/sample_data",
+        "scipy/tests",
+        "sklearn/tests",
+        "numpy/tests",
+        "pandas/tests",
+        "transformers/testing_utils.py",
     ):
         pp = os.path.join(sp, *prune.split("/"))
-        if os.path.exists(pp):
+        if os.path.isdir(pp):
             shutil.rmtree(pp, ignore_errors=True)
+        elif os.path.isfile(pp):
+            try:
+                os.remove(pp)
+            except OSError:
+                pass
     for base, dirs, files in os.walk(sp):
         for dn in list(dirs):
-            if dn == "__pycache__":
+            if dn in ("__pycache__", "tests", "testing"):
                 shutil.rmtree(os.path.join(base, dn), ignore_errors=True)
                 dirs.remove(dn)
 
@@ -123,7 +134,7 @@ def install_win_llama_server(dest_dir: str) -> bool:
             if not bn:
                 continue
             low = bn.lower()
-            keep_dll = low.endswith(".dll") and (low.startswith(("ggml", "libomp", "mtmd")) or low in ("llama.dll", "llama-common.dll", "llama-server-impl.dll"))
+            keep_dll = low.endswith(".dll")
             if low == "llama-server.exe" or keep_dll:
                 out_p = os.path.join(dest_dir, bn)
                 with zf.open(member) as src_f, open(out_p, "wb") as dst_f:

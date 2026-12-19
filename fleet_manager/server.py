@@ -3456,15 +3456,13 @@ def _pick_native_folder_dialog(initial_dir: str) -> str:
         elif sys.platform.startswith("win"):
             ps = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
-                "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}; "
                 "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
                 "$f.Description = 'Choose CineCut Studio Save Folder'; "
                 f"$f.SelectedPath = '{initial_dir.replace(chr(39), chr(39)*2)}'; "
-                "if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }; "
-                "$owner.Dispose()"
+                "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
             )
             res = subprocess.run(
-                ["powershell.exe", "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                ["powershell.exe", "-STA", "-NoProfile", "-Command", ps],
                 capture_output=True, text=True, timeout=60, creationflags=0x08000000,
             )
             if res.returncode == 0 and res.stdout.strip():
@@ -3986,6 +3984,7 @@ def _resolve_user_downloads_dir() -> str:
 
 
 def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
+    """Opens a guaranteed foreground OS Save As dialog across macOS and Windows (Win32 GetSaveFileNameW -> STA PowerShell fallback)."""
     try:
         if sys.platform == "darwin":
             safe_dir = initial_dir.replace('"', '\\"')
@@ -3995,31 +3994,98 @@ def _pick_native_save_file_dialog(default_name: str, initial_dir: str) -> str:
                 text=True,
                 stderr=subprocess.DEVNULL,
             ).strip()
-            return out
+            return out or "__CANCELLED__"
         if sys.platform.startswith("win"):
-            ps_dir = initial_dir.replace("'", "''")
-            ps_name = default_name.replace("'", "''")
             ext = os.path.splitext(default_name)[1].lstrip(".").lower() or "txt"
+            # 1. Native in-process Win32 comdlg32.GetSaveFileNameW (zero PowerShell startup latency)
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class _OPENFILENAMEW(ctypes.Structure):
+                    _fields_ = [
+                        ("lStructSize", wintypes.DWORD),
+                        ("hwndOwner", wintypes.HWND),
+                        ("hInstance", wintypes.HINSTANCE),
+                        ("lpstrFilter", wintypes.LPCWSTR),
+                        ("lpstrCustomFilter", wintypes.LPWSTR),
+                        ("nMaxCustFilter", wintypes.DWORD),
+                        ("nFilterIndex", wintypes.DWORD),
+                        ("lpstrFile", wintypes.LPWSTR),
+                        ("nMaxFile", wintypes.DWORD),
+                        ("lpstrFileTitle", wintypes.LPWSTR),
+                        ("nMaxFileTitle", wintypes.DWORD),
+                        ("lpstrInitialDir", wintypes.LPCWSTR),
+                        ("lpstrTitle", wintypes.LPCWSTR),
+                        ("Flags", wintypes.DWORD),
+                        ("nFileOffset", wintypes.WORD),
+                        ("nFileExtension", wintypes.WORD),
+                        ("lpstrDefExt", wintypes.LPCWSTR),
+                        ("lCustData", wintypes.LPARAM),
+                        ("lpfnHook", ctypes.c_void_p),
+                        ("lpTemplateName", wintypes.LPCWSTR),
+                        ("pvReserved", ctypes.c_void_p),
+                        ("dwReserved", wintypes.DWORD),
+                        ("FlagsEx", wintypes.DWORD),
+                    ]
+
+                ole32 = ctypes.windll.ole32
+                comdlg32 = ctypes.windll.comdlg32
+                user32 = ctypes.windll.user32
+                com_hr = ole32.CoInitializeEx(None, 0x2)
+                try:
+                    file_buf = ctypes.create_unicode_buffer(default_name, 1024)
+                    filt = f"{ext.upper()} Files (*.{ext})\0*.{ext}\0All Files (*.*)\0*.*\0\0"
+                    ofn = _OPENFILENAMEW()
+                    ofn.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
+                    ofn.hwndOwner = user32.GetForegroundWindow() or None
+                    ofn.lpstrFilter = filt
+                    ofn.nFilterIndex = 1
+                    ofn.lpstrFile = ctypes.cast(file_buf, wintypes.LPWSTR)
+                    ofn.nMaxFile = 1024
+                    ofn.lpstrInitialDir = initial_dir if os.path.isdir(initial_dir) else os.path.expanduser("~")
+                    ofn.lpstrTitle = "Save CineCut Script As"
+                    # OFN_OVERWRITEPROMPT (0x2) | OFN_NOCHANGEDIR (0x8) | OFN_PATHMUSTEXIST (0x800) | OFN_EXPLORER (0x80000)
+                    ofn.Flags = 0x0008080A
+                    ofn.lpstrDefExt = ext
+                    ok = comdlg32.GetSaveFileNameW(ctypes.byref(ofn))
+                    if ok:
+                        chosen = str(file_buf.value or "").strip()
+                        if chosen:
+                            return chosen
+                    err_code = comdlg32.CommDlgExtendedError()
+                    if err_code == 0:
+                        return "__CANCELLED__"
+                finally:
+                    if com_hr in (0, 1):
+                        ole32.CoUninitialize()
+            except Exception:
+                pass
+
+            # 2. PowerShell STA fallback (without SW_HIDE so SaveFileDialog stays visible!)
+            ps_dir = (initial_dir if os.path.isdir(initial_dir) else os.path.expanduser("~")).replace("'", "''")
+            ps_name = default_name.replace("'", "''")
             ps = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
-                "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}; "
                 "$d = New-Object System.Windows.Forms.SaveFileDialog; "
                 f"$d.InitialDirectory = '{ps_dir}'; $d.FileName = '{ps_name}'; "
                 f"$d.Filter = '{ext.upper()} Files (*.{ext})|*.{ext}|All Files (*.*)|*.*'; "
                 "$d.AddExtension = $true; "
-                "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }; "
-                "$owner.Dispose()"
+                "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName } else { Write-Output '__CANCELLED__' }"
             )
             out = subprocess.check_output(
-                ["powershell.exe", "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                ["powershell.exe", "-STA", "-NoProfile", "-Command", ps],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 creationflags=0x08000000,
             ).strip()
-            return out
+            if out:
+                return out
+    except subprocess.CalledProcessError:
+        return "__CANCELLED__"
     except Exception:
         pass
-    return ""
+    return "__UNAVAILABLE__"
 
 
 @app.post("/api/studio/script/export")
@@ -4035,11 +4101,16 @@ async def api_studio_export_script(req: ScriptExportRequest, request: Request):
     downloads_dir = _resolve_user_downloads_dir()
     export_dir = get_export_dir()
     dest_path = os.path.join(downloads_dir, safe_fn)
+    dialog_fallback = False
     if req.save_as:
         picked = await asyncio.to_thread(_pick_native_save_file_dialog, safe_fn, downloads_dir)
-        if not picked:
+        if picked == "__CANCELLED__":
             return {"status": "cancelled"}
-        dest_path = picked
+        if picked and picked != "__UNAVAILABLE__":
+            dest_path = picked
+        else:
+            # Never lose the script if a Windows security policy blocks file pickers — auto-save to Downloads cleanly!
+            dialog_fallback = True
 
     saved_ok = False
     try:
@@ -4071,6 +4142,7 @@ async def api_studio_export_script(req: ScriptExportRequest, request: Request):
         "status": "success",
         "filename": safe_fn,
         "saved_path": os.path.abspath(dest_path),
+        "dialog_fallback": dialog_fallback,
         "download_url": f"/api/studio/script/download/{urllib.parse.quote(safe_fn)}",
     }
 

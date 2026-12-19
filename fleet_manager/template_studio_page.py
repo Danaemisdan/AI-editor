@@ -537,7 +537,7 @@ def get_template_studio_html() -> str:
               </div>
               <div id="generatedScriptBox" style="display:none; margin-top:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
-                  <div style="font-size:11.5px; color:var(--green);">Script Ready — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!</div>
+                  <div id="scriptReadyMeta" style="font-size:11.5px; color:var(--green);">Script Ready — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!</div>
                   <button type="button" class="btn btn-sm" onclick="downloadGeneratedScript('txt', true)" title="Choose exact save folder">Save As...</button>
                 </div>
                 <div id="scriptExportStatus" style="display:none; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:7px 10px; border-radius:7px; border:1px solid rgba(34,197,94,0.45); background:rgba(34,197,94,0.08); margin-bottom:8px; font-size:11.5px;">
@@ -2400,9 +2400,16 @@ def get_template_studio_html() -> str:
       const box = document.getElementById('generatedScriptBox');
       const list = document.getElementById('scriptBeatList');
       const dlBtn = document.getElementById('btnDownloadScript');
+      const metaEl = document.getElementById('scriptReadyMeta');
       if (!box || !list || !generatedScriptData || !generatedScriptData.beats) return;
       box.style.display = 'block';
       if (dlBtn) dlBtn.style.display = 'inline-flex';
+      if (metaEl) {
+        const srcs = Array.isArray(generatedScriptData.story_sources) ? generatedScriptData.story_sources : [];
+        metaEl.textContent = srcs.length
+          ? `Story + Scene Sync (${srcs.join(' + ')}) — Edit any scene line below, download (.txt / .srt), Save As, or Dub Live!`
+          : 'Script Ready — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!';
+      }
       list.innerHTML = generatedScriptData.beats.map((b, idx) => `
         <div class="script-beat-row" id="scriptBeatRow_${idx}">
           <div class="script-beat-meta">
@@ -2648,15 +2655,18 @@ def get_template_studio_html() -> str:
           body: JSON.stringify({ filename: fname, content: outContent, save_as: Boolean(saveAsDialog) })
         });
         const data = await res.json();
-        if (res.ok && data.status === 'cancelled') return;
+        if (res.ok && data.status === 'cancelled') {
+          showToast('Save As cancelled — click Download Script (.txt) to save straight to Downloads.');
+          return;
+        }
         if (res.ok && data.saved_path) {
           lastScriptSavedPath = data.saved_path;
           if (stBox) stBox.style.display = 'flex';
           if (stTxt) stTxt.textContent = `Saved to: ${data.saved_path}`;
           const genBox = document.getElementById('generatedScriptBox');
           if (genBox && genBox.style.display !== 'none' && stBox) stBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          showToast(`Script downloaded to ${data.saved_path}`);
-          if (!saveAsDialog && !window._isDesktopApp) {
+          showToast(`Script saved to ${data.saved_path}`);
+          if ((!saveAsDialog && !window._isDesktopApp) || data.dialog_fallback) {
             _triggerClientBlobDownload(data.filename || fname, outContent);
           }
           return;

@@ -42,12 +42,21 @@ class AudioTranscriber:
                         model_arg = os.path.join(cand, snaps[-1])
             logger.info(f"Loading faster-whisper '{model_arg}' (quantized: {self.compute_type}, threads: {self.cpu_threads})...")
             from faster_whisper import WhisperModel
-            self.model = WhisperModel(
-                model_arg,
-                device=device,
-                compute_type=self.compute_type,
-                cpu_threads=self.cpu_threads
-            )
+            try:
+                self.model = WhisperModel(
+                    model_arg,
+                    device=device,
+                    compute_type=self.compute_type,
+                    cpu_threads=self.cpu_threads,
+                )
+            except Exception as exc:
+                logger.warning(f"Whisper '{model_arg}' failed ({exc}); falling back to 'tiny'...")
+                self.model = WhisperModel(
+                    "tiny",
+                    device=device,
+                    compute_type=self.compute_type,
+                    cpu_threads=self.cpu_threads,
+                )
             _WHISPER_MODEL_CACHE[cache_key] = self.model
 
     def extract_clean_wav(self, video_path: str, output_wav: str, max_duration_sec: Optional[float] = None) -> str:
