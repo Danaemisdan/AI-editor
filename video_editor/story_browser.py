@@ -137,6 +137,9 @@ def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> Li
         expanded: List[str] = []
         for s in raw_sents:
             sc = s.replace("<DOT>", ".").strip()
+            sc = re.sub(r"\s*[\u2014\u2013]\s*", ", ", sc)
+            sc = sc.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+            sc = re.sub(r",\s*,+", ", ", sc)
             if sc and not sc.endswith((".", "!", "?")):
                 sc += "."
             if len(sc) > 195 and "; " in sc:
@@ -166,7 +169,7 @@ def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> Li
 
 
 def _extract_story_characters(sentences: List[str], movie_name: str = "") -> List[str]:
-    """Extracts recurring character names solely from clean plot sentences (never actor names)."""
+    """Extracts recurring character names solely from clean plot sentences (never places, orgs, or actor names)."""
     stop = {
         "the", "a", "an", "in", "on", "at", "after", "before", "when", "while", "during", "soon",
         "later", "meanwhile", "however", "suddenly", "although", "because", "they", "their", "then",
@@ -174,21 +177,37 @@ def _extract_story_characters(sentences: List[str], movie_name: str = "") -> Lis
         "police", "inspector", "officer", "detective", "doctor", "king", "queen", "minister",
         "hospital", "house", "village", "city", "station", "family", "friends", "india", "korea",
         "seoul", "hyderabad", "delhi", "mumbai", "london", "new", "york", "part", "film", "movie",
+        "national", "security", "guard", "physical", "training", "karnataka", "andhra", "telangana",
+        "tamil", "kerala", "bengaluru", "chennai", "central", "government", "state", "district",
+        "court", "supreme", "high", "department", "school", "boarding", "college", "company",
+        "bureau", "agency", "force", "chief", "prime", "months", "years", "later", "eventually",
+        "finally", "subsequently", "complications", "recognizing", "revenge", "marriage", "wedding",
     }
-    for tok in re.findall(r"[a-z]+", (movie_name or "").lower()):
-        stop.add(tok)
+    _acronyms_skip = {"USA", "UK", "CIA", "FBI", "CBI", "NIA", "NSG", "IAS", "IPS", "IFS", "PT", "MLA", "MP", "CM", "PM", "CEO", "VIP", "TV"}
+    title_low = re.sub(r"\s+", " ", (movie_name or "").strip()).lower()
 
     counts: Dict[str, int] = {}
     joined = " ".join(sentences)
     for m in re.finditer(r"(?<![.!?]\s)\b([A-Z][a-z]{2,15}(?:\s+[A-Z][a-z]{2,15})?)\b", joined):
         cand = m.group(1).strip()
+        if cand.lower() == title_low:
+            continue
         parts = [p.lower() for p in cand.split()]
         if any(p in stop for p in parts):
             continue
         counts[cand] = counts.get(cand, 0) + 1
+    # Also extract standalone ALL-CAPS character initials repeated in story (e.g. GVR)
+    for m in re.finditer(r"\b([A-Z]{2,5})\b", joined):
+        abbr = m.group(1).strip()
+        if abbr not in _acronyms_skip and abbr.lower() != title_low:
+            counts[abbr] = counts.get(abbr, 0) + 1
+    # Also credit last/distinct single-token names repeated >=2 times inside longer titles (e.g. Prasad)
+    for m in re.finditer(r"\b([A-Z][a-z]{3,14})\b", joined):
+        tok = m.group(1).strip()
+        if tok.lower() not in stop and tok.lower() != title_low:
+            counts[tok] = counts.get(tok, 0) + (1 if tok not in counts else 0)
     ranked = [name for name, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]))) if cnt >= 2]
     if len(ranked) < 12:
-        # Include important secondary characters mentioned once (e.g. lawyer/rival names in a pivotal beat)
         singles = [name for name, cnt in counts.items() if cnt == 1 and name not in ranked and len(name) >= 4]
         ranked.extend(singles[: max(0, 14 - len(ranked))])
     return ranked[:14]
@@ -623,6 +642,17 @@ def _scoped_story_pool(
     n = len(beats)
     if part == 1 and num_parts >= 2 and n >= 6:
         max_idx = max(3, int(round(n * 0.70)))
+        # Complete an unresolved subplot/flashback reveal cleanly instead of chopping mid-arc
+        max_cap = min(n - 2, max(max_idx, int(round(n * 0.83))))
+        while max_idx < max_cap:
+            nxt_l = (beats[max_idx] or "").strip().lower()
+            prev_l = (beats[max_idx - 1] or "").strip().lower()
+            if nxt_l.startswith(("however", "pandey", "after being", "meanwhile", "when ", "despite")) or any(
+                k in prev_l for k in ("attempt to kill", "plots his", "escape", "accused", "imprisoned")
+            ):
+                max_idx += 1
+            else:
+                break
         raw_pool = beats[:max_idx]
     elif part >= 2 and num_parts >= 2 and n >= 6:
         start_idx = max(0, int(round(n * 0.50)))

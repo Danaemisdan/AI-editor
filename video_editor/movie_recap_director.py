@@ -872,6 +872,9 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("దోపిడీ", "extortion"),
                 ("హంతకులను", "assassins ని"),
                 ("హంతకులు", "assassins"),
+                ("హత్యాయత్నాన్ని", "murder attempt ని"),
+                ("హత్యాయత్నం", "murder attempt"),
+                ("ఎన్‌కౌంటర్ హత్యలో", "encounter లో"),
                 ("హత్య", "murder"),
                 ("ప్రతిపాదన", "proposal"),
                 ("సహాయకులను", "henchmen ని"),
@@ -1053,6 +1056,10 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
     # Polish natural spoken Hyderabad Tinglish spelling & clean English loanwords
     res = res.replace("oo", "u").replace("maa", "ma").replace("naa", "na").replace("kaa", "ka").replace("taa", "ta")
     for raw_t, clean_t in (
+        ("jiviaar", "GVR"), ("jeeveeaar", "GVR"), ("bording skullo", "boarding school lo"), ("bording skul", "boarding school"),
+        ("phijikal training", "Physical Training"), ("neshanal sekyuritee", "National Security"),
+        ("aapheesar", "officer"), ("advaijar", "advisor"), ("mentar", "mentor"),
+        ("en kauntar", "encounter"), ("in spektar", "Inspector"), ("beyil", "bail"),
         ("tollywud", "Tollywood"), ("indiyan aarmee", "Indian Army"),
         ("emmelye", "MLA"), ("myaach", "match"), ("phait", "fight"),
         ("drag ovar dos", "drug overdose"), ("blaak meyil", "blackmail"),
@@ -1130,7 +1137,10 @@ def _prepare_tts_pronunciation(text: str, language: str = "te", lang_mix: str = 
 
 
 def _clean_english_plot_line(text: str) -> str:
-    s = re.sub(r'["`]+', "", str(text or "")).strip()
+    s = re.sub(r'["`\u201c\u201d]+', "", str(text or "")).strip()
+    s = s.replace("\u2019", "'").replace("\u2018", "'")
+    s = re.sub(r"\s*[\u2014\u2013]\s*", ", ", s)
+    s = re.sub(r",\s*,+", ", ", s)
     s = re.sub(r"(?:^|\s)'|'(?:\s|$)", " ", s).strip()
     s = re.sub(r"^\s*\[\d+\]\s*", "", s).strip()
     s = re.sub(
@@ -1184,6 +1194,7 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bin\s+the\s+presence\s+of\s+God\b", "inside the temple"),
         (r"\bprospective\s+bride\b", "arranged match"),
         (r"\bbadly\s+injured\b", "seriously wounded"),
+        (r"\bseeks?\s+revenge\s+(?:against|on)\b", "plots revenge against"),
     )
     for pat, rep in rewrites:
         s = re.sub(pat, rep, s, flags=re.IGNORECASE)
@@ -1333,8 +1344,8 @@ def _translate_texts_batch(
                         out = out.replace("చంపేశాడు", "గాయపరిచాడు").replace("చంపాడు", "గాయపరిచాడు")
                     if name_restore:
                         for nat_k, eng_v in name_restore.items():
-                            # Consume optional trailing long vowel matra ('ా') attached by translator (e.g. 'హాన్సితా')
-                            out = re.sub(re.escape(nat_k) + r"\u0c3e?", eng_v, out)
+                            # Consume optional trailing long vowel matra ('ా') without matching inside native words (e.g. 'వరకు'/'చివరికి')
+                            out = re.sub(rf"(?<![\u0900-\u0d7f]){re.escape(nat_k)}\u0c3e?", eng_v, out)
                     if lang_norm in ("te", "hi", "ta", "ml", "kn"):
                         out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
                     return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
@@ -1830,9 +1841,12 @@ def generate_recap_beat_plan_from_cues(
         pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
         non_empty = [a for a in pre_alloc if a.get("plot")]
         real_plot_cnt = len(non_empty)
-        if real_plot_cnt >= 10 and total_chaps > real_plot_cnt and target_duration <= real_plot_cnt * 15.0:
-            total_chaps = real_plot_cnt
-            pre_non_empty = non_empty
+        if real_plot_cnt >= 6 and total_chaps > real_plot_cnt:
+            # Never pad verified story beats with fake invented filler scenes unless extra chapters have rich dialogue
+            extra_cues_cnt = sum(1 for c in cues if "crucial visual confrontation" not in c[2].lower() and len(c[2].strip()) >= 16)
+            if target_duration <= max(480.0, real_plot_cnt * 24.0) or extra_cues_cnt < real_plot_cnt:
+                total_chaps = real_plot_cnt
+                pre_non_empty = non_empty
     cand_count = max(total_chaps, min(40, int(round(total_chaps * 1.45)))) if has_story_beats else total_chaps
     cand_step = (end_t - start_t) / float(max(1, cand_count))
 
@@ -1926,19 +1940,20 @@ def generate_recap_beat_plan_from_cues(
         sp["story_bridge"] = bridge_hint
         sp["shot_hint"] = f"{sp['arc_role']} [{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}]"
 
-        # Prefer unique non-overlapping Plot beat first (pre-simplified so passive idioms never confuse translation)
+        # Prefer unique non-overlapping Plot beat first; never mix unrelated SmolVLM guesses into a verified plot beat
         ev_parts = []
         if story_slice:
-            ev_parts.append(f"Plot: {_simplify_plot_for_narration(story_slice, max_words=28)}")
-        elif bridge_hint:
-            ev_parts.append(f"ActionCue: {bridge_hint[:160]}")
-        v_clean = sp.get("vlm_desc") or sp.get("vis_yolo") or ""
-        if v_clean and v_clean != "dramatic story moment":
-            ev_parts.append(f"Action: {v_clean[:120]}")
-        if sp["spoken_clues"] and (not story_slice or any(ch.lower() in sp["spoken_clues"].lower() for ch in story_chars[:6])):
-            ev_parts.append(f"Said: {sp['spoken_clues'][:130]}")
+            ev_parts.append(f"Plot: {_simplify_plot_for_narration(story_slice, max_words=34)}")
+        else:
+            if bridge_hint:
+                ev_parts.append(f"ActionCue: {bridge_hint[:160]}")
+            v_clean = sp.get("vlm_desc") or sp.get("vis_yolo") or ""
+            if v_clean and v_clean != "dramatic story moment":
+                ev_parts.append(f"Action: {v_clean[:120]}")
+            if sp["spoken_clues"]:
+                ev_parts.append(f"Said: {sp['spoken_clues'][:130]}")
         sp["snippet"] = " | ".join(ev_parts)[:440] or sp["vis_px_fallback"]
-        sp["fallback"] = _simplify_plot_for_narration(story_slice or sp["vlm_desc"] or sp["vis_px_fallback"], max_words=20)
+        sp["fallback"] = _simplify_plot_for_narration(story_slice or sp["vlm_desc"] or sp["vis_px_fallback"], max_words=28)
         chapter_specs.append(sp)
 
     _STOP_WORDS = {
@@ -2082,13 +2097,13 @@ def generate_recap_beat_plan_from_cues(
                     else "Style (Serious Storyteller): Crystal-clear 14-19 word connected narrative highlighting character motives and consequences."
                 )
             )
-            len_rule = "10-14 words" if tone_norm == "fast_thriller" else ("14-19 words" if tone_norm == "serious_story" else "11-16 words")
+            len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
             sys_p = (
                 f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
                 "STRICT STORYTELLING RULES:\n"
-                f"1. Write ONE crisp, natural spoken sentence ({len_rule}) per [index] focused on ONE key turning point & motive so it fits effortlessly in 9 seconds.\n"
-                "2. Connect smoothly from ALREADY NARRATED (cause-and-effect), and NEVER repeat an emotion or reveal already stated.\n"
-                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, resolving any 'he/she/they' clearly via CHARACTER ROLES and PREVIOUS PLOT EVENT (never mix up characters or invent facts).\n"
+                f"1. Write ONE crisp, natural spoken sentence ({len_rule}) per [index] covering the full cause-and-effect turning point & character motive.\n"
+                "2. Connect smoothly from ALREADY NARRATED (why characters act), and NEVER repeat an emotion or reveal already stated.\n"
+                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, keeping every character name, job/designation, and relationship accurate (never invent roles or actions).\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
@@ -2096,7 +2111,7 @@ def generate_recap_beat_plan_from_cues(
             # Pass ONLY character roles + recent lines (never dump full STORY ARC spoilers across chunks!)
             role_note = glossary_hint if has_any_plot_in_chunk else (f"{glossary_hint}STORY ARC: {story_bible[:600]}\n" if story_bible else glossary_hint)
             usr_p = f"{role_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
-            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(520, 105 * len(chunk)))
+            raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 120 * len(chunk)))
             accepted_recent: List[str] = []
             # Primary parser: clean [idx] / idx: / idx. numbered lines
             for raw_ln in (raw_out or "").splitlines():
@@ -2109,12 +2124,12 @@ def generate_recap_beat_plan_from_cues(
                     continue
                 sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt_v) if s.strip()]
                 merged_s = sents[0] if sents else txt_v
-                # Reject multi-sentence summaries echoing previous scenes; keep only 1 crisp beat
-                if len(sents) >= 3 or len(merged_s.split()) > 22:
+                # Reject multi-sentence summaries echoing previous scenes; allow complete causal sentences up to 28 words
+                if len(sents) >= 3 or len(merged_s.split()) > 28:
                     continue
-                if len(merged_s.split()) < 7 and len(sents) == 2 and len((merged_s + " " + sents[1]).split()) <= 19:
+                if len(merged_s.split()) < 7 and len(sents) == 2 and len((merged_s + " " + sents[1]).split()) <= 24:
                     merged_s = f"{merged_s.rstrip('.!?')}, and {sents[1][0].lower() + sents[1][1:]}"
-                txt_clean = _simplify_plot_for_narration(_strip_visual_furniture(merged_s), max_words=22)
+                txt_clean = _simplify_plot_for_narration(_strip_visual_furniture(merged_s), max_words=28)
                 if txt_clean:
                     narrations[idx_v] = txt_clean
                     accepted_recent.append(txt_clean)
@@ -2153,11 +2168,35 @@ def generate_recap_beat_plan_from_cues(
         counts = _Cnt(w for w in toks if len(w) >= 4)
         if counts and counts.most_common(1)[0][1] >= 3:
             return False
-        non_latin = sum(1 for ch in s if ord(ch) > 255)
+        non_latin = len(re.findall(r"[\u0400-\u05ff\u0900-\u0d7f\u3040-\u9fff]", s))
         if non_latin >= 2:
             return False
         if re.search(r"\b(?:sir|madam|hello|hi|thank you|one second|what happened|how are you)\b", low) and len(s.split()) <= 7:
             return False
+        return True
+
+    def _is_faithful_to_slice(cand_ln: str, slice_txt: str) -> bool:
+        sl_low = (slice_txt or "").lower()
+        cl_low = (cand_ln or "").lower()
+        sl_act = {w for w in re.findall(r"[a-z]{3,}", sl_low) if w not in _NON_ACTION_WORDS}
+        cl_act = {w for w in re.findall(r"[a-z]{3,}", cl_low) if w not in _NON_ACTION_WORDS}
+        req_ov = 2 if len(sl_act) >= 4 else 1
+        if not sl_act or len(sl_act & cl_act) < req_ov:
+            return False
+        # Must preserve ALL character names & key designations present in the plot slice (never drop or invent roles)
+        for ch_n in story_chars[:10]:
+            c_l = ch_n.lower()
+            if re.search(rf"\b{re.escape(c_l)}\b", sl_low) and not re.search(rf"\b{re.escape(c_l)}\b", cl_low):
+                return False
+        _kill_w = re.compile(r"\b(?:kill|killed|murder|murdered|dead|death|die|died)\b", re.IGNORECASE)
+        if _kill_w.search(cand_ln) and not _kill_w.search(slice_txt):
+            return False
+        if "parent" in sl_low and "parent" not in cl_low:
+            return False
+        # Reject hallucinated roles/tropes not present in the source beat (e.g. 'secret agent', 'flying')
+        for inv_role in ("secret agent", "flying", "spy", "undercover cop"):
+            if inv_role in cl_low and inv_role not in sl_low:
+                return False
         return True
 
     # Anti-repetition & visual+speech verification across ALL beats (grounded & non-invented!)
@@ -2165,16 +2204,11 @@ def generate_recap_beat_plan_from_cues(
     raw_en_lines: List[str] = []
     for pos, sp in enumerate(chapter_specs):
         cand = ""
-        # 1. Primary: Video + Story LLM continuous storyteller narration (must share >=2 non-character action words with Plot!)
-        llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=21)
+        # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot!)
+        llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=28)
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             if sp.get("story_slice"):
-                sl_act = {w for w in re.findall(r"[a-z]{3,}", sp["story_slice"].lower()) if w not in _NON_ACTION_WORDS}
-                lm_act = {w for w in re.findall(r"[a-z]{3,}", llm_c.lower()) if w not in _NON_ACTION_WORDS}
-                req_ov = 2 if len(sl_act) >= 4 else 1
-                _kill_w = re.compile(r"\b(?:kill|killed|murder|murdered|dead|death|die|died)\b", re.IGNORECASE)
-                _parents_drop = ("parent" in sp["story_slice"].lower() and "parent" not in llm_c.lower())
-                if sl_act and len(sl_act & lm_act) >= req_ov and not _parents_drop and not (_kill_w.search(llm_c) and not _kill_w.search(sp["story_slice"])):
+                if _is_faithful_to_slice(llm_c, sp["story_slice"]):
                     cand = llm_c
             else:
                 cand = llm_c
@@ -2182,34 +2216,30 @@ def generate_recap_beat_plan_from_cues(
         if not cand and has_ready_llm and sp.get("snippet"):
             alt_out = _llm_chat_generate(
                 llm_director,
-                "Rewrite ONLY this single scene as ONE active-voice sentence (11-16 words). Focus strictly on what happens here—never repeat earlier scenes or invent facts.",
+                "Rewrite ONLY this single scene as ONE accurate active-voice sentence (14-24 words). Preserve all character names, roles, and motives—never invent facts or mix roles.",
                 f"{sp['snippet']}",
-                max_tokens=48,
+                max_tokens=60,
             )
             if alt_out:
                 alt_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", (alt_out.splitlines() or [""])[0]) if s.strip()]
                 alt_first = alt_sents[0] if alt_sents else ""
-                alt_ln = _simplify_plot_for_narration(alt_first, max_words=20)
-                if alt_ln and len(alt_sents) <= 2 and len(alt_ln.split()) <= 22 and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
+                alt_ln = _simplify_plot_for_narration(alt_first, max_words=28)
+                if alt_ln and len(alt_sents) <= 2 and len(alt_ln.split()) <= 28 and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     if sp.get("story_slice"):
-                        sl_act = {w for w in re.findall(r"[a-z]{3,}", sp["story_slice"].lower()) if w not in _NON_ACTION_WORDS}
-                        al_act = {w for w in re.findall(r"[a-z]{3,}", alt_ln.lower()) if w not in _NON_ACTION_WORDS}
-                        _kill_w = re.compile(r"\b(?:kill|killed|murder|murdered|dead|death|die|died)\b", re.IGNORECASE)
-                        _parents_drop = ("parent" in sp["story_slice"].lower() and "parent" not in alt_ln.lower())
-                        if sl_act and len(sl_act & al_act) >= (2 if len(sl_act) >= 4 else 1) and not _parents_drop and not (_kill_w.search(alt_ln) and not _kill_w.search(sp["story_slice"])):
+                        if _is_faithful_to_slice(alt_ln, sp["story_slice"]):
                             cand = alt_ln
                     else:
                         cand = alt_ln
         # 3. Direct simplified chronological story slice (NEVER discard a grounded Plot beat into generic bridges!)
         if not cand and sp.get("story_slice"):
             for st_s in re.split(r"(?<=[.!?])\s+", str(sp["story_slice"])):
-                ss_c = _simplify_plot_for_narration(st_s, max_words=22)
+                ss_c = _simplify_plot_for_narration(st_s, max_words=28)
                 if ss_c and _is_clean_story_narration(ss_c):
-                    # Keep unique plot event even if characters overlap; skip only near-exact >72% copies
+                    # Keep unique plot event even if characters overlap; skip only near-exact >78% copies
                     ss_toks = {w for w in re.findall(r"[a-z]{3,}", ss_c.lower()) if w not in _NON_ACTION_WORDS}
                     near_exact = any(
                         ss_toks and ({w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS})
-                        and (len(ss_toks & {w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS}) / float(max(1, len(ss_toks | {w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS})))) >= 0.72
+                        and (len(ss_toks & {w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS}) / float(max(1, len(ss_toks | {w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS})))) >= 0.78
                         for p in seen_en
                     )
                     if not near_exact:
@@ -2259,13 +2289,21 @@ def generate_recap_beat_plan_from_cues(
         "Next", "Soon", "His", "Her", "Him", "She", "They", "Them", "Their", "There", "These", "Those",
         "This", "That", "Then", "Here", "Even", "Though", "Although", "Also", "Both", "Each", "Some",
         "Many", "Most", "Once", "Only", "Until", "Without", "Under", "Over", "Into", "From", "With",
-        "Behind", "Forced", "Refusing", "Locals", "Sentence", "Past", "Present",
+        "Behind", "Forced", "Refusing", "Locals", "Sentence", "Past", "Present", "Due", "Separated",
+        "Separating", "Seizing", "Complications", "Months", "Recognizing", "However", "Eventually",
+        "Finally", "Subsequently", "Fortunately", "Unfortunately", "National", "Security", "Guard",
+        "Physical", "Training", "Officer", "Inspector", "Central", "Government", "Karnataka", "Mumbai",
+        "India", "Andhra", "Telangana", "Wedding", "Amid", "Marriage", "During", "Against",
     }
+    _acr_skip = {"USA", "UK", "CIA", "FBI", "CBI", "NIA", "NSG", "IAS", "IPS", "PT", "MLA", "MP", "CM", "PM"}
     dynamic_names = list(story_chars)
     for ln in raw_en_lines:
-        for cap_w in re.findall(r"\b([A-Z][a-z]{2,})\b", ln):
+        for cap_w in re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", ln):
             if cap_w not in _common_caps and cap_w not in dynamic_names:
                 dynamic_names.append(cap_w)
+        for acr_w in re.findall(r"\b([A-Z]{2,5})\b", ln):
+            if acr_w not in _acr_skip and acr_w not in dynamic_names:
+                dynamic_names.append(acr_w)
     final_lines = _translate_texts_batch(
         raw_en_lines,
         language=language,
