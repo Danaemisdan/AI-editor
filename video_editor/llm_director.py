@@ -302,7 +302,17 @@ class LLMDirector:
             return self.generate_chat("Respond concisely and accurately.", prompt, max_tokens=max_tokens)
         elif self.backend == "mlx" and self.model is not None and self.tokenizer is not None:
             import mlx_lm
-            txt = mlx_lm.generate(self.model, self.tokenizer, prompt=prompt, max_tokens=max_tokens, verbose=False)
+            gen_kw: Dict[str, Any] = {"prompt": prompt, "max_tokens": max_tokens, "verbose": False}
+            try:
+                from mlx_lm.sample_utils import make_sampler
+                gen_kw["sampler"] = make_sampler(temp=0.22, top_p=0.88)
+            except Exception:
+                pass
+            try:
+                txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
+            except TypeError:
+                gen_kw.pop("sampler", None)
+                txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
         elif self.backend == "llama_cpp" and self.gguf_model is not None:
             out = self.gguf_model(prompt, max_tokens=max_tokens, stop=["<|im_end|>", "<|eot_id|>", "</s>"], echo=False)
             choices = out.get("choices") or []
@@ -321,8 +331,8 @@ class LLMDirector:
                 body = json.dumps({
                     "messages": msgs,
                     "max_tokens": max_tokens,
-                    "temperature": 0.35,
-                    "repeat_penalty": 1.12,
+                    "temperature": 0.25,
+                    "repeat_penalty": 1.15,
                 }).encode("utf-8")
                 req = urllib.request.Request(
                     f"{self.server_url}/v1/chat/completions",
@@ -343,8 +353,8 @@ class LLMDirector:
                 out = self.gguf_model.create_chat_completion(
                     messages=msgs,
                     max_tokens=max_tokens,
-                    temperature=0.35,
-                    repeat_penalty=1.12,
+                    temperature=0.25,
+                    repeat_penalty=1.15,
                 )
                 choices = out.get("choices") or []
                 txt = str((choices[0].get("message") or {}).get("content") or "") if choices else ""

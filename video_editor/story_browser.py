@@ -665,17 +665,17 @@ def allocate_story_slices_for_chapters(
     # Expand compound multi-event sentences into atomic ~10-20 word turns when needed
     expanded: List[str] = []
     _split_re = re.compile(
-        r"(?:;\s+|,\s+(?:and\s+(?=he\b|she\b|they\b|[A-Z])|where\s+|which\s+|while\s+|resulting\s+in\s+|thereby\s+|after\s+which\s+)|\s+(?=before\s+(?:[A-Z]|he\b|she\b|they\b|shooting\b|killing\b|joining\b)))",
+        r"(?:;\s+|,\s+(?:and\s+(?=he\b|she\b|they\b|[A-Z])|where\s+|which\s+|while\s+|resulting\s+in\s+|making\s+|exposing\s+|thereby\s+|after\s+which\s+)|\s+(?=where\s+(?:he|she|they)\b)|\s+(?=before\s+(?:[A-Z]|he\b|she\b|they\b|shooting\b|killing\b|joining\b)))",
         re.IGNORECASE,
     )
     for s in pool:
-        if len(pool) < n_ch and len(s) > 82:
+        if len(pool) < n_ch and len(s) > 78:
             parts = _split_re.split(s)
             good_parts = []
             for raw_p in parts:
                 p = re.sub(r"^(?:and|but|while|where|which)\s+", "", raw_p.strip().lstrip(",; ")).strip()
                 p = p.rstrip(",; ")
-                if len(p) >= 24:
+                if len(p) >= 22:
                     if p[0].islower():
                         p = p[0].upper() + p[1:]
                     if not p.endswith((".", "!", "?")):
