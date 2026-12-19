@@ -3834,7 +3834,7 @@ async def api_studio_voice_preview(req: VoicePreviewRequest, request: Request):
         "en": "Every scene in this story pulls us deeper into an unforgettable mystery.",
     }
     sample_txt = samples.get(lang, samples["en"])
-    key = hashlib.md5(f"v4|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
+    key = hashlib.md5(f"v5|{voice}|{rate}|{pitch}|{lang}".encode()).hexdigest()[:12]
     out_mp3 = f"voice_prev_{key}.mp3"
     out_path = os.path.join(TEMP_DIR, out_mp3)
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 256:

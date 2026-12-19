@@ -70,12 +70,14 @@ _WIKI_UA = "CineCutStudio/1.0 (https://cinecut.app; support@cinecut.app)"
 
 _BOILERPLATE_PATTERNS = (
     "box office", "grossed", "collected", "starring", "directed by", "produced by",
-    "music was composed", "soundtrack album", "cinematography", "editing by",
-    "released theatrically", "worldwide on", "rotten tomatoes", "metacritic",
+    "music was composed", "composed the music", "soundtrack album", "soundtrack", "audio launch",
+    "cinematography", "cinematographer", "edited by", "editing by", "special appearance",
+    "song sequence", "shot in", "filming ended", "working days", "principal photography",
+    "released theatrically", "released during", "worldwide on", "rotten tomatoes", "metacritic",
     "critical acclaim", "mixed reviews", "positive reviews", "negative reviews",
     "cookie policy", "privacy policy", "subscribe to", "sign up for",
     "read more", "click here", "advertisement", "all rights reserved",
-    "cast includes", "ensemble cast", "principal photography", "remake of",
+    "cast includes", "ensemble cast", "remake of", "remade in", "dubbed in",
     "budget of", "highest-grossing", "film festival", "nominated for",
 )
 
@@ -194,35 +196,48 @@ def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) ->
     if not clean_name:
         return {}
     candidate_titles: List[str] = []
-    for oq in (f"{clean_name} {release_year}".strip(), clean_name):
-        if not oq:
-            continue
-        try:
-            ou = "https://en.wikipedia.org/w/api.php?action=opensearch&limit=5&search=" + urllib.parse.quote(oq)
-            odata = json.loads(_http_get_text(ou, timeout=3.5, wiki=True))
-            if isinstance(odata, list) and len(odata) >= 2 and isinstance(odata[1], list):
-                for t in odata[1]:
-                    if str(t) not in candidate_titles:
-                        candidate_titles.append(str(t))
-        except Exception:
-            pass
-
-    for q in (f"{clean_name} {release_year} film", f"{clean_name} TV series", f"{clean_name} film", clean_name):
+    # Query exact film/series title first and stop early once a confident title match appears (fast ~1.0s)
+    for q in (
+        f"{clean_name} {release_year} film".strip(),
+        f"{clean_name} film",
+        f"{clean_name} TV series",
+        clean_name,
+    ):
         try:
             u = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&srsearch=" + urllib.parse.quote(q)
-            qobj = json.loads(_http_get_text(u, timeout=3.5, wiki=True)).get("query") or {}
+            qobj = json.loads(_http_get_text(u, timeout=5.0, wiki=True)).get("query") or {}
             hits = qobj.get("search") or []
             if not hits:
                 sugg = str((qobj.get("searchinfo") or {}).get("suggestion") or "").strip()
                 if sugg:
                     u_s = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=5&format=json&srsearch=" + urllib.parse.quote(sugg)
-                    hits = (json.loads(_http_get_text(u_s, timeout=3.5, wiki=True)).get("query") or {}).get("search") or []
+                    hits = (json.loads(_http_get_text(u_s, timeout=5.0, wiki=True)).get("query") or {}).get("search") or []
             for h in hits:
                 t = str(h.get("title") or "")
                 if t and t not in candidate_titles:
                     candidate_titles.append(t)
+            # Break early if we already found a strong title/year film or series hit
+            if any(
+                (clean_name.lower() in re.sub(r"\s*\([^)]*\)\s*", "", c).lower())
+                and ((release_year and release_year in c) or "film" in c.lower() or "series" in c.lower())
+                for c in candidate_titles
+            ):
+                break
         except Exception:
             pass
+    if not candidate_titles:
+        for oq in (f"{clean_name} {release_year}".strip(), clean_name):
+            try:
+                ou = "https://en.wikipedia.org/w/api.php?action=opensearch&limit=5&search=" + urllib.parse.quote(oq)
+                odata = json.loads(_http_get_text(ou, timeout=4.5, wiki=True))
+                if isinstance(odata, list) and len(odata) >= 2 and isinstance(odata[1], list):
+                    for t in odata[1]:
+                        if str(t) not in candidate_titles:
+                            candidate_titles.append(str(t))
+                if candidate_titles:
+                    break
+            except Exception:
+                pass
 
     bad_toks = ("soundtrack", "discography", "album", "video game", "awards", "list of")
     ranked: List[Tuple[float, str]] = []
@@ -477,7 +492,7 @@ def browse_story_knowledge(
     movie_name: str,
     release_year: str = "",
     industry: str = "",
-    max_wall_sec: float = 7.5,
+    max_wall_sec: float = 13.0,
 ) -> Dict[str, Any]:
     """
     Concurrently queries Wikipedia, IMDb, TVMaze, curated recap sites (`ddgs`), and iTunes
@@ -547,14 +562,17 @@ def browse_story_knowledge(
 
     merged_beats: List[str] = list(primary.get("story_beats") or [])
     seen_sigs = {re.sub(r"[^a-z0-9]+", "", s.lower())[:40] for s in merged_beats}
-    for extra in results[1:]:
-        if len(merged_beats) >= 55:
-            break
-        for s in (extra.get("story_beats") or []):
-            sig = re.sub(r"[^a-z0-9]+", "", s.lower())[:40]
-            if sig and sig not in seen_sigs and len(merged_beats) < 55:
-                seen_sigs.add(sig)
-                merged_beats.append(s)
+    # Preserve pure chronological order when primary source (e.g. Wikipedia Plot) already
+    # provides a complete timeline; appending IMDb/web blurbs at the end breaks sequence!
+    if len(merged_beats) < 10:
+        for extra in results[1:]:
+            if len(merged_beats) >= 55:
+                break
+            for s in (extra.get("story_beats") or []):
+                sig = re.sub(r"[^a-z0-9]+", "", s.lower())[:40]
+                if sig and sig not in seen_sigs and len(merged_beats) < 55:
+                    seen_sigs.add(sig)
+                    merged_beats.append(s)
 
     sources_used = []
     for r in results:
@@ -644,13 +662,27 @@ def allocate_story_slices_for_chapters(
     if not pool:
         return [{"plot": "", "bridge": ""} for _ in range(n_ch)]
 
-    # Expand compound multi-event sentences only if we have more chapters than atomic sentences
+    # Expand compound multi-event sentences into atomic ~10-20 word turns when needed
     expanded: List[str] = []
+    _split_re = re.compile(
+        r"(?:;\s+|,\s+(?:and\s+(?=he\b|she\b|they\b|[A-Z])|where\s+|which\s+|while\s+|resulting\s+in\s+|thereby\s+|after\s+which\s+)|\s+(?=before\s+(?:[A-Z]|he\b|she\b|they\b|shooting\b|killing\b|joining\b)))",
+        re.IGNORECASE,
+    )
     for s in pool:
-        if len(pool) < n_ch and len(s) > 125 and re.search(r",\s+(?:where|which|while|resulting in|after which)\s+", s, re.IGNORECASE):
-            parts = re.split(r",\s+(?=(?:where|which|while|resulting in|after which)\s+)", s, maxsplit=1, flags=re.IGNORECASE)
-            if len(parts) == 2 and len(parts[0]) >= 35 and len(parts[1]) >= 35:
-                expanded.extend([parts[0].strip().rstrip(",") + ".", parts[1].strip()])
+        if len(pool) < n_ch and len(s) > 82:
+            parts = _split_re.split(s)
+            good_parts = []
+            for raw_p in parts:
+                p = re.sub(r"^(?:and|but|while|where|which)\s+", "", raw_p.strip().lstrip(",; ")).strip()
+                p = p.rstrip(",; ")
+                if len(p) >= 24:
+                    if p[0].islower():
+                        p = p[0].upper() + p[1:]
+                    if not p.endswith((".", "!", "?")):
+                        p += "."
+                    good_parts.append(p)
+            if len(good_parts) >= 2:
+                expanded.extend(good_parts)
                 continue
         expanded.append(s)
 
@@ -666,25 +698,14 @@ def allocate_story_slices_for_chapters(
             out[i]["plot"] = expanded[idx]
             prev_idx = idx
     else:
-        # Spread m unique beats evenly across n_ch slots; intermediate slots get bridge context
-        used_slots: Dict[int, str] = {}
+        # Spread m unique beats evenly across n_ch slots; intermediate slots stay unspoiled
+        # (never previewing the upcoming beat as 'Next turn:' so scenes never duplicate).
         prev_slot = -1
         for j in range(m):
             ideal_slot = int(round(j * (n_ch - 1) / float(max(1, m - 1))))
             slot = max(prev_slot + 1, min(n_ch - (m - j), ideal_slot))
-            used_slots[slot] = expanded[j]
             out[slot]["plot"] = expanded[j]
             prev_slot = slot
-        sorted_slots = sorted(used_slots.keys())
-        for i in range(n_ch):
-            if out[i]["plot"]:
-                continue
-            prev_b = next((used_slots[k] for k in reversed(sorted_slots) if k < i), "")
-            next_b = next((used_slots[k] for k in sorted_slots if k > i), "")
-            b_parts = []
-            if next_b:
-                b_parts.append(f"Next turn: {next_b[:130]}")
-            out[i]["bridge"] = " ".join(b_parts)
     return out
 
 

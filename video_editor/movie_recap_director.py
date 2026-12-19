@@ -625,23 +625,57 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             loan_pairs = [
                 ("క్రూరమైన వ్యక్తి", "ruthless person"),
                 ("క్రూరమైన", "ruthless"),
+                ("స్థానికులూ", "local people"),
+                ("స్థానికులను", "local people ని"),
+                ("స్థానికులకు", "local people కి"),
+                ("స్థానికుల", "local people"),
+                ("స్థానికుడు", "local person"),
                 ("స్థానికులు", "local people"),
                 ("స్థానిక", "local"),
+                ("నేర కార్యకలాపాలను", "criminal activities ని"),
                 ("నేర కార్యకలాపాలు", "criminal activities"),
+                ("నేరస్థులను", "gangsters ని"),
+                ("నేరస్తులను", "gangsters ని"),
                 ("నేరస్థులు", "gangsters"),
                 ("నేరస్తులు", "gangsters"),
                 ("నేరాన్ని", "crime ని"),
                 ("నేరం", "crime"),
+                ("వెల్లడించాడు", "reveal chesadu"),
+                ("వెల్లడించింది", "reveal chesindi"),
                 ("వెల్లడిస్తాడు", "reveal chestadu"),
                 ("వెల్లడిస్తుంది", "reveal chestundi"),
                 ("బయటపెడతాడు", "expose chestadu"),
                 ("బయటపెడుతుంది", "expose chestundi"),
+                ("బయటపెట్టాడు", "expose chesadu"),
+                ("తిరస్కరించబడింది", "reject అయింది"),
+                ("అంగీకరించాడు", "ఒప్పుకున్నాడు"),
+                ("అంగీకరిస్తాడు", "ఒప్పుకుంటాడు"),
+                ("నిర్ణయించుకున్నాడు", "decide చేశాడు"),
+                ("నిర్ణయించుకుంటాడు", "decide చేసుకుంటాడు"),
+                ("అభ్యర్థించారు", "request చేశారు"),
+                ("అభ్యర్థించాడు", "request చేశాడు"),
+                ("అభ్యర్థిని", "candidate ని"),
+                ("అభ్యర్థులను", "candidates ని"),
+                ("అభ్యర్థులు", "candidates"),
+                ("అభ్యర్థి", "candidate"),
+                ("రహస్యాన్ని", "secret ని"),
+                ("రహస్యమైన", "secret"),
+                ("రహస్యంగా", "secret ga"),
+                ("రహస్యం", "secret"),
+                ("రహస్య", "secret"),
+                ("అంగీకరించాడు", "ఒప్పుకున్నాడు"),
+                ("అంగీకరిస్తాడు", "ఒప్పుకుంటాడు"),
+                ("నిర్ణయించుకున్నాడు", "decide చేశాడు"),
+                ("నిర్ణయించుకుంటాడు", "decide చేసుకుంటాడు"),
+                ("తల్లిదండ్రులను", "parents ని"),
+                ("తల్లిదండ్రులతో", "parents తో"),
+                ("తల్లిదండ్రులు", "parents"),
                 ("అత్యావసర", "emergency"),
                 ("అత్యవసర", "emergency"),
-                ("రహస్యంగా", "secret ga"),
-                ("రహస్య", "secret"),
                 ("ప్రయోగశాల", "lab"),
+                ("ఆసుపత్రిలో", "hospital లో"),
                 ("ఆసుపత్రి", "hospital"),
+                ("భద్రతకు", "security కి"),
                 ("భద్రతా", "security"),
                 ("ప్రణాళిక", "plan"),
                 ("సందేశం", "message"),
@@ -650,46 +684,81 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("నిజాన్ని", "truth ని"),
                 ("సమస్య", "problem"),
                 ("ప్రమాదం", "danger"),
+                ("పోలీసుల", "police"),
                 ("పోలీసులు", "police"),
                 ("పోలీసు", "police"),
                 ("నగరంలో", "city లో"),
                 ("నగరాన్ని", "city ని"),
                 ("నగరం", "city"),
+                ("కంపెనీని", "company ని"),
                 ("కంపెనీ", "company"),
                 ("మంత్రి", "minister"),
+                ("మేయర్‌గా", "Mayor ga"),
                 ("మేయర్", "mayor"),
                 ("ఎన్నికల ప్రచారం", "election campaign"),
+                ("ఎన్నికలలో", "elections లో"),
                 ("ఎన్నికల", "election"),
                 ("ప్రచారం", "campaign"),
+                ("నియోజకవర్గానికి", "constituency కి"),
+                ("నియోజకవర్గ", "constituency"),
+                ("రాజకీయ", "political"),
                 ("కిడ్నాప్", "kidnap"),
                 ("అరెస్టు", "arrest"),
                 ("అరెస్ట్", "arrest"),
                 ("కుంభకోణం", "scam"),
+                ("కుంభకోణాలను", "scams ని"),
+                ("సాక్షిని", "witness ని"),
                 ("సాక్షి", "witness"),
                 ("దోపిడీ", "extortion"),
+                ("హంతకులను", "assassins ని"),
                 ("హంతకులు", "assassins"),
                 ("హత్య", "murder"),
                 ("ప్రతిపాదన", "proposal"),
+                ("సహాయకులను", "henchmen ని"),
+                ("సహాయకులు", "henchmen"),
                 ("సహాయకుడు", "right-hand"),
+                ("సహాయాన్ని", "help ని"),
+                ("సహాయం", "help"),
+                ("సహాయపడతాడు", "help chestadu"),
+                ("ప్రశ్నిస్తుంది", "question chestundi"),
                 ("మాఫియా", "mafia"),
                 ("బ్యాంక్ ఆఫ్ మహారాష్ట్ర", "Bank of Maharashtra"),
+                ("బ్యాంకు", "bank"),
                 ("బ్యాంక్", "bank"),
                 ("గ్యాంగ్‌స్టార్లు", "gangsters"),
                 ("గ్యాంగ్‌స్టార్లను", "gangsters ని"),
                 ("గ్యాంగ్‌స్టార్", "gangster"),
-                ("రికార్డులు", "records"),
+                ("గ్యాంగ్‌స్టర్లను", "gangsters ని"),
+                ("గ్యాంగ్‌స్టర్లు", "gangsters"),
                 ("రికార్డులను", "records ని"),
+                ("రికార్డులు", "records"),
+                ("డాక్యుమెంట్ల", "documents"),
+                ("డాక్యుమెంట్లు", "documents"),
+                ("కాపీలను", "copies ని"),
+                ("ఒరిజినల్", "original"),
                 ("ప్లాన్", "plan"),
                 ("ట్రాప్", "trap"),
                 ("ప్రపోజల్", "proposal"),
+                ("బాంబులను", "bombs ని"),
                 ("బాంబులు", "bombs"),
                 ("బాంబు", "bomb"),
+                ("ఆఫీసులను", "offices ని"),
                 ("ఆఫీసులు", "offices"),
                 ("ఆఫీసు", "office"),
+                ("బ్రాంచ్‌", "branch"),
                 ("బ్రాంచ్", "branch"),
+                ("ఆపరేషన్", "operation"),
+                ("షూటౌట్", "shootout"),
+                ("స్టాఫ్", "staff"),
+                ("చట్టబద్ధం", "legalize"),
+                ("ప్రత్యర్థులు", "rivals"),
+                ("ప్రత్యర్థి", "rival"),
+                ("వ్యూహాన్ని", "strategy ని"),
+                ("రియాక్ట్", "react"),
+                ("ఆఫీసుల", "offices"),
                 ("గాయపడి", "injury తో"),
             ]
-            for old_t, new_e in loan_pairs:
+            for old_t, new_e in sorted(loan_pairs, key=lambda kv: -len(kv[0])):
                 s = s.replace(old_t, new_e)
     elif lang_k == "hi" and lang_mix in ("natural_mix", "tinglish"):
         for old_t, new_e in (("आपातकालीन", "emergency"), ("गुप्त", "secret"), ("अस्पताल", "hospital"), ("प्रयोगशाला", "lab"), ("खतरा", "danger"), ("पुलिस", "police"), ("शहर", "city")):
@@ -806,10 +875,20 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
             i += 1
 
     res = "".join(out)
-    # Polish natural spoken Hyderabad Tinglish spelling & clean compound endings
+    # Polish natural spoken Hyderabad Tinglish spelling & clean English loanwords
     res = res.replace("oo", "u").replace("maa", "ma").replace("naa", "na").replace("kaa", "ka").replace("taa", "ta")
-    res = res.replace("cheshaadu", "chesadu").replace("vachchaadu", "vachadu").replace("adugutundi", "aduguthundi")
-    res = re.sub(r"([A-Za-z0-9])\s+(ni|ki|ko|lo|to|tho|pai|gurinchi)\b", r"\1 \2", res)
+    for raw_t, clean_t in (
+        ("cheshaadu", "chesadu"), ("vachchaadu", "vachadu"), ("adugutundi", "aduguthundi"),
+        ("maphiyaa", "mafia"), ("byaank", "bank"), ("gyaang star", "gangster"), ("gyaang", "gang"),
+        ("rikrut", "recruit"), ("shutaut", "shootout"), ("aapareshan", "operation"),
+        ("daakyument", "document"), ("orijinal", "original"), ("kapeelanu", "copies ni"),
+        ("eks ports", "exports"), ("eksport", "export"), ("im ports", "imports"),
+        ("mayorgaa", "mayor ga"), ("lokal", "local"), ("plaan", "plan"), ("traap", "trap"),
+        ("sahaayapadatadu", "help chestadu"), ("prashnistundi", "question chestundi"),
+        ("velladinchaadu", "reveal chesadu"), ("angeekaristadu", "oppukuntadu"),
+        ("nirnayinchukunnadu", "decide chesadu"), ("tiraskarinchabadindi", "reject aindi"),
+    ):
+        res = re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
     res = re.sub(r"\s+([,.!?])", r"\1", res)
     res = re.sub(r"\s+", " ", res).strip()
     if res and res[0].islower():
@@ -892,6 +971,46 @@ def _clean_english_plot_line(text: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
+    """Rewrites Wikipedia idioms/passives that break in translation into crisp, complete spoken English."""
+    s = _clean_english_plot_line(text)
+    s = re.sub(r"^[,;\s]+(?:and|but|while)\s+", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"^\s*(?:However|Additionally|Furthermore|Moreover),\s*", "", s, flags=re.IGNORECASE).strip()
+    if not s:
+        return ""
+    rewrites = (
+        (r"^\s*Past\s*:\s*", "Years earlier, "),
+        (r"^\s*Present\s*:\s*", "Back in the present, "),
+        (r"\bbecomes?\s+feared\s+for\s+([^.,;]+)", r"makes everyone dread his \1"),
+        (r"\b(?:is|was)\s+feared\s+for\s+([^.,;]+)", r"becomes notorious for \1"),
+        (r"\b(?:tried|tries)\s+to\s+enlist\s+(?:the\s+)?help\s+(?:of|from)\s+([^.,;]+)", r"begged \1 for help"),
+        (r"\bphilanthropist\s+parents\b", "kind-hearted parents"),
+        (r"\bAmerican-born\s+Indian\s+whose\b", "man who grew up in the US after his"),
+        (r"\bhaving\s+been\s+tipped(?:\s+off)?\s+by\b", "after getting a warning tip from"),
+        (r"\bthereby\s+exposing\b", "and exposes"),
+        (r"\bat\s+his\s+behest\b", "under his orders"),
+        (r"\bproposal\s+(?:is|was)\s+turned\s+down\b", "proposal gets rejected"),
+        (r"\bin\s+order\s+to\s+", "to "),
+        (r"\bfurther\s+helps\b", "also helps"),
+        (r"\bin\s+the\s+respective\s+areas\b", "everywhere"),
+        (r"\bends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
+    )
+    for pat, rep in rewrites:
+        s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+", " ", s).strip()
+    words = s.split()
+    if len(words) > max_words:
+        # Trim ONLY at complete grammatical clause boundary (never chop mid-noun/verb!)
+        cl_parts = re.split(r";\s+|,\s+(?=(?:where|which|while|resulting in|making|telling|after)\b)", s, maxsplit=1, flags=re.IGNORECASE)
+        if cl_parts and 7 <= len(cl_parts[0].split()) <= max_words:
+            s = cl_parts[0].rstrip(",; ")
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
+    if s and not s.endswith((".", "!", "?")):
+        s += "."
+    return s
+
+
 _CHAR_TRANSLIT_CACHE: Dict[Tuple[str, str], str] = {}
 
 
@@ -929,6 +1048,8 @@ def _translate_texts_batch(
     movie_name: str = "",
     lang_mix: str = "natural_mix",
     keep_names: Optional[List[str]] = None,
+    male_names: Optional[List[str]] = None,
+    female_names: Optional[List[str]] = None,
 ) -> List[str]:
     """
     Translates crisp English AI scene summaries into natural target narration (e.g. Telugu+English Mix,
@@ -948,9 +1069,12 @@ def _translate_texts_batch(
         # Longer names first so substrings don't collide
         name_restore = dict(sorted(name_restore.items(), key=lambda kv: -len(kv[0])))
 
+    male_set = {m.lower() for m in (male_names or []) if len(m) >= 3}
+    female_set = {f.lower() for f in (female_names or []) if len(f) >= 3}
+
     def _tr_one(idx_txt: Tuple[int, str]) -> Tuple[int, str]:
         i, src = idx_txt
-        clean_src = re.sub(r"\s+", " ", str(src or "")).strip()
+        clean_src = _simplify_plot_for_narration(src, max_words=24) if sum(1 for c in str(src or "") if ord(c) < 256) >= len(str(src or "")) * 0.8 else re.sub(r"\s+", " ", str(src or "")).strip()
         if not clean_src:
             return i, clean_src
         if lang_norm in ("te", "hi", "ta", "ml", "kn") and sum(1 for c in clean_src if ord(c) > 255) >= 4:
@@ -958,7 +1082,14 @@ def _translate_texts_batch(
             return i, _prepare_tts_pronunciation(res, lang_norm, lang_mix=mix_norm)
 
         src_low = clean_src.lower()
-        has_male_pron = bool(re.search(r"\b(?:he|his|him|himself)\b", src_low)) and not bool(re.search(r"\bshe\b", src_low))
+        src_words = re.findall(r"[a-z]+", src_low)
+        has_fem_cue = bool(re.search(r"\b(?:she|her|herself|girl|daughter|wife|mother|woman)\b", src_low)) or any(fn in src_words for fn in female_set)
+        has_male_cue = (
+            bool(re.search(r"\b(?:he|his|him|himself)\b", src_low))
+            or (src_words and src_words[0] in male_set)
+            or (any(mn in src_words for mn in male_set) and not has_fem_cue)
+        )
+        enforce_masc = has_male_cue and not has_fem_cue
 
         for _attempt in range(2):
             try:
@@ -977,22 +1108,24 @@ def _translate_texts_batch(
                     time.sleep(0.35)
                     continue
                 if out:
-                    if lang_norm == "te" and has_male_pron:
-                        # Enforce masculine verb inflections when English subject clearly uses he/his/him
+                    if lang_norm == "te" and enforce_masc:
+                        # Enforce masculine verb inflections when English subject is clearly male
                         for fem_v, masc_v in (
-                            ("చేస్తుంది", "చేస్తాడు"),
-                            ("వస్తుంది", "వస్తాడు"),
-                            ("వెళుతుంది", "వెళతాడు"),
-                            ("వెళ్తుంది", "వెళ్తాడు"),
-                            ("ప్రారంభిస్తుంది", "ప్రారంభిస్తాడు"),
-                            ("వెల్లడిస్తుంది", "వెల్లడిస్తాడు"),
-                            ("బయటపెడుతుంది", "బయటపెడతాడు"),
-                            ("నటిస్తుంది", "నటిస్తాడు"),
-                            ("బెదిరిస్తుంది", "బెదిరిస్తాడు"),
-                            ("తెలుసుకుంటుంది", "తెలుసుకుంటాడు"),
-                            ("నియమిస్తుంది", "నియమిస్తాడు"),
-                            ("అడుగుతుంది", "అడుగుతాడు"),
-                            ("రక్షిస్తుంది", "రక్షిస్తాడు"),
+                            ("చేస్తుంది", "చేస్తాడు"), ("చేసింది", "చేశాడు"),
+                            ("వస్తుంది", "వస్తాడు"), ("వచ్చింది", "వచ్చాడు"),
+                            ("వెళుతుంది", "వెళతాడు"), ("వెళ్తుంది", "వెళ్తాడు"), ("వెళ్ళింది", "వెళ్ళాడు"),
+                            ("ప్రారంభిస్తుంది", "ప్రారంభిస్తాడు"), ("ప్రారంభించింది", "ప్రారంభించాడు"),
+                            ("వెల్లడిస్తుంది", "వెల్లడిస్తాడు"), ("వెల్లడించింది", "వెల్లడించాడు"),
+                            ("బయటపెడుతుంది", "బయటపెడతాడు"), ("బయటపెట్టింది", "బయటపెట్టాడు"),
+                            ("నటిస్తుంది", "నటిస్తాడు"), ("నటించింది", "నటించాడు"),
+                            ("బెదిరిస్తుంది", "బెదిరిస్తాడు"), ("బెదిరించింది", "బెదిరించాడు"),
+                            ("తెలుసుకుంటుంది", "తెలుసుకుంటాడు"), ("తెలుసుకుంది", "తెలుసుకున్నాడు"),
+                            ("నియమిస్తుంది", "నియమిస్తాడు"), ("నియమించింది", "నియమించాడు"),
+                            ("అడుగుతుంది", "అడుగుతాడు"), ("అడిగింది", "అడిగాడు"),
+                            ("రక్షిస్తుంది", "రక్షిస్తాడు"), ("రక్షించింది", "రక్షించాడు"),
+                            ("ప్రయత్నిస్తుంది", "ప్రయత్నిస్తాడు"), ("ప్రయత్నించింది", "ప్రయత్నించాడు"),
+                            ("అంగీకరిస్తుంది", "అంగీకరిస్తాడు"), ("అంగీకరించింది", "అంగీకరించాడు"),
+                            ("నిర్ణయిస్తుంది", "నిర్ణయిస్తాడు"), ("నిర్ణయించింది", "నిర్ణయించాడు"),
                         ):
                             out = out.replace(fem_v, masc_v)
                     if name_restore:
@@ -1487,6 +1620,11 @@ def generate_recap_beat_plan_from_cues(
     total_chaps = max(1, num_beats - 2)
     story_beats_list = list((story_info or {}).get("story_beats") or [])
     has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
+    if has_story_beats:
+        pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
+        real_plot_cnt = sum(1 for a in pre_alloc if a.get("plot"))
+        if real_plot_cnt >= 10 and total_chaps > real_plot_cnt and target_duration <= real_plot_cnt * 14.0:
+            total_chaps = real_plot_cnt
     cand_count = max(total_chaps, min(40, int(round(total_chaps * 1.45)))) if has_story_beats else total_chaps
     cand_step = (end_t - start_t) / float(max(1, cand_count))
 
@@ -1576,10 +1714,10 @@ def generate_recap_beat_plan_from_cues(
         sp["story_bridge"] = bridge_hint
         sp["shot_hint"] = f"{sp['arc_role']} [{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}]"
 
-        # Prefer unique non-overlapping Plot beat first; on intermediate timestamps use Screen Action + Spoken cues + Next Turn hint!
+        # Prefer unique non-overlapping Plot beat first (pre-simplified so passive idioms never confuse translation)
         ev_parts = []
         if story_slice:
-            ev_parts.append(f"Plot: {story_slice[:280]}")
+            ev_parts.append(f"Plot: {_simplify_plot_for_narration(story_slice, max_words=28)}")
         elif bridge_hint:
             ev_parts.append(f"ActionCue: {bridge_hint[:160]}")
         v_clean = sp.get("vlm_desc") or sp.get("vis_yolo") or ""
@@ -1588,7 +1726,7 @@ def generate_recap_beat_plan_from_cues(
         if sp["spoken_clues"] and (not story_slice or any(ch.lower() in sp["spoken_clues"].lower() for ch in story_chars[:6])):
             ev_parts.append(f"Said: {sp['spoken_clues'][:130]}")
         sp["snippet"] = " | ".join(ev_parts)[:440] or sp["vis_px_fallback"]
-        sp["fallback"] = _clean_english_plot_line(story_slice or sp["vlm_desc"] or sp["vis_px_fallback"])[:180]
+        sp["fallback"] = _simplify_plot_for_narration(story_slice or sp["vlm_desc"] or sp["vis_px_fallback"], max_words=20)
         chapter_specs.append(sp)
 
     _STOP_WORDS = {
@@ -1624,12 +1762,17 @@ def generate_recap_beat_plan_from_cues(
         "already inside",
     )
 
+    _CHAR_WORDS = {tok for ch in story_chars for tok in re.findall(r"[a-z]+", ch.lower()) if len(tok) > 2}
+    _NON_ACTION_WORDS = _STOP_WORDS | _CHAR_WORDS
+
     def _is_repetitive(cand: str, prev_lines: List[str]) -> bool:
         clow = (cand or "").lower().strip()
         c_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", clow)
         if len(c_all) < 3:
             return True
-        c_set = {w for w in c_all if len(w) > 2 and w not in _STOP_WORDS}
+        c_set = {w for w in c_all if len(w) > 2 and w not in _NON_ACTION_WORDS}
+        if len(c_set) < 2:
+            c_set = {w for w in c_all if len(w) > 2 and w not in _STOP_WORDS}
         if len(c_set) < 2:
             return True
         # Reject vague AI cliché sentences immediately (even on 1st or 2nd use!)
@@ -1642,24 +1785,52 @@ def generate_recap_beat_plan_from_cues(
             p_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", p_low)
             if head3 == p_all[:3]:
                 return True
-            p_set = {w for w in p_all if len(w) > 2 and w not in _STOP_WORDS}
-            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.42:
+            p_set = {w for w in p_all if len(w) > 2 and w not in _NON_ACTION_WORDS}
+            if len(p_set) < 2:
+                p_set = {w for w in p_all if len(w) > 2 and w not in _STOP_WORDS}
+            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.48:
                 return True
         return False
 
     # 2. Combined Story-Arc + Character-Role + Video-Scene Storyteller Pipeline (Qwen2.5-1.5B)
     narrations: Dict[int, str] = {}
-    story_bible = str((story_info or {}).get("full_story_arc") or "")[:3200]
+    story_bible = str((story_info or {}).get("full_story_arc") or "")[:3400]
     role_card = ""
+    male_names: List[str] = []
+    female_names: List[str] = []
+    if story_chars and story_bible:
+        bible_sents = re.split(r"(?<=[.!?])\s+", story_bible)
+        for ch_n in story_chars:
+            ch_low = ch_n.lower()
+            m_hits = 0
+            f_hits = 0
+            for bs in bible_sents:
+                if re.search(rf"\b{re.escape(ch_low)}\b", bs.lower()):
+                    m_hits += len(re.findall(r"\b(?:he|his|him|himself|gangster|boss|minister|commissioner|mayor|father|boy|man)\b", bs.lower()))
+                    f_hits += len(re.findall(r"\b(?:she|her|herself|daughter|wife|mother|sister|girl|woman|lover)\b", bs.lower()))
+            if f_hits > m_hits and f_hits >= 1:
+                female_names.append(ch_n)
+            elif m_hits > f_hits:
+                male_names.append(ch_n)
     if has_ready_llm and chapter_specs:
         if story_bible:
             role_sys = (
                 f"Read this synopsis of '{(story_info or {}).get('title_resolved') or movie_name}'. "
-                "List ONLY the top 5 main character names and their exact roles in ONE concise comma-separated line "
-                "(e.g. 'Surya (ambitious gangster), Ajay Bhardwaj (police commissioner), Chitra (Ajay's daughter), Jaidev (rival minister)')."
+                "List up to 7 main characters, their exact relationship/role, and he/she in ONE concise comma-separated line "
+                "(e.g. 'Surya (he, ruthless protagonist), Ajay (he, police commissioner), Chitra (she, Ajay daughter), Jaidev (he, corrupt minister), Lalu (he, local ally), Gokhale (he, rival)')."
             )
-            raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:1400], max_tokens=110) or ""
-            role_card = (raw_role.splitlines() or [""])[0].strip()[:260]
+            raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:2600], max_tokens=140) or ""
+            role_card = (raw_role.splitlines() or [""])[0].strip()[:340]
+            if role_card:
+                for ch_n in story_chars:
+                    if ch_n not in male_names and ch_n not in female_names:
+                        m_rc = re.search(rf"\b{re.escape(ch_n)}\b\s*\(([^)]+)\)", role_card, re.IGNORECASE)
+                        if m_rc:
+                            desc_l = m_rc.group(1).lower()
+                            if re.search(r"\b(?:she|her|daughter|wife|girl|woman|actress)\b", desc_l):
+                                female_names.append(ch_n)
+                            elif re.search(r"\b(?:he|his|man|protagonist|hero|minister|commissioner|gangster|ally|rival|boss)\b", desc_l):
+                                male_names.append(ch_n)
         else:
             sample_digest = "\n".join(
                 f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
@@ -1672,8 +1843,8 @@ def generate_recap_beat_plan_from_cues(
             story_bible = (_llm_chat_generate(llm_director, bible_sys, sample_digest, max_tokens=140) or "")[:400]
 
         prev_tail = ""
-        glossary_hint = f"CHARACTER ROLES (NEVER confuse who does what): {role_card or char_glossary}\n" if (role_card or char_glossary) else ""
-        bible_note = f"{glossary_hint}STORY ARC: {story_bible[:1400]}\n" if (story_bible or glossary_hint) else ""
+        glossary_hint = f"CHARACTER ROLES (NEVER swap roles or he/she): {role_card or char_glossary}\n" if (role_card or char_glossary) else ""
+        bible_note = f"{glossary_hint}STORY ARC: {story_bible[:1500]}\n" if (story_bible or glossary_hint) else ""
         total_chaps_n = max(1, len(chapter_specs))
         for b_start in range(0, total_chaps_n, 4):
             if progress_cb:
@@ -1683,28 +1854,29 @@ def generate_recap_beat_plan_from_cues(
                 f"[{sp['idx']}] {sp['snippet'][:340]}"
                 for sp in chunk
             )
-            prev_ctx = f"ALREADY NARRATED (DO NOT repeat verbs, chase wording, or events):\n{prev_tail}\n" if prev_tail else ""
+            prev_ctx = f"ALREADY NARRATED (connect smoothly from these, DO NOT repeat):\n{prev_tail}\n" if prev_tail else ""
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style (Viral Hook): High-retention YouTube recap storytelling — open transitions with suspense/curiosity ('Just when everyone thinks...', 'Before anyone realizes...', 'In a shocking move...') so viewers stay hooked on what the hero does next!"
+                "Style (Viral Hook): Tell one gripping continuous YouTube recap story aloud — connect each turn with natural cause-and-effect ('Seeing this...', 'Because of that...', 'So next...', 'To hit back...') so the viewer stays hooked on what happens next."
                 if tone_norm == "viral_hook"
                 else (
-                    "Style (Fast Action Thriller): Crisp, punchy 9-14 word rapid-fire sentences focusing on bold moves, betrayals, and fast cuts — zero slow buildup!"
+                    "Style (Fast Action Thriller): Crisp 10-14 word punchy active sentences connecting moves, betrayals, and fast turns seamlessly."
                     if tone_norm == "fast_thriller"
-                    else "Style (Serious Storyteller): Measured, crystal-clear 16-23 word narrative explaining character motives, strategy, and cause-and-effect smoothly!"
+                    else "Style (Serious Storyteller): Crystal-clear 15-20 word connected narrative highlighting character motives and consequences."
                 )
             )
-            len_rule = "9-14 words" if tone_norm == "fast_thriller" else ("15-24 words" if tone_norm == "serious_story" else "14-21 words")
+            len_rule = "10-14 words" if tone_norm == "fast_thriller" else ("14-20 words" if tone_norm == "serious_story" else "11-17 words")
             sys_p = (
-                f"You are a top YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
+                f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
                 "STRICT STORYTELLING RULES:\n"
-                f"1. Write ONE compelling, complete sentence ({len_rule}) per [index] advancing the story with WHO did WHAT and WHY it matters.\n"
-                "2. NEVER start a sentence with words like 'Transition:', 'Follows:', or timestamps like '38:57'. Write natural spoken storytelling lines directly.\n"
-                "3. NEVER describe visual scenery, sky, streetlights, lighting, clothing, or generic lines like 'characters experience tension'.\n"
-                "4. Keep male/female character roles consistent (from CHARACTER ROLES) and use varied active verbs on every line.\n"
+                f"1. Write ONE smooth, complete sentence ({len_rule}) per [index] with ONLY ONE period at the end (never multiple short choppy sentences).\n"
+                "2. Connect smoothly to ALREADY NARRATED with clear cause-and-effect so it reads like one continuous story.\n"
+                "3. Stay 100% faithful to that [index]'s Plot/Action facts (never swap who gave a tip vs who planted bombs, never turn a non-fatal attack/shooting into death unless Plot says killed, never invent fake traps).\n"
+                "4. NEVER use labels ('Transition:', 'Follows:', 'Past:', 'Present:'), timestamps, visual scenery ('streetlights', 'dark sky'), or stiff passives ('becomes feared for', 'at his behest').\n"
                 "Output strictly one line per item formatted as: [index] Sentence."
             )
-            usr_p = f"{bible_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
+            has_any_plot_in_chunk = any(sp.get("story_slice") for sp in chunk)
+            usr_p = f"{bible_note if has_any_plot_in_chunk else ''}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
             raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(520, 105 * len(chunk)))
             accepted_recent: List[str] = []
             # Primary parser: clean [idx] / idx: / idx. numbered lines
@@ -1716,8 +1888,11 @@ def generate_recap_beat_plan_from_cues(
                 txt_v = str(m_ln.group(3) or "").strip()
                 if not txt_v or set(txt_v) <= {".", " ", '"', "'"}:
                     continue
-                first_sent = re.split(r"(?<=[.!?])\s+", txt_v)[0]
-                txt_clean = _strip_visual_furniture(_clean_english_plot_line(first_sent))
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt_v) if s.strip()]
+                merged_s = sents[0] if sents else txt_v
+                if len(merged_s.split()) < 8 and len(sents) >= 2 and len((merged_s + " " + sents[1]).split()) <= 22:
+                    merged_s = f"{merged_s.rstrip('.!?')}, and {sents[1][0].lower() + sents[1][1:]}"
+                txt_clean = _simplify_plot_for_narration(_strip_visual_furniture(merged_s), max_words=24)
                 if txt_clean:
                     narrations[idx_v] = txt_clean
                     accepted_recent.append(txt_clean)
@@ -1732,14 +1907,14 @@ def generate_recap_beat_plan_from_cues(
                                 raw_t = str(item.get("text") or "").strip()
                                 if raw_t and set(raw_t) > {".", " "}:
                                     first_sent = re.split(r"(?<=[.!?])\s+", raw_t)[0]
-                                    txt_clean = _clean_english_plot_line(first_sent)
+                                    txt_clean = _simplify_plot_for_narration(first_sent, max_words=22)
                                     if txt_clean:
                                         narrations[int(item["i"])] = txt_clean
                                         accepted_recent.append(txt_clean)
                 except Exception:
                     pass
             if accepted_recent:
-                prev_tail = " | ".join(accepted_recent[-2:])[:200]
+                prev_tail = " | ".join(accepted_recent[-3:])[:280]
 
     def _is_clean_story_narration(txt: str) -> bool:
         s = (txt or "").strip()
@@ -1763,79 +1938,90 @@ def generate_recap_beat_plan_from_cues(
             return False
         return True
 
-    # Anti-repetition & visual+speech verification across ALL beats (NO Wikipedia copy-paste!)
+    # Anti-repetition & visual+speech verification across ALL beats (grounded & non-invented!)
     seen_en: List[str] = []
     raw_en_lines: List[str] = []
     for pos, sp in enumerate(chapter_specs):
         cand = ""
-        # 1. Primary: Video-first LLM scene narration combining SmolVLM frame visuals + Whisper translated speech
-        llm_c = _clean_english_plot_line(narrations.get(sp["idx"]) or "")
+        # 1. Primary: Video + Story LLM continuous storyteller narration
+        llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=21)
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             cand = llm_c
-        # 2. Secondary: Retry single-scene LLM grounding directly from THIS frame's visual observation + spoken clue
+        # 2. Secondary: Retry single-scene grounded rewrite directly from this scene's Plot + Visual + Dialogue
         if not cand and has_ready_llm and sp.get("snippet"):
-            avoid_hint = f"Do NOT repeat phrases from: {'; '.join(seen_en[-4:])}" if seen_en else ""
+            avoid_hint = f"Do NOT repeat: {'; '.join(seen_en[-3:])}" if seen_en else ""
             alt_out = _llm_chat_generate(
                 llm_director,
-                f"Describe what is physically happening in this exact movie moment (10-16 words, active tense). Focus on the visible characters and action. {avoid_hint}",
+                f"Rewrite THIS scene in 11-17 simple spoken words (active voice, say who did what and why). Never invent ungrounded traps. {avoid_hint}",
                 f"[{sp['shot_hint']}] {sp['snippet']}",
                 max_tokens=55,
             )
             if alt_out:
-                alt_ln = _clean_english_plot_line((alt_out.splitlines() or [""])[0])
+                alt_ln = _simplify_plot_for_narration((alt_out.splitlines() or [""])[0], max_words=20)
                 if alt_ln and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     cand = alt_ln
-        # 3. Direct browsed story slice or SmolVLM + dialogue synthesis (unique per timestamp)
+        # 3. Direct simplified chronological story slice (unique per timestamp, <=21 words for 9s pacing)
         if not cand and sp.get("story_slice"):
             for st_s in re.split(r"(?<=[.!?])\s+", str(sp["story_slice"])):
-                ss_c = _clean_english_plot_line(st_s)
+                ss_c = _simplify_plot_for_narration(st_s, max_words=21)
                 if ss_c and _is_clean_story_narration(ss_c) and not _is_repetitive(ss_c, seen_en):
                     cand = ss_c
                     break
         if not cand and (sp.get("vlm_desc") or sp.get("scene_cues")):
             vd = _clean_english_plot_line(sp.get("vlm_desc") or "")
             cue_best = _clean_english_plot_line((sp.get("scene_cues") or [""])[0])
-            combo_fb = f"{vd.rstrip('.')} as tensions rise around the exchange." if (vd and len(vd.split()) < 6 and cue_best) else (vd or cue_best)
+            combo_fb = f"{vd.rstrip('.')} as tensions rise on screen." if (vd and len(vd.split()) < 6 and cue_best) else (vd or cue_best)
             if combo_fb and _is_clean_story_narration(combo_fb) and not _is_repetitive(combo_fb, seen_en):
                 cand = combo_fb
             elif vd and not _is_repetitive(vd, seen_en):
                 cand = vd
-        # 4. Unique timestamp-specific fallback using real protagonist + visual/spoken activity (zero repeated template or timestamps)
+        # 4. Safe neutral progression fallback (NEVER invent fake traps or rival confrontations!)
         if not cand:
-            fb = _clean_english_plot_line(sp.get("vis_px_fallback") or sp.get("fallback") or "")
+            fb = _simplify_plot_for_narration(sp.get("vis_px_fallback") or sp.get("fallback") or "", max_words=19)
             if fb and _is_clean_story_narration(fb) and not _is_repetitive(fb, seen_en):
                 cand = fb
             else:
                 lead_c = story_chars[0] if story_chars else "The hero"
-                rival_c = story_chars[1] if len(story_chars) > 1 else "his rivals"
                 vis_raw = _clean_english_plot_line(sp.get("vlm_desc") or sp.get("vis_yolo") or "")
                 cue_raw = _clean_english_plot_line((sp.get("scene_cues") or [""])[0])
-                var_bridges = [
-                    f"{lead_c} makes a bold counter-move before {rival_c} can trap him.",
-                    f"Realizing the risk, {lead_c} quietly tightens his grip over the next operation.",
-                    f"{rival_c} tries to block the plan, only to walk straight into {lead_c}'s trap.",
-                    f"Instead of backing down, {lead_c} raises the stakes to force a decisive showdown.",
-                    f"With pressure closing in from every side, {lead_c} flips the situation to his advantage.",
-                    f"A risky gamble puts {lead_c} one step closer to taking full control.",
+                safe_bridges = [
+                    f"Right after that, {lead_c} makes a calculated move before his rivals can react.",
+                    f"Seeing the stakes climb, {lead_c} shifts his focus toward an unexpected target.",
+                    f"Instead of backing down, {lead_c} pushes deeper into enemy territory.",
+                    f"With pressure mounting from all sides, {lead_c} tightens control over his team.",
+                    f"Meanwhile, trusted allies scramble to keep {lead_c}'s next plan hidden.",
+                    f"Behind closed doors, {lead_c} sets up a bold play that catches rivals off guard.",
+                    f"Forced to adapt fast, {lead_c} turns a dangerous setback into leverage.",
+                    f"Every clue from this encounter pulls {lead_c} closer to a bigger confrontation.",
+                    f"Refusing to compromise, {lead_c} raises the price for anyone standing in his way.",
+                    f"As suspicions spread across the city, {lead_c} prepares for the final clash.",
                 ]
                 if cue_raw and len(cue_raw.split()) >= 5 and not _is_repetitive(cue_raw, seen_en):
-                    cand = f"Inside this moment, {cue_raw[0].lower() + cue_raw[1:]}"
+                    cand = f"In this moment, {cue_raw[0].lower() + cue_raw[1:]}"
                 elif vis_raw and len(vis_raw.split()) >= 5 and not _is_repetitive(vis_raw, seen_en):
-                    cand = f"{lead_c} pushes forward while {vis_raw[0].lower() + vis_raw[1:]}"
+                    cand = f"{lead_c} moves ahead while {vis_raw[0].lower() + vis_raw[1:]}"
                 else:
-                    cand = next((vb for vb in var_bridges if not _is_repetitive(vb, seen_en)), var_bridges[pos % len(var_bridges)])
+                    cand = next((sb for sb in safe_bridges if not _is_repetitive(sb, seen_en)), safe_bridges[pos % len(safe_bridges)])
         seen_en.append(cand)
         raw_en_lines.append(cand)
 
     if progress_cb:
         progress_cb(95, f"Translating {len(raw_en_lines)} story scenes to {language.upper()}...")
+    _common_caps = {"The", "When", "After", "Because", "Seeing", "Meanwhile", "Before", "Just", "Back", "Years", "Inside", "While", "City", "Police", "Mayor", "Local", "Despite", "Right", "Instead", "Still", "Next", "Soon"}
+    dynamic_names = list(story_chars)
+    for ln in raw_en_lines:
+        for cap_w in re.findall(r"\b([A-Z][a-z]{2,})\b", ln):
+            if cap_w not in _common_caps and cap_w not in dynamic_names:
+                dynamic_names.append(cap_w)
     final_lines = _translate_texts_batch(
         raw_en_lines,
         language=language,
         llm_director=llm_director,
         movie_name=movie_name,
         lang_mix=mix_norm,
-        keep_names=story_chars,
+        keep_names=dynamic_names,
+        male_names=male_names,
+        female_names=female_names,
     )
 
     # Final safety pass: detect & rewrite any post-translation collisions in Indic/English scripts
@@ -2103,10 +2289,10 @@ VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "natural": [
         {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-IN-PrabhatNeural"}, "rate": "+0%", "pitch": "+0Hz"},
         {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+2%", "pitch": "-2Hz"},
-        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+1Hz"},
-        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "-2%", "pitch": "-4Hz"},
-        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+3%", "pitch": "+2Hz"},
+        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+0%", "pitch": "+0Hz"},
     ],
     "ai_voiceover": [
         {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-BrianNeural"}, "rate": "+7%", "pitch": "+0Hz"},
@@ -3151,7 +3337,7 @@ def render_movie_recap_video(
                 [
                     "ffmpeg", "-y", "-i", announcer_media_path,
                     "-vn", "-t", f"{total_vo_dur:.3f}",
-                    "-af", f"apad=whole_dur={total_vo_dur:.3f},dynaudnorm=f=150:g=11",
+                    "-af", f"apad=whole_dur={total_vo_dur:.3f},acompressor=threshold=-18dB:ratio=2.2:attack=10:release=140:makeup=1.2,loudnorm=I=-15:TP=-1.5:LRA=8",
                     "-ar", "44100", "-ac", "2", master_vo_wav,
                 ],
                 capture_output=True, check=True,
@@ -3177,7 +3363,7 @@ def render_movie_recap_video(
             [
                 "ffmpeg", "-y", "-i", announcer_media_path,
                 "-vn", "-t", f"{total_vo_dur:.3f}",
-                "-af", f"apad=whole_dur={total_vo_dur:.3f},dynaudnorm=f=150:g=11",
+                "-af", f"apad=whole_dur={total_vo_dur:.3f},acompressor=threshold=-18dB:ratio=2.2:attack=10:release=140:makeup=1.2,loudnorm=I=-15:TP=-1.5:LRA=8",
                 "-ar", "44100", "-ac", "2", master_vo_wav,
             ],
             capture_output=True, check=True,
@@ -3385,7 +3571,7 @@ def render_movie_recap_video(
         v_map = "[vout]" if burn_captions else "0:v:0"
         fc_mix = (
             f"{v_chain}"
-            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,dynaudnorm=f=150:g=11,volume=1.35[vo];"
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,acompressor=threshold=-18dB:ratio=2.2:attack=10:release=140:makeup=1.2,volume=1.25[vo];"
             f"[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume={bgm_volume:.3f},"
             f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm];"
             f"[vo][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
@@ -3399,7 +3585,7 @@ def render_movie_recap_video(
         fin_prefix = ["ffmpeg", "-y", "-i", stitched_abs, "-i", master_vo_abs]
         if burn_captions:
             fin_prefix.extend(["-vf", f"ass='{ass_name}'"])
-        fin_prefix.extend(["-af", "dynaudnorm=f=150:g=11,volume=1.3", "-map", "0:v:0", "-map", "1:a:0"])
+        fin_prefix.extend(["-af", "acompressor=threshold=-18dB:ratio=2.2:attack=10:release=140:makeup=1.2,volume=1.2", "-map", "0:v:0", "-map", "1:a:0"])
     fin_tail = ["-c:a", "aac", "-b:a", "192k"]
     if mux_dur > 0.5:
         fin_tail.extend(["-t", f"{mux_dur + 0.10:.3f}"])
