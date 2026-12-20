@@ -150,6 +150,21 @@ async def rotate_code(request: Request):
     return {"next_admin_code": manual_rotate_admin_code()}
 
 
+@app.get("/api/admin/moderation")
+async def get_moderation_policy(request: Request):
+    _require_owner(request)
+    from video_editor.moderation import load_moderation_policy
+    return load_moderation_policy()
+
+
+@app.post("/api/admin/moderation")
+async def update_moderation_policy(request: Request):
+    _require_owner(request)
+    from video_editor.moderation import save_moderation_policy
+    body = await request.json()
+    return save_moderation_policy(body if isinstance(body, dict) else {})
+
+
 @app.post("/api/admin/accounts")
 async def create_account(request: Request):
     _require_owner(request)

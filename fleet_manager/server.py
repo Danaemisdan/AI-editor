@@ -2236,6 +2236,7 @@ class BatchGenerateRequest(BaseModel):
     svg_title: Optional[str] = ""
     svg_subtitle: Optional[str] = ""
     svg_audio: Optional[bool] = True
+    svg_research_web: Optional[bool] = True
 
 
 class GenerateScriptRequest(BaseModel):
@@ -2379,6 +2380,7 @@ class QwenSVGRequest(BaseModel):
     subtitle: Optional[str] = ""
     duration: Optional[float] = 3.2
     enable_audio_code: Optional[bool] = True
+    research_web: Optional[bool] = True
 
 
 class QwenSVGExportVideoRequest(BaseModel):
@@ -3412,6 +3414,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "svg_title": req.svg_title or (req.template_overrides or {}).get("svg_title") or "",
                 "svg_subtitle": req.svg_subtitle or (req.template_overrides or {}).get("svg_subtitle") or "",
                 "svg_audio": bool(req.svg_audio if req.svg_audio is not None else True),
+                "svg_research_web": bool(req.svg_research_web if req.svg_research_web is not None else (req.template_overrides or {}).get("svg_research_web", True)),
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3844,17 +3847,21 @@ async def api_qwen_svg_generate(req: QwenSVGRequest):
     if not prompt_clean:
         raise HTTPException(status_code=400, detail="Please enter a visual prompt for Qwen-SVG.")
     harness = QwenSVGHarness(llm_director=llm_director)
-    dur = max(1.5, min(12.0, float(req.duration or 3.2)))
-    res = await asyncio.to_thread(
-        harness.generate_svg,
-        prompt_clean,
-        req.style or "realistic_vector",
-        req.aspect_ratio or "9:16",
-        req.title or "",
-        req.subtitle or "",
-        dur,
-        bool(req.enable_audio_code),
-    )
+    dur = max(1.5, min(14400.0, float(req.duration or 3.2)))
+    try:
+        res = await asyncio.to_thread(
+            harness.generate_svg,
+            prompt_clean,
+            req.style or "realistic_vector",
+            req.aspect_ratio or "9:16",
+            req.title or "",
+            req.subtitle or "",
+            dur,
+            bool(req.enable_audio_code),
+            bool(req.research_web if req.research_web is not None else True),
+        )
+    except ValueError as mod_err:
+        raise HTTPException(status_code=400, detail=str(mod_err))
     svg_name = f"qsvg_{int(time.time() * 1000)}.svg"
     svg_path = os.path.join(TEMP_DIR, svg_name)
     with open(svg_path, "w", encoding="utf-8") as fh:
@@ -3870,6 +3877,8 @@ async def api_qwen_svg_generate(req: QwenSVGRequest):
         "width": res["width"],
         "height": res["height"],
         "blueprint": res["blueprint"],
+        "research_sources": res.get("research_sources") or [],
+        "moderation": res.get("moderation") or {},
     }
 
 
@@ -3885,7 +3894,7 @@ async def api_qwen_svg_export_video(req: QwenSVGExportVideoRequest):
         safe_prefix = f"qsvg_{safe_prefix}"
     out_name = f"{safe_prefix}_{int(time.time() * 1000)}.mp4"
     out_path = os.path.join(TEMP_DIR, out_name)
-    dur = max(1.5, min(12.0, float(req.duration or 3.2)))
+    dur = max(1.5, min(14400.0, float(req.duration or 3.2)))
     fps = max(15, min(30, int(req.fps or 24)))
     ar = req.aspect_ratio or "9:16"
     await asyncio.to_thread(render_svg_to_mp4, svg_code, out_path, dur, fps, ar)

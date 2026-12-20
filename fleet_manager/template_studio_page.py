@@ -577,7 +577,7 @@ def get_template_studio_html() -> str:
             <main class="workspace">
       <!-- LEFT: STUDIO WORKBENCH CONTROLS -->
       <section class="card">
-        <div class="stepper" style="grid-template-columns: repeat(2, 1fr);">
+        <div class="stepper" id="wbStepper" style="grid-template-columns: repeat(2, 1fr);">
           <button class="step-tab active" id="tab2" onclick="goStep(2)">
             <div class="step-num">Step 1</div>
             <div class="step-lbl" id="tab2Lbl">Clips &amp; Studio Config</div>
@@ -1033,12 +1033,12 @@ def get_template_studio_html() -> str:
           <div id="qsvgTemplatePanel" style="display:none;">
             <div style="display:flex; flex-direction:column; gap:14px;">
               <div>
-                <label for="qsvgPrompt" style="display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px;">Visual Concept Prompt (1.5B Spatial Scene-Graph AI)</label>
-                <textarea id="qsvgPrompt" class="input" rows="3" placeholder="e.g., Doraemon eating a golden pancake from his plate on a wooden table"></textarea>
+                <label for="qsvgPrompt" style="display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px;">Visual Prompt (Open-World Research + Live Vector Drawing)</label>
+                <textarea id="qsvgPrompt" class="input" rows="3" placeholder="e.g., Family Guy cartoon eating pancakes on a plate, or cyberpunk Tokyo rain alley"></textarea>
                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
-                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Doraemon eating a pancake from his plate on a table')">Cartoon Breakfast</button>
-                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('High-tension dark thriller title card with red crime spotlight & rain')">Thriller Title</button>
-                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Cute white bunny holding a snack under starry night sky')">Night Bunny</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Family Guy cartoon eating golden pancakes from his plate')">Family Guy Pancakes</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Doraemon eating a pancake from his plate')">Doraemon Pancakes</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('High-tension dark thriller title card with red crime spotlight')">Thriller Title</button>
                   <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Red sports car racing on cyber highway at night')">Highway Chase</button>
                 </div>
               </div>
@@ -1048,36 +1048,64 @@ def get_template_studio_html() -> str:
                 <div class="qsvg-styles" id="qsvgStyleGrid"></div>
               </div>
 
-              <div class="grid-2">
+              <div class="grid-3">
                 <div class="field">
-                  <label for="qsvgTitle">Headline Text (Optional &mdash; leave blank for pure art)</label>
-                  <input id="qsvgTitle" class="input" type="text" placeholder="Only set if you want a title card..." />
+                  <label for="qsvgAspect">Video Aspect Ratio</label>
+                  <select id="qsvgAspect">
+                    <option value="9:16" selected>9:16 Vertical (Reels / Shorts)</option>
+                    <option value="16:9">16:9 Widescreen Cinema</option>
+                    <option value="1:1">1:1 Square Feed</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="qsvgDurVal">Video Timestamp Length (Any Duration)</label>
+                  <div style="display:flex; gap:6px;">
+                    <input id="qsvgDurVal" class="input" type="number" min="2" step="any" value="10" style="width:74px;" />
+                    <select id="qsvgDurUnit" style="flex:1;">
+                      <option value="seconds" selected>Seconds</option>
+                      <option value="minutes">Minutes</option>
+                      <option value="hours">Hours</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="qsvgResearchWeb">Web Reference Research</label>
+                  <select id="qsvgResearchWeb">
+                    <option value="1" selected>Auto-Research Character/Scene</option>
+                    <option value="0">Offline Vector Only</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field">
+                  <label for="qsvgTitle">Headline Text (Optional)</label>
+                  <input id="qsvgTitle" class="input" type="text" placeholder="Leave blank for pure artwork..." />
                 </div>
                 <div class="field">
                   <label for="qsvgSubtitle">Subtitle Note (Optional)</label>
                   <input id="qsvgSubtitle" class="input" type="text" placeholder="Optional caption line..." />
                 </div>
-              </div>
-
-              <div class="grid-2">
                 <div class="field">
-                  <label for="qsvgAudioEnable">Unified CodeAudio (C-DCT Harmonics)</label>
+                  <label for="qsvgAudioEnable">CodeAudio (C-DCT Harmonics)</label>
                   <select id="qsvgAudioEnable">
-                    <option value="1" selected>Embedded &lt;cosine&gt; Spectral Tags</option>
-                    <option value="0">Visual SVG Only</option>
+                    <option value="1" selected>Embedded &lt;cosine&gt; Audio</option>
+                    <option value="0">Visual Only</option>
                   </select>
                 </div>
-                <div style="display:flex; align-items:flex-end;">
-                  <button type="button" class="btn btn-primary" id="btnQsvgGen" onclick="runQwenSvgGenerate()" style="width:100%;">Generate Live SVG Artwork</button>
-                </div>
               </div>
-              <div id="qsvgStatusMsg" style="font-size:12px; color:var(--muted);">Describe any character, food, car, or title card — renders pure XML-validated vector art on the stage.</div>
+
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="button" class="btn" id="btnQsvgGen" onclick="runQwenSvgGenerate()" style="flex:1;">Draw SVG Live</button>
+                <button type="button" class="btn btn-primary" id="btnQsvgRenderMp4" onclick="renderVideo()" style="flex:1.25;">Render SVG Video (MP4)</button>
+              </div>
+              <div id="qsvgStatusMsg" style="font-size:12px; color:var(--muted);">Researches visual references when needed, traces live strokes on stage, and exports to MP4 at your exact timestamp length.</div>
             </div>
           </div>
 
           <div id="step2ValidationHint" style="display:none; margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); color:#fca5a5; font-size:12px;"></div>
 
-          <div class="pane-footer">
+          <div class="pane-footer" id="pane2Footer">
             <button class="btn" onclick="goStep(1)">&larr; Back</button>
             <button class="btn btn-primary" id="btnNextStep2" onclick="goStep(3)">Next: Captions &amp; Preview &rarr;</button>
           </div>
@@ -1211,18 +1239,23 @@ def get_template_studio_html() -> str:
         </div>
 
         <div id="qsvgLiveStageWrap" style="display:none; flex-direction:column; gap:11px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
             <div>
               <strong style="font-size:15px;">Live Vector Stage</strong>
               <div id="qsvgMetaPill" style="font-size:11px; color:var(--dim); font-family:var(--font-mono);">9:16 &bull; ready</div>
             </div>
-            <button type="button" class="btn btn-sm" onclick="runQwenSvgGenerate()">Regenerate</button>
-          </div>
-          <div class="qsvg-stage" id="qsvgPreviewStage">
-            <div style="text-align:center; color:var(--dim); font-size:12.5px; max-width:250px;">
-              Type your visual concept on the left &amp; click <strong>Generate Live SVG Artwork</strong>.
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-sm" id="btnQsvgReplay" onclick="replayQsvgLiveDraw()" disabled>Replay Live Draw</button>
+              <button type="button" class="btn btn-sm" onclick="runQwenSvgGenerate()">Regenerate</button>
             </div>
           </div>
+          <div id="qsvgLiveProgress" style="display:none; font-size:11.5px; color:#fbbf24; font-family:var(--font-mono); padding:7px 10px; border-radius:8px; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.28);"></div>
+          <div class="qsvg-stage" id="qsvgPreviewStage">
+            <div style="text-align:center; color:var(--dim); font-size:12.5px; max-width:250px;">
+              Describe your scene on the left &amp; click <strong>Draw SVG Live</strong> to watch vector paths sketch live.
+            </div>
+          </div>
+          <div id="qsvgSourcesBar" style="display:none; font-size:11px; color:var(--muted); font-family:var(--font-mono);"></div>
           <div style="display:flex; gap:7px; flex-wrap:wrap;">
             <button type="button" class="btn btn-sm" id="btnQsvgPlayAudio" onclick="playQsvgAudioChime()" disabled>Preview CodeAudio</button>
             <button type="button" class="btn btn-sm" id="btnQsvgDownload" onclick="downloadCurrentSvg()" disabled>Download .SVG</button>
@@ -2629,11 +2662,14 @@ def get_template_studio_html() -> str:
       }
       document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
       document.getElementById('reviewOptionsPanel').style.display = (!isRecap && !isQwenSvg) ? 'block' : 'none';
+      if (document.getElementById('wbStepper')) {
+        document.getElementById('wbStepper').style.display = isQwenSvg ? 'none' : 'grid';
+      }
+      if (document.getElementById('pane2Footer')) {
+        document.getElementById('pane2Footer').style.display = isQwenSvg ? 'none' : 'flex';
+      }
       if (document.getElementById('commonMovieMetaRow')) {
         document.getElementById('commonMovieMetaRow').style.display = isQwenSvg ? 'none' : 'grid';
-      }
-      if (document.getElementById('btnNextStep2')) {
-        document.getElementById('btnNextStep2').innerHTML = isQwenSvg ? 'Next: Ratio &amp; Render MP4 &rarr;' : 'Next: Captions &amp; Preview &rarr;';
       }
       if (document.getElementById('qsvgTemplatePanel')) {
         document.getElementById('qsvgTemplatePanel').style.display = isQwenSvg ? 'block' : 'none';
@@ -2648,7 +2684,7 @@ def get_template_studio_html() -> str:
       if (isQwenSvg) {
         initQwenSvgView();
         document.getElementById('step2Heading').textContent = 'Qwen-SVG AI Studio';
-        document.getElementById('step2Sub').textContent = 'Synthesize animated pure-code SVG artwork via our local 1.5B Spatial Scene-Graph Harness.';
+        document.getElementById('step2Sub').textContent = 'Open-world visual research, live stroke-by-stroke SVG drawing, and video export at any timestamp length.';
         if (document.getElementById('tab2Lbl')) document.getElementById('tab2Lbl').textContent = 'Prompt & Visual Style';
         if (document.getElementById('tab3Lbl')) document.getElementById('tab3Lbl').textContent = 'Ratio & MP4 Render';
       } else {
@@ -2737,6 +2773,13 @@ def get_template_studio_html() -> str:
     });
 
     function _getTargetDurationSeconds() {
+      const t = templates.find(x => x.id === activeTplId);
+      if (t && t.template_type === 'qwen_svg') {
+        const qVal = parseFloat((document.getElementById('qsvgDurVal') || {}).value || '10') || 10;
+        const qUnit = (document.getElementById('qsvgDurUnit') || {}).value || 'seconds';
+        const qMult = qUnit === 'hours' ? 3600 : (qUnit === 'minutes' ? 60 : 1);
+        return Math.max(2, Math.min(14400, Math.round(qVal * qMult)));
+      }
       const rawVal = parseFloat((document.getElementById('cfgDurationVal') || {}).value || '60') || 60;
       const unit = (document.getElementById('cfgDurationUnit') || {}).value || 'seconds';
       const mult = unit === 'hours' ? 3600 : (unit === 'minutes' ? 60 : 1);
@@ -3551,8 +3594,8 @@ def get_template_studio_html() -> str:
       }
       const t = templates.find(x => x.id === activeTplId);
       const isQwenSvg = Boolean(t && t.template_type === 'qwen_svg');
-      if (isQwenSvg) return;
       const isRecap = t && t.template_type === 'movie_recap';
+      const effAspect = isQwenSvg ? ((document.getElementById('qsvgAspect') || {}).value || '9:16') : document.getElementById('cfgAspect').value;
       const trollAnnClip = ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim();
       const trollAnnUrl = ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim();
       const trollMovClip = ((document.getElementById('trollMovieClipSel') || {}).value || '').trim();
@@ -3586,10 +3629,10 @@ def get_template_studio_html() -> str:
           body: JSON.stringify({
             template_id: activeTplId,
             template_overrides: {
-              caption_preset: ((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : document.getElementById('cfgPreset').value,
+              caption_preset: isQwenSvg ? 'none' : (((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : document.getElementById('cfgPreset').value),
               caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
               caption_position: document.getElementById('cfgPos').value,
-              aspect_ratio: document.getElementById('cfgAspect').value,
+              aspect_ratio: effAspect,
               music_track: document.getElementById('cfgAudio').value,
               target_duration: targetDurSec,
               narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
@@ -3618,12 +3661,13 @@ def get_template_studio_html() -> str:
             script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
             lang_mix: (document.getElementById(isRecap ? 'recapLangMix' : 'reviewLangMix') || {}).value || 'natural_mix',
             custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
-            svg_code: (t && t.template_type === 'qwen_svg') ? (qsvgLastSvg || '') : '',
+            svg_code: isQwenSvg ? (qsvgLastSvg || '') : '',
             svg_prompt: (document.getElementById('qsvgPrompt') || {}).value || '',
             svg_style: qsvgActiveStyle || 'realistic_vector',
             svg_title: (document.getElementById('qsvgTitle') || {}).value || '',
             svg_subtitle: (document.getElementById('qsvgSubtitle') || {}).value || '',
             svg_audio: ((document.getElementById('qsvgAudioEnable') || {}).value || '1') === '1',
+            svg_research_web: ((document.getElementById('qsvgResearchWeb') || {}).value || '1') === '1',
             troll_prefs: isRecap ? null : collectTrollPrefs(),
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
@@ -4131,14 +4175,34 @@ def get_template_studio_html() -> str:
       runQwenSvgGenerate();
     }
 
+    function replayQsvgLiveDraw() {
+      const stage = document.getElementById('qsvgPreviewStage');
+      if (!stage || !qsvgLastSvg) return;
+      stage.innerHTML = '';
+      void stage.offsetWidth;
+      stage.innerHTML = qsvgLastSvg;
+    }
+
     async function runQwenSvgGenerate() {
       const promptEl = document.getElementById('qsvgPrompt');
-      const prompt = (promptEl ? promptEl.value : '').trim() || 'Doraemon eating a pancake from his plate on a table';
+      const prompt = (promptEl ? promptEl.value : '').trim() || 'Family Guy cartoon eating golden pancakes from his plate';
       if (promptEl && !promptEl.value.trim()) promptEl.value = prompt;
       const btn = document.getElementById('btnQsvgGen');
       const status = document.getElementById('qsvgStatusMsg');
-      if (btn) { btn.disabled = true; btn.textContent = 'Synthesizing SVG...'; }
-      if (status) status.textContent = 'Running 1.5B Spatial Scene-Graph SVG Harness...';
+      const liveProg = document.getElementById('qsvgLiveProgress');
+      const srcBar = document.getElementById('qsvgSourcesBar');
+      if (btn) { btn.disabled = true; btn.textContent = 'Researching & Drawing...'; }
+      const stages = [
+        '1/3 Decomposing prompt via Qwen2.5-1.5B...',
+        '2/3 Researching character & scene visual references...',
+        '3/3 Vectorizing cel layers & streaming live SVG strokes...'
+      ];
+      let stIdx = 0;
+      if (liveProg) { liveProg.style.display = 'block'; liveProg.textContent = stages[0]; }
+      const stageTimer = setInterval(() => {
+        stIdx = Math.min(stages.length - 1, stIdx + 1);
+        if (liveProg) liveProg.textContent = stages[stIdx];
+      }, 950);
       try {
         const res = await fetch('/api/studio/qwen-svg/generate', {
           method: 'POST',
@@ -4146,34 +4210,45 @@ def get_template_studio_html() -> str:
           body: JSON.stringify({
             prompt,
             style: qsvgActiveStyle,
-            aspect_ratio: document.getElementById('cfgAspect')?.value || '9:16',
+            aspect_ratio: (document.getElementById('qsvgAspect') || {}).value || '9:16',
             title: document.getElementById('qsvgTitle')?.value || '',
             subtitle: document.getElementById('qsvgSubtitle')?.value || '',
             duration: _getTargetDurationSeconds(),
             enable_audio_code: (document.getElementById('qsvgAudioEnable')?.value || '1') === '1',
+            research_web: ((document.getElementById('qsvgResearchWeb') || {}).value || '1') === '1',
           }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'SVG synthesis failed');
         qsvgLastSvg = data.svg || '';
         qsvgLastMeta = data;
-        const stage = document.getElementById('qsvgPreviewStage');
-        if (stage) stage.innerHTML = qsvgLastSvg;
+        replayQsvgLiveDraw();
         const codePre = document.getElementById('qsvgCodePre');
         if (codePre) codePre.textContent = qsvgLastSvg;
         const pill = document.getElementById('qsvgMetaPill');
         if (pill) pill.textContent = `${data.aspect_ratio} · ${data.width}x${data.height} · ${data.style}`;
-        ['btnQsvgPlayAudio', 'btnQsvgDownload', 'btnQsvgCodeToggle'].forEach(id => {
+        ['btnQsvgReplay', 'btnQsvgPlayAudio', 'btnQsvgDownload', 'btnQsvgCodeToggle'].forEach(id => {
           const b = document.getElementById(id);
           if (b) b.disabled = false;
         });
-        if (status) status.textContent = `Synthesized ${data.style_label || data.style} (${qsvgLastSvg.length} bytes SVG). Click "Next: Captions & Export" to render MP4.`;
+        const srcs = data.research_sources || [];
+        if (srcBar) {
+          if (srcs.length) {
+            srcBar.style.display = 'block';
+            srcBar.textContent = 'Researched: ' + srcs.join(' • ');
+          } else {
+            srcBar.style.display = 'none';
+          }
+        }
+        if (status) status.textContent = `Live drawing active (${Math.round(qsvgLastSvg.length / 1024)} KB SVG). Click "Render SVG Video (MP4)" for ${_getTargetDurationSeconds()}s export.`;
         refreshStep2Gate(false);
       } catch (err) {
         if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : err);
-        showToast('Qwen-SVG generation error');
+        showToast('Qwen-SVG error: ' + (err && err.message ? err.message : err));
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = 'Generate Live SVG Artwork'; }
+        clearInterval(stageTimer);
+        if (liveProg) liveProg.style.display = 'none';
+        if (btn) { btn.disabled = false; btn.textContent = 'Draw SVG Live'; }
       }
     }
 
