@@ -16,99 +16,263 @@ def get_template_studio_html() -> str:
   <title>CineCut Studio</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23fafafa'/%3E%3Cpath d='M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpath d='M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z' fill='%2309090b'/%3E%3Cpolygon points='44,28.5 52,32 44,35.5' fill='%2309090b'/%3E%3C/svg%3E" />
   <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #09090b;
-      --surface: #111114;
-      --surface-2: #18181b;
-      --border: #27272a;
-      --border-hi: #3f3f46;
+      --bg: #070709;
+      --surface: #0f0f13;
+      --surface-2: #16161c;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-hi: rgba(255, 255, 255, 0.22);
       --text: #fafafa;
       --muted: #a1a1aa;
       --dim: #71717a;
       --green: #22c55e;
       --red: #ef4444;
+      --amber: #f59e0b;
+      --font-sans: 'Plus Jakarta Sans', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text);
-      line-height: 1.45;
-      background-image: radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-      background-size: 24px 24px;
+      line-height: 1.48;
+      background-image:
+        radial-gradient(620px circle at 12% -10%, rgba(255,255,255,0.05), transparent 60%),
+        radial-gradient(520px circle at 92% 108%, rgba(245,158,11,0.045), transparent 55%),
+        radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+      background-size: auto, auto, 24px 24px;
       -webkit-font-smoothing: antialiased;
+      letter-spacing: -0.008em;
     }
+    h1, h2, h3, .pane-title { letter-spacing: -0.025em; }
+    code, pre, .mono { font-family: var(--font-mono); }
     a { color: inherit; text-decoration: none; }
 
-    /* Monochrome Buttons */
+    /* Minimalist Translucent Controls */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-      padding: 9px 15px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--surface-2); color: var(--text); font-size: 13px; font-weight: 500;
-      cursor: pointer; font-family: inherit; transition: 0.15s border-color, 0.15s background;
+      padding: 8px 14px; border-radius: 9px; border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 12.5px; font-weight: 500;
+      cursor: pointer; font-family: inherit; backdrop-filter: blur(10px);
+      transition: 0.16s border-color, 0.16s background, 0.16s transform;
     }
-    .btn:hover { border-color: var(--border-hi); background: #202024; }
+    .btn:hover { border-color: var(--border-hi); background: rgba(255, 255, 255, 0.08); }
+    .btn:active { transform: translateY(0.5px); }
     .btn-primary {
-      background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600;
+      background: var(--text); color: #09090b; border-color: var(--text); font-weight: 600;
+      box-shadow: 0 4px 16px rgba(255,255,255,0.12);
     }
     .btn-primary:hover { background: #e4e4e7; border-color: #e4e4e7; }
-    .btn-sm { padding: 6px 11px; font-size: 12px; }
+    .btn-sm { padding: 6px 11px; font-size: 11.5px; border-radius: 7px; }
 
-    /* Splash & Lock Screens (Mandatory Access Gate) */
+    /* Frosted Cinema Aperture Splash & Lock Screens */
     .gate-overlay {
-      position: fixed; inset: 0; z-index: 100; background: var(--bg);
-      background-image: radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
-      background-size: 24px 24px;
+      position: fixed; inset: 0; z-index: 100; background: #060608;
+      background-image:
+        radial-gradient(480px circle at 22% 18%, rgba(255,255,255,0.08), transparent 65%),
+        radial-gradient(460px circle at 82% 82%, rgba(245,158,11,0.08), transparent 65%),
+        radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
+      background-size: auto, auto, 24px 24px;
       display: grid; place-items: center; padding: 24px;
     }
     .gate-card {
-      width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 34px 30px; box-shadow: 0 24px 64px rgba(0,0,0,0.75);
+      position: relative;
+      width: 100%; max-width: 430px;
+      background: linear-gradient(160deg, rgba(28, 28, 34, 0.78), rgba(13, 13, 17, 0.90));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 20px; padding: 36px 32px;
+      backdrop-filter: blur(28px) saturate(140%);
+      -webkit-backdrop-filter: blur(28px) saturate(140%);
+      box-shadow: 0 32px 90px rgba(0,0,0,0.82), inset 0 1px 0 rgba(255,255,255,0.16);
     }
-    .mark {
-      width: 30px; height: 30px; border-radius: 7px; background: var(--text); color: var(--bg);
-      display: grid; place-items: center; font-weight: 800; font-size: 13px; letter-spacing: -0.04em;
+    .splash-emblem-wrap {
+      position: relative; width: 72px; height: 72px; margin: 0 auto 20px;
+      display: grid; place-items: center;
     }
-    .mark-lg { width: 46px; height: 46px; font-size: 17px; border-radius: 10px; margin: 0 auto 18px; }
-    .splash-bar { width: 100%; height: 2px; background: var(--border); overflow: hidden; margin-top: 22px; }
-    .splash-fill { width: 42%; height: 100%; background: var(--text); animation: slide 1.1s infinite ease-in-out; }
-    @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+    .splash-ring { position: absolute; inset: 0; animation: spinSlow 14s linear infinite; }
+    .splash-draw { stroke-dasharray: 210; stroke-dashoffset: 210; animation: drawStroke 1.2s cubic-bezier(0.22,1,0.36,1) forwards; }
+    .splash-bar {
+      width: 100%; height: 3px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); overflow: hidden; margin-top: 22px; position: relative;
+    }
+    .splash-fill {
+      width: 44%; height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, transparent, #fafafa, #fbbf24, transparent);
+      animation: slide 1.2s cubic-bezier(0.45,0,0.55,1) infinite;
+    }
+    .splash-pills { display: flex; justify-content: center; gap: 7px; flex-wrap: wrap; margin-top: 16px; }
+    .splash-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+      font-size: 10px; font-weight: 600; font-family: var(--font-mono); color: #d4d4d8;
+      background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.1);
+    }
+    @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(250%); } }
+    @keyframes spinSlow { to { transform: rotate(360deg); } }
+    @keyframes drawStroke { to { stroke-dashoffset: 0; } }
 
-    /* Top Bar */
-    .topbar {
-      height: 58px; padding: 0 24px; border-bottom: 1px solid var(--border);
-      background: rgba(17, 17, 20, 0.92); backdrop-filter: blur(12px);
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; }
-    .nav-right { display: flex; align-items: center; gap: 8px; }
-
-    /* Studio App Layout with Left Sidebar (Hidden until verified) */
+    /* Minimalist Slim Left Sidebar */
     #studioShell { display: none; min-height: 100vh; }
-    .app-layout { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
+    .app-layout { display: grid; grid-template-columns: 216px 1fr; min-height: 100vh; }
     .sidebar {
-      background: var(--surface); border-right: 1px solid var(--border);
-      padding: 20px 14px; display: flex; flex-direction: column; justify-content: space-between;
+      background: rgba(12, 12, 16, 0.84);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-right: 1px solid var(--border);
+      padding: 18px 12px; display: flex; flex-direction: column; justify-content: space-between;
       position: sticky; top: 0; height: 100vh;
     }
-    .side-nav { display: flex; flex-direction: column; gap: 4px; margin-top: 22px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; letter-spacing: -0.025em; padding: 2px 4px; }
+    .side-nav { display: flex; flex-direction: column; gap: 3px; margin-top: 22px; }
     .side-btn {
-      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 10px 12px; border-radius: 8px; border: 1px solid transparent;
-      background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 500;
-      cursor: pointer; text-align: left; font-family: inherit; transition: 0.15s background, 0.15s color, 0.15s border-color;
+      width: 100%; display: flex; align-items: center; gap: 10px;
+      padding: 9px 11px; border-radius: 9px; border: 1px solid transparent;
+      background: transparent; color: var(--muted); font-size: 13px; font-weight: 500;
+      cursor: pointer; text-align: left; font-family: inherit;
+      transition: 0.16s background, 0.16s color, 0.16s border-color;
     }
-    .side-btn:hover { color: var(--text); background: var(--surface-2); }
-    .side-btn.active { color: var(--text); background: var(--surface-2); border-color: var(--border); font-weight: 600; }
-    .side-foot { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
-    .app-main { padding: 24px 28px; min-width: 0; }
-    .view-pane { display: none; max-width: 1260px; margin: 0 auto; }
+    .side-btn svg { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.72; transition: 0.16s opacity; }
+    .side-btn:hover { color: var(--text); background: rgba(255,255,255,0.045); }
+    .side-btn:hover svg { opacity: 0.95; }
+    .side-btn.active {
+      color: var(--text);
+      background: linear-gradient(180deg, rgba(255,255,255,0.09), rgba(255,255,255,0.04));
+      border-color: rgba(255,255,255,0.14);
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+    .side-btn.active svg { opacity: 1; }
+    .side-badge {
+      margin-left: auto; font-size: 9.5px; font-weight: 600; font-family: var(--font-mono);
+      padding: 1px 6px; border-radius: 999px; background: rgba(245,158,11,0.14);
+      border: 1px solid rgba(245,158,11,0.35); color: #fcd34d;
+    }
+    .side-foot { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .app-main { padding: 26px 32px; min-width: 0; }
+    .view-pane { display: none; max-width: 1280px; margin: 0 auto; }
     .view-pane.active { display: block; }
     .workspace {
       display: grid; grid-template-columns: 1.25fr 0.85fr; gap: 22px; align-items: start;
     }
-    .store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; margin-top: 16px; }
+    .store-grid, .folder-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 22px; margin-top: 16px;
+    }
+    .lookbook-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(295px, 1fr));
+      gap: 28px; max-width: 1080px; margin-top: 26px;
+    }
+
+    /* 21st.dev @kedhareswer Overhead Frosted Folder Lookbook */
+    .ff-folder {
+      --mx: 50%; --my: 28%;
+      position: relative;
+      padding-top: 24px;
+      cursor: pointer;
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+      perspective: 960px;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-family: inherit;
+      width: 100%;
+    }
+    .ff-folder:hover { transform: translateY(-6px); }
+    .ff-shell { position: relative; }
+    .ff-back {
+      position: relative;
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(36, 36, 44, 0.85), rgba(18, 18, 22, 0.92));
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      padding: 14px 12px 0;
+      box-shadow: 0 24px 52px rgba(0, 0, 0, 0.56);
+    }
+    .ff-tab {
+      position: absolute; top: -22px; left: 14px; z-index: 1;
+      display: inline-flex; align-items: center; gap: 7px;
+      height: 23px; padding: 0 13px;
+      border-radius: 10px 10px 0 0;
+      background: rgba(38, 38, 46, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.13); border-bottom: none;
+      font-size: 10px; font-weight: 600; font-family: var(--font-mono); letter-spacing: 0.06em;
+      color: #d4d4d8;
+    }
+    .ff-clip {
+      position: absolute; top: -11px; right: 22px; z-index: 6; width: 22px; height: 15px;
+      border: 1.8px solid rgba(228, 228, 231, 0.45); border-bottom: none;
+      border-radius: 9px 9px 0 0; pointer-events: none;
+      box-shadow: 0 -2px 6px rgba(0,0,0,0.4);
+      transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s;
+    }
+    .ff-folder:hover .ff-clip { transform: translateY(-3px); border-color: rgba(255,255,255,0.75); }
+    .ff-pocket {
+      position: relative; height: 92px; margin: 0 6px -44px; z-index: 2; pointer-events: none;
+    }
+    .ff-art {
+      position: absolute; top: 8px; width: 46%; height: 86px;
+      border-radius: 11px;
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+      overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ff-art-l { left: 6%; background: linear-gradient(145deg, #1e293b, #0f172a); transform: rotate(-5deg) translateY(6px); }
+    .ff-art-c { left: 27%; z-index: 2; background: linear-gradient(145deg, #27272a, #18181b); transform: translateY(0px); }
+    .ff-art-r { right: 6%; background: linear-gradient(145deg, #312e81, #1e1b4b); transform: rotate(5deg) translateY(6px); }
+    .ff-folder:hover .ff-art-l { transform: rotate(-10deg) translate(-12px, -16px); }
+    .ff-folder:hover .ff-art-c { transform: translateY(-22px) scale(1.03); }
+    .ff-folder:hover .ff-art-r { transform: rotate(10deg) translate(12px, -16px); }
+    .ff-front {
+      position: relative; z-index: 4;
+      border-radius: 16px;
+      background: linear-gradient(160deg, rgba(255,255,255,0.115) 0%, rgba(24,24,30,0.82) 48%, rgba(11,11,15,0.92) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.17);
+      backdrop-filter: blur(22px) saturate(145%);
+      -webkit-backdrop-filter: blur(22px) saturate(145%);
+      padding: 20px 19px 18px;
+      box-shadow: 0 -6px 20px rgba(0,0,0,0.35), 0 18px 40px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.26);
+      overflow: hidden;
+      transition: border-color 0.2s, box-shadow 0.25s;
+    }
+    .ff-front::before {
+      content: "";
+      position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(300px circle at var(--mx) var(--my), rgba(255,255,255,0.16), transparent 58%);
+      opacity: 0; transition: opacity 0.25s ease;
+    }
+    .ff-folder:hover .ff-front::before { opacity: 1; }
+    .ff-folder:hover .ff-front, .ff-folder.active .ff-front {
+      border-color: rgba(255, 255, 255, 0.36);
+      box-shadow: 0 -8px 24px rgba(0,0,0,0.4), 0 22px 54px rgba(0,0,0,0.68), inset 0 1px 0 rgba(255,255,255,0.32);
+    }
+    .ff-title { font-size: 16px; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }
+    .ff-desc { font-size: 12.5px; color: var(--muted); margin-top: 6px; line-height: 1.48; min-height: 36px; }
+    .ff-meta {
+      margin-top: 14px; padding-top: 11px; border-top: 1px solid rgba(255,255,255,0.09);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 11px; color: #d4d4d8; font-family: var(--font-mono);
+    }
+
+    /* Qwen-SVG Style Pills & Stage */
+    .qsvg-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 9px; }
+    .qsvg-style-card {
+      padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(255,255,255,0.03); text-align: left; color: var(--text);
+      cursor: pointer; font-family: inherit; transition: 0.16s border-color, 0.16s background;
+    }
+    .qsvg-style-card:hover { border-color: var(--border-hi); background: rgba(255,255,255,0.06); }
+    .qsvg-style-card.active { border-color: #fafafa; background: rgba(255,255,255,0.1); }
+    .qsvg-stage {
+      width: 100%; min-height: 390px; max-height: 540px; border-radius: 14px;
+      border: 1px solid var(--border-hi); background: #050507;
+      display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 12px;
+    }
+    .qsvg-stage svg { max-width: 100%; max-height: 500px; border-radius: 10px; box-shadow: 0 18px 48px rgba(0,0,0,0.65); }
     @media (max-width: 980px) {
       .app-layout { grid-template-columns: 1fr; }
       .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
@@ -275,12 +439,23 @@ def get_template_studio_html() -> str:
   </style>
 </head>
 <body>
-  <!-- STAGE 0A: MONOCHROME SPLASH SCREEN -->
+  <!-- STAGE 0A: FROSTED ANIMATED APERTURE SPLASH SCREEN -->
   <div class="gate-overlay" id="splashOverlay">
     <div class="gate-card" style="text-align:center;">
-      <div style="margin:0 auto 18px; display:flex; justify-content:center;"><svg width="46" height="46" viewBox="0 0 64 64" style="border-radius:10px;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg></div>
-      <h1 style="font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:6px;">CineCut Studio</h1>
-      <p style="font-size:13px; color:var(--muted);">Loading CineCut AI workspace...</p>
+      <div class="splash-emblem-wrap">
+        <svg class="splash-ring" width="72" height="72" viewBox="0 0 74 74" fill="none">
+          <circle cx="37" cy="37" r="34" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="4 6"/>
+          <circle class="splash-draw" cx="37" cy="37" r="32" stroke="#fafafa" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <svg width="44" height="44" viewBox="0 0 64 64" style="border-radius:11px; box-shadow:0 8px 24px rgba(0,0,0,0.45);"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg>
+      </div>
+      <h1 style="font-size:22px; font-weight:700; letter-spacing:-0.03em; margin-bottom:6px;">CineCut Studio</h1>
+      <p style="font-size:13px; color:var(--muted);">Initializing Cinema Intelligence &amp; Qwen-SVG Workspace...</p>
+      <div class="splash-pills">
+        <span class="splash-pill">1.5B HARNESS</span>
+        <span class="splash-pill">QWEN-SVG</span>
+        <span class="splash-pill">OFFLINE ENGINE</span>
+      </div>
       <div class="splash-bar"><div class="splash-fill"></div></div>
     </div>
   </div>
@@ -345,18 +520,23 @@ def get_template_studio_html() -> str:
 
           <nav class="side-nav" aria-label="Studio Navigation">
             <button type="button" class="side-btn active" id="navCreate" onclick="goView('create')">
-              <span>Create Video</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span>Templates</span>
             </button>
             <button type="button" class="side-btn" id="navSaved" onclick="goView('saved')">
-              <span>Saved Works</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Projects</span>
             </button>
             <button type="button" class="side-btn" id="navStore" onclick="goView('store')">
-              <span>Template Store</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M3 10h18"/></svg>
+              <span>Store</span>
             </button>
             <button type="button" class="side-btn" id="navAccount" onclick="goView('account')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.8-3.5 5-5 8-5s6.2 1.5 8 5"/></svg>
               <span>Account</span>
             </button>
             <button type="button" class="side-btn" id="navSettings" onclick="goView('settings')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
               <span>Settings</span>
             </button>
           </nav>
@@ -372,49 +552,44 @@ def get_template_studio_html() -> str:
       </aside>
 
       <div class="app-main">
-        <!-- VIEW 1: CREATE VIDEO WORKBENCH -->
+        <!-- VIEW 1: MAIN TEMPLATES LOOKBOOK -> OPENS TEMPLATE WORKBENCH ON CLICK -->
         <div class="view-pane active" id="viewCreate">
-          <main class="workspace">
-      <!-- LEFT: CLEAN TEMPLATE-FIRST 3-STEP WORKBENCH -->
+          <!-- LANDING: 21st.dev FROSTED FOLDER LOOKBOOK -->
+          <div id="templatesLookbookPane">
+            <div style="max-width:1080px;">
+              <h1 style="font-size:28px; font-weight:700; letter-spacing:-0.03em;">Templates</h1>
+              <p style="font-size:13.5px; color:var(--muted); margin-top:4px;">Select a frosted folder below to open its full studio workbench and live preview.</p>
+              <div class="lookbook-grid" id="tplCardsBox"></div>
+            </div>
+          </div>
+
+          <!-- ACTIVE TEMPLATE STUDIO WORKBENCH (SHOWN WHEN USER CLICKS A FOLDER) -->
+          <div id="templateStudioWorkbench" style="display:none;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" onclick="backToTemplatesLookbook()">&larr; All Templates</button>
+                <span class="badge mono" id="wbTemplateBadge">STUDIO</span>
+                <strong id="wbTemplateTitle" style="font-size:15.5px; letter-spacing:-0.02em;">Workflow Studio</strong>
+              </div>
+              <span id="tplExplainText" style="font-size:12px; color:var(--muted); max-width:520px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"></span>
+            </div>
+
+            <main class="workspace">
+      <!-- LEFT: STUDIO WORKBENCH CONTROLS -->
       <section class="card">
-        <div class="stepper">
-          <button class="step-tab active" id="tab1" onclick="goStep(1)">
+        <div class="stepper" style="grid-template-columns: repeat(2, 1fr);">
+          <button class="step-tab active" id="tab2" onclick="goStep(2)">
             <div class="step-num">Step 1</div>
-            <div class="step-lbl">Select Template</div>
-          </button>
-          <button class="step-tab" id="tab2" onclick="goStep(2)">
-            <div class="step-num">Step 2</div>
-            <div class="step-lbl">Clips &amp; Options</div>
+            <div class="step-lbl" id="tab2Lbl">Clips &amp; Studio Config</div>
           </button>
           <button class="step-tab" id="tab3" onclick="goStep(3)">
-            <div class="step-num">Step 3</div>
-            <div class="step-lbl">Captions &amp; Export</div>
+            <div class="step-num">Step 2</div>
+            <div class="step-lbl" id="tab3Lbl">Captions &amp; Export</div>
           </button>
         </div>
 
-        <!-- STEP 1: SELECT TEMPLATE FIRST -->
-        <div class="pane active" id="pane1">
-          <div class="pane-title">Select Your Template</div>
-          <div class="pane-sub">Choose your automation workflow. Step 2 options adapt automatically to your chosen template.</div>
-
-          <div class="tpl-cards" id="tplCardsBox"></div>
-
-          <div class="explain-box">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <strong style="font-size:13px;">How this template works</strong>
-              <span class="badge">Preview — Coming Soon</span>
-            </div>
-            <p id="tplExplainText" style="font-size:13px; color:var(--muted);">Select a template above.</p>
-          </div>
-
-          <div class="pane-footer">
-            <span style="font-size:12px; color:var(--dim);">Step 1 of 3</span>
-            <button class="btn btn-primary" onclick="goStep(2)">Next: Clips &amp; Options &rarr;</button>
-          </div>
-        </div>
-
-        <!-- STEP 2: DYNAMIC CLIPS & TEMPLATE-SPECIFIC OPTIONS -->
-        <div class="pane" id="pane2">
+        <!-- CONFIG PANE (ADAPTS TO SELECTED FOLDER TEMPLATE) -->
+        <div class="pane active" id="pane2">
           <div class="pane-title" id="step2Heading">Configure Clips &amp; Template Inputs</div>
           <div class="pane-sub" id="step2Sub">Upload your clips or provide a link matching this template.</div>
 
@@ -502,7 +677,7 @@ def get_template_studio_html() -> str:
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom:14px;">
+          <div class="grid-3" id="commonMovieMetaRow" style="margin-bottom:14px;">
             <div class="field">
               <label for="movieTitleInput">Movie Name</label>
               <input id="movieTitleInput" class="input" type="text" placeholder="e.g. Hope, Kalki 2898 AD" />
@@ -577,6 +752,7 @@ def get_template_studio_html() -> str:
                 <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
                   <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script(false)">Generate AI Script</button>
                   <button type="button" class="btn btn-sm" id="btnOpenMovieIntel" onclick="openMovieIntelModal()" title="Inspect shots, characters, dual timeline &amp; evidence provenance">Movie Intelligence</button>
+                  <button type="button" class="btn btn-sm" onclick="openQwenSvgFromStep2()" title="Generate animated Qwen-SVG cover or title card for this movie">AI Cover (Qwen-SVG)</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadScript" onclick="downloadGeneratedScript('txt')">Download Script (.txt)</button>
                   <button type="button" class="btn btn-sm" id="btnDownloadSrt" onclick="downloadGeneratedScript('srt')">Download .SRT</button>
                   <button type="button" class="btn btn-sm" id="btnSaveScriptAs" onclick="downloadGeneratedScript('txt', true)" title="Choose exact save folder">Save As...</button>
@@ -854,6 +1030,51 @@ def get_template_studio_html() -> str:
             </div>
           </div>
 
+          <div id="qsvgTemplatePanel" style="display:none;">
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div>
+                <label for="qsvgPrompt" style="display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px;">Visual Concept Prompt (1.5B Spatial Scene-Graph AI)</label>
+                <textarea id="qsvgPrompt" class="input" rows="3" placeholder="e.g., Doraemon eating a golden pancake from his plate on a wooden table"></textarea>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Doraemon eating a pancake from his plate on a table')">Cartoon Breakfast</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('High-tension dark thriller title card with red crime spotlight & rain')">Thriller Title</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Cute white bunny holding a snack under starry night sky')">Night Bunny</button>
+                  <button type="button" class="btn btn-sm" onclick="applyQsvgPreset('Red sports car racing on cyber highway at night')">Highway Chase</button>
+                </div>
+              </div>
+
+              <div>
+                <div style="font-size:12px; font-weight:600; color:var(--muted); margin-bottom:8px;">Visual Aesthetics (6 Styles)</div>
+                <div class="qsvg-styles" id="qsvgStyleGrid"></div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="qsvgTitle">Headline Text (Optional &mdash; leave blank for pure art)</label>
+                  <input id="qsvgTitle" class="input" type="text" placeholder="Only set if you want a title card..." />
+                </div>
+                <div class="field">
+                  <label for="qsvgSubtitle">Subtitle Note (Optional)</label>
+                  <input id="qsvgSubtitle" class="input" type="text" placeholder="Optional caption line..." />
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="qsvgAudioEnable">Unified CodeAudio (C-DCT Harmonics)</label>
+                  <select id="qsvgAudioEnable">
+                    <option value="1" selected>Embedded &lt;cosine&gt; Spectral Tags</option>
+                    <option value="0">Visual SVG Only</option>
+                  </select>
+                </div>
+                <div style="display:flex; align-items:flex-end;">
+                  <button type="button" class="btn btn-primary" id="btnQsvgGen" onclick="runQwenSvgGenerate()" style="width:100%;">Generate Live SVG Artwork</button>
+                </div>
+              </div>
+              <div id="qsvgStatusMsg" style="font-size:12px; color:var(--muted);">Describe any character, food, car, or title card — renders pure XML-validated vector art on the stage.</div>
+            </div>
+          </div>
+
           <div id="step2ValidationHint" style="display:none; margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); color:#fca5a5; font-size:12px;"></div>
 
           <div class="pane-footer">
@@ -968,22 +1189,47 @@ def get_template_studio_html() -> str:
         </div>
       </section>
 
-      <!-- RIGHT: LIVE VIDEO & CAPTION PREVIEW + EXPORTS -->
+      <!-- RIGHT: LIVE VIDEO / VECTOR PREVIEW + EXPORTS -->
       <aside class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <div>
-            <strong style="font-size:15px;">Video &amp; Caption Preview</strong>
-            <div id="previewStatusSub" style="font-size:12px; color:var(--muted);">Instant live caption preview</div>
+        <div id="videoStageSection">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <strong style="font-size:15px;">Video &amp; Caption Preview</strong>
+              <div id="previewStatusSub" style="font-size:12px; color:var(--muted);">Instant live caption preview</div>
+            </div>
+            <button class="btn btn-sm" onclick="refreshPreviewFrame(false)">Refresh Frame</button>
           </div>
-          <button class="btn btn-sm" onclick="refreshPreviewFrame(false)">Refresh Frame</button>
+
+          <div class="stage-box" id="stageBox">
+            <div class="preview-canvas ratio-9-16" id="previewCanvas">
+              <img id="previewBgImg" alt="Video Frame" />
+              <div class="live-cap-layer" id="liveCapLayer">
+                <span class="live-cap-pill" id="liveCapText">Loading...</span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="stage-box" id="stageBox">
-          <div class="preview-canvas ratio-9-16" id="previewCanvas">
-            <img id="previewBgImg" alt="Video Frame" />
-            <div class="live-cap-layer" id="liveCapLayer">
-              <span class="live-cap-pill" id="liveCapText">Loading...</span>
+        <div id="qsvgLiveStageWrap" style="display:none; flex-direction:column; gap:11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <strong style="font-size:15px;">Live Vector Stage</strong>
+              <div id="qsvgMetaPill" style="font-size:11px; color:var(--dim); font-family:var(--font-mono);">9:16 &bull; ready</div>
             </div>
+            <button type="button" class="btn btn-sm" onclick="runQwenSvgGenerate()">Regenerate</button>
+          </div>
+          <div class="qsvg-stage" id="qsvgPreviewStage">
+            <div style="text-align:center; color:var(--dim); font-size:12.5px; max-width:250px;">
+              Type your visual concept on the left &amp; click <strong>Generate Live SVG Artwork</strong>.
+            </div>
+          </div>
+          <div style="display:flex; gap:7px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="btnQsvgPlayAudio" onclick="playQsvgAudioChime()" disabled>Preview CodeAudio</button>
+            <button type="button" class="btn btn-sm" id="btnQsvgDownload" onclick="downloadCurrentSvg()" disabled>Download .SVG</button>
+            <button type="button" class="btn btn-sm" id="btnQsvgCodeToggle" onclick="toggleQsvgCode()" disabled>Inspect Code</button>
+          </div>
+          <div id="qsvgCodeWrap" style="display:none;">
+            <pre id="qsvgCodePre" style="max-height:220px; overflow:auto; font-size:11px; line-height:1.45; padding:10px; border-radius:9px; border:1px solid var(--border); background:#050507; color:#d4d4d8; white-space:pre-wrap; word-break:break-word;"></pre>
           </div>
         </div>
 
@@ -1001,15 +1247,16 @@ def get_template_studio_html() -> str:
 
         <div id="outputsBox"></div>
       </aside>
-          </main>
+            </main>
+          </div>
         </div>
 
-        <!-- VIEW 1B: SAVED WORKS & EXPORT FOLDER -->
+        <!-- VIEW 1B: PROJECTS & EXPORT FOLDER LOOKBOOK -->
         <div class="view-pane" id="viewSaved">
           <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:18px;">
             <div>
-              <h2 style="font-size:21px; font-weight:600; letter-spacing:-0.02em;">Saved Works</h2>
-              <p style="font-size:13px; color:var(--muted); margin-top:2px;">Every rendered video is automatically saved to your local folder below.</p>
+              <h2 style="font-size:22px; font-weight:700; letter-spacing:-0.025em;">Projects Library</h2>
+              <p style="font-size:13px; color:var(--muted); margin-top:3px;">Frosted folder archive of your rendered videos, synced automatically with your local save directory.</p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="btn btn-sm" onclick="changeExportFolder()">Change Save Folder</button>
@@ -1018,12 +1265,12 @@ def get_template_studio_html() -> str:
           </div>
           <div class="card" style="padding:14px 18px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
             <div>
-              <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:var(--dim);">Current Save Location</div>
-              <div id="savedFolderBanner" style="font-size:13px; font-family:monospace; color:var(--green); margin-top:4px; word-break:break-all;">Loading folder path...</div>
+              <div style="font-size:10.5px; text-transform:uppercase; letter-spacing:0.07em; color:var(--dim); font-family:var(--font-mono);">Active Save Directory</div>
+              <div id="savedFolderBanner" style="font-size:12.5px; font-family:var(--font-mono); color:var(--green); margin-top:4px; word-break:break-all;">Loading folder path...</div>
             </div>
             <button type="button" class="btn btn-sm" onclick="loadSavedWorks()">Refresh</button>
           </div>
-          <div id="savedWorksGrid" class="store-grid"></div>
+          <div id="savedWorksGrid" class="folder-grid"></div>
         </div>
 
         <!-- VIEW 2: IN-APP TEMPLATE STORE -->
@@ -1052,7 +1299,7 @@ def get_template_studio_html() -> str:
             </div>
           </div>
 
-          <div class="store-grid" id="inAppStoreGrid"></div>
+          <div class="folder-grid" id="inAppStoreGrid"></div>
         </div>
 
         <!-- VIEW 3: ACCOUNT -->
@@ -1330,6 +1577,13 @@ def get_template_studio_html() -> str:
       const links = _parseInputLinks();
       const movieNm = ((document.getElementById('movieTitleInput') || {}).value || '').trim();
       const t = templates.find(x => x.id === activeTplId);
+      if (t && t.template_type === 'qwen_svg') {
+        const qp = ((document.getElementById('qsvgPrompt') || {}).value || '').trim();
+        if (!qp && !qsvgLastSvg) {
+          return 'Enter a visual prompt or generate your SVG artwork first.';
+        }
+        return '';
+      }
       const isRecap = Boolean(t && t.template_type === 'movie_recap');
 
       if (isRecap) {
@@ -1380,7 +1634,9 @@ def get_template_studio_html() -> str:
         renderBtn.style.opacity = err ? '0.45' : '1';
       }
       if (hintEl) {
-        if (err && (showWarning || selectedClips.size > 0 || _parseInputLinks().length > 0 || ((document.getElementById('movieTitleInput') || {}).value || '').trim())) {
+        const t = templates.find(x => x.id === activeTplId);
+        const isSvg = Boolean(t && t.template_type === 'qwen_svg');
+        if (err && !isSvg && (showWarning || selectedClips.size > 0 || _parseInputLinks().length > 0 || ((document.getElementById('movieTitleInput') || {}).value || '').trim())) {
           hintEl.style.display = 'block';
           hintEl.textContent = err;
         } else {
@@ -1391,18 +1647,26 @@ def get_template_studio_html() -> str:
     }
 
     function goStep(n) {
+      if (n === 1) {
+        backToTemplatesLookbook();
+        return;
+      }
       if (n === 3 && !refreshStep2Gate(true)) {
         const msg = getStep2ValidationError();
         if (msg) showToast(msg);
-        [1, 2, 3].forEach(i => {
-          document.getElementById('tab' + i).classList.toggle('active', i === 2);
-          document.getElementById('pane' + i).classList.toggle('active', i === 2);
+        [2, 3].forEach(i => {
+          const tb = document.getElementById('tab' + i);
+          const pn = document.getElementById('pane' + i);
+          if (tb) tb.classList.toggle('active', i === 2);
+          if (pn) pn.classList.toggle('active', i === 2);
         });
         return;
       }
-      [1, 2, 3].forEach(i => {
-        document.getElementById('tab' + i).classList.toggle('active', i === n);
-        document.getElementById('pane' + i).classList.toggle('active', i === n);
+      [2, 3].forEach(i => {
+        const tb = document.getElementById('tab' + i);
+        const pn = document.getElementById('pane' + i);
+        if (tb) tb.classList.toggle('active', i === n);
+        if (pn) pn.classList.toggle('active', i === n);
       });
       renderInstantCaptionOverlay();
       refreshStep2Gate(false);
@@ -1630,9 +1894,12 @@ def get_template_studio_html() -> str:
       const map = { create: 'viewCreate', saved: 'viewSaved', store: 'viewStore', account: 'viewAccount', settings: 'viewSettings' };
       const navMap = { create: 'navCreate', saved: 'navSaved', store: 'navStore', account: 'navAccount', settings: 'navSettings' };
       Object.entries(map).forEach(([k, id]) => {
-        document.getElementById(id).classList.toggle('active', k === view);
-        document.getElementById(navMap[k]).classList.toggle('active', k === view);
+        const vp = document.getElementById(id);
+        const nb = document.getElementById(navMap[k]);
+        if (vp) vp.classList.toggle('active', k === view);
+        if (nb) nb.classList.toggle('active', k === view);
       });
+      if (view === 'create') backToTemplatesLookbook();
       if (view === 'saved') loadSavedWorks();
       if (view === 'store' && !storeCatalog.length) loadStoreCatalog();
       if (view === 'account') renderAccountPanel();
@@ -1695,31 +1962,68 @@ def get_template_studio_html() -> str:
       } catch (_) {}
     }
 
+    function _ffPocketArtwork(kind) {
+      if (kind === 'qwen_svg') {
+        return `
+          <div class="ff-pocket">
+            <div class="ff-art ff-art-l"><svg width="56" height="56" viewBox="0 0 64 64"><circle cx="32" cy="30" r="18" fill="#f59e0b" opacity="0.85"/><path d="M10 48 Q32 24 54 48" stroke="#fafafa" stroke-width="2.5" fill="none"/></svg></div>
+            <div class="ff-art ff-art-c"><svg width="58" height="58" viewBox="0 0 64 64"><rect x="14" y="14" width="36" height="36" rx="10" fill="none" stroke="#fbbf24" stroke-width="2.5"/><circle cx="32" cy="32" r="9" fill="#fafafa" opacity="0.9"/></svg></div>
+            <div class="ff-art ff-art-r"><svg width="56" height="56" viewBox="0 0 64 64"><polygon points="32,12 52,48 12,48" fill="none" stroke="#38bdf8" stroke-width="2.5"/></svg></div>
+          </div>`;
+      }
+      if (kind === 'movie_review') {
+        return `
+          <div class="ff-pocket">
+            <div class="ff-art ff-art-l"><svg width="56" height="56" viewBox="0 0 64 64"><rect x="12" y="16" width="40" height="30" rx="6" fill="none" stroke="#f87171" stroke-width="2.5"/><polygon points="28,25 40,31 28,37" fill="#f87171"/></svg></div>
+            <div class="ff-art ff-art-c"><svg width="58" height="58" viewBox="0 0 64 64"><circle cx="32" cy="24" r="9" fill="#fafafa" opacity="0.85"/><path d="M16 50 C18 36 46 36 48 50" fill="#fafafa" opacity="0.45"/></svg></div>
+            <div class="ff-art ff-art-r"><svg width="56" height="56" viewBox="0 0 64 64"><path d="M14 36 L24 22 L34 38 L44 18 L52 34" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"/></svg></div>
+          </div>`;
+      }
+      return `
+        <div class="ff-pocket">
+          <div class="ff-art ff-art-l"><svg width="56" height="56" viewBox="0 0 64 64"><rect x="12" y="14" width="40" height="36" rx="5" fill="none" stroke="#94a3b8" stroke-width="2"/><line x1="20" y1="14" x2="20" y2="50" stroke="#94a3b8" stroke-width="2"/><line x1="44" y1="14" x2="44" y2="50" stroke="#94a3b8" stroke-width="2"/></svg></div>
+          <div class="ff-art ff-art-c"><svg width="58" height="58" viewBox="0 0 64 64"><circle cx="32" cy="30" r="15" fill="#fbbf24" opacity="0.82"/><polygon points="28,23 40,30 28,37" fill="#09090b"/></svg></div>
+          <div class="ff-art ff-art-r"><svg width="56" height="56" viewBox="0 0 64 64"><path d="M12 36 Q20 18 28 36 T44 36 T54 36" fill="none" stroke="#a78bfa" stroke-width="2.5" stroke-linecap="round"/></svg></div>
+        </div>`;
+    }
+
     function renderStoreCatalog() {
       const grid = document.getElementById('inAppStoreGrid');
       if (!grid) return;
       const q = (document.getElementById('storeSearch').value || '').trim().toLowerCase();
       const unlockedIds = new Set(templates.map(t => t.id));
       const items = storeCatalog.filter(p => !q || (p.name + ' ' + p.tagline).toLowerCase().includes(q));
-      grid.innerHTML = items.map(p => {
+      grid.innerHTML = items.map((p, idx) => {
         const owned = (p.template_ids || []).every(id => unlockedIds.has(id));
+        const cnt = (p.template_ids || []).length || 1;
+        const artKind = (p.template_ids || []).includes('tpl_qwen_svg_studio') ? 'qwen_svg' : ((p.template_ids || []).includes('tpl_movie_review_troll') ? 'movie_review' : 'movie_recap');
         return `
-          <div class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:14px;">
-            <div>
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <span class="badge">${p.badge}</span>
-                ${owned ? '<span class="badge" style="color:var(--green); border-color:var(--green);">Unlocked</span>' : ''}
+          <div class="ff-folder ${owned ? 'active' : ''}" onmousemove="ffTilt(event, this)" onmouseleave="ffReset(this)">
+            <div class="ff-shell">
+              <div class="ff-tab">${p.badge || 'PACK'} &bull; 0${idx + 1}</div>
+              <div class="ff-clip"></div>
+              <div class="ff-back">
+                ${_ffPocketArtwork(artKind)}
+                <div class="ff-front" style="display:flex; flex-direction:column; justify-content:space-between; min-height:175px;">
+                  <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                      <div class="ff-title" style="font-size:15px;">${p.name}</div>
+                      ${owned ? '<span class="badge" style="color:var(--green); border-color:rgba(34,197,94,0.45);">Unlocked</span>' : ''}
+                    </div>
+                    <div class="ff-desc">${p.tagline}</div>
+                  </div>
+                  <div style="margin-top:12px;">
+                    <div class="ff-meta" style="margin-top:0; margin-bottom:10px;">
+                      <span>PRICE: N/A</span>
+                      <span>${cnt} WORKFLOW${cnt > 1 ? 'S' : ''}</span>
+                    </div>
+                    ${owned
+                      ? `<button type="button" class="btn btn-primary btn-sm" style="width:100%;" onclick="event.stopPropagation(); goView('create')">Open in Templates</button>`
+                      : `<button type="button" class="btn btn-sm" style="width:100%;" onclick="event.stopPropagation(); buyTemplateInApp('${p.id}')">Enter License Key</button>`
+                    }
+                  </div>
+                </div>
               </div>
-              <h3 style="font-size:16px; font-weight:600; margin-bottom:5px;">${p.name}</h3>
-              <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">${p.tagline}</p>
-              <div style="font-size:20px; font-weight:700;">N/A</div>
-              <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Pricing not set yet</div>
-            </div>
-            <div style="display:flex; gap:8px;">
-              ${owned
-                ? `<button type="button" class="btn" style="width:100%;" onclick="goView('create')">Use in Studio</button>`
-                : `<button type="button" class="btn" style="width:100%;" onclick="buyTemplateInApp('${p.id}')">Pricing N/A &mdash; Enter License Key</button>`
-              }
             </div>
           </div>
         `;
@@ -1787,21 +2091,29 @@ def get_template_studio_html() -> str:
           return;
         }
         grid.innerHTML = works.map((w, idx) => `
-          <div class="card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
-            <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
-              <strong style="font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${w.title || w.filename}</strong>
-              <span class="badge">${w.duration || 0}s &bull; ${w.size_mb || 0} MB</span>
+          <div class="ff-folder" onmousemove="ffTilt(event, this)" onmouseleave="ffReset(this)">
+            <div class="ff-shell">
+              <div class="ff-tab">${(w.template_name || 'PROJECT').slice(0, 14).toUpperCase()} &bull; ${w.duration || 0}s</div>
+              <div class="ff-clip"></div>
+              <div class="ff-back">
+                ${_ffPocketArtwork((w.template_name || '').toLowerCase().includes('svg') ? 'qwen_svg' : 'movie_recap')}
+                <div class="ff-front" style="display:flex; flex-direction:column; gap:10px;">
+                  <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                    <strong class="ff-title" style="font-size:14.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${w.title || w.filename}</strong>
+                    <span class="badge mono">${w.duration || 0}s &bull; ${w.size_mb || 0} MB</span>
+                  </div>
+                  <video controls preload="metadata" src="${w.video_url}" onclick="event.stopPropagation()" style="width:100%; max-height:195px; border-radius:9px; background:#000; border:1px solid rgba(255,255,255,0.08);"></video>
+                  <div style="font-size:10.5px; color:var(--green); background:rgba(0,0,0,0.45); border:1px solid var(--border); padding:6px 8px; border-radius:7px; word-break:break-all; font-family:var(--font-mono);">
+                    Saved at: ${w.saved_path}
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" onclick="event.stopPropagation(); saveWorkByIdx(${idx}, true)">Save Copy As...</button>
+                    <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); openWorkByIdx(${idx})">Open Folder</button>
+                  </div>
+                  <div id="savedMsg_${idx}" style="font-size:11.5px; color:var(--green);"></div>
+                </div>
+              </div>
             </div>
-            <div style="font-size:11.5px; color:var(--dim);">${w.template_name || 'Studio Render'}</div>
-            <video controls preload="metadata" src="${w.video_url}" style="width:100%; max-height:220px; border-radius:7px; background:#000;"></video>
-            <div style="font-size:11px; color:var(--green); background:var(--bg); border:1px solid var(--border); padding:6px 8px; border-radius:6px; word-break:break-all; font-family:monospace;">
-              Saved at: ${w.saved_path}
-            </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="saveWorkByIdx(${idx}, true)">Save Copy As...</button>
-              <button type="button" class="btn btn-sm" onclick="openWorkByIdx(${idx})">Open Folder</button>
-            </div>
-            <div id="savedMsg_${idx}" style="font-size:11.5px; color:var(--green);"></div>
           </div>
         `).join('');
       } catch (_) {}
@@ -2238,17 +2550,55 @@ def get_template_studio_html() -> str:
       renderStoreCatalog();
     }
 
+    function openTemplateStudio(tid) {
+      selectTpl(tid);
+      const lb = document.getElementById('templatesLookbookPane');
+      const wb = document.getElementById('templateStudioWorkbench');
+      if (lb) lb.style.display = 'none';
+      if (wb) wb.style.display = 'block';
+      goStep(2);
+      const t = templates.find(x => x.id === tid);
+      if (t && t.template_type === 'qwen_svg') {
+        initQwenSvgView();
+      } else {
+        scheduleAutoPreview(true);
+      }
+    }
+
+    function backToTemplatesLookbook() {
+      const lb = document.getElementById('templatesLookbookPane');
+      const wb = document.getElementById('templateStudioWorkbench');
+      if (wb) wb.style.display = 'none';
+      if (lb) lb.style.display = 'block';
+    }
+
     function renderTemplates() {
       const box = document.getElementById('tplCardsBox');
-      box.innerHTML = templates.map(t => `
-        <button type="button" class="tpl-item ${t.id === activeTplId ? 'active' : ''}" onclick="selectTpl('${t.id}')">
-          <div class="tpl-head">
-            <span class="tpl-name">${t.name}</span>
-            <span class="badge">${t.template_type === 'movie_recap' ? 'Movie Recap' : 'Movie Review + Trolls'}</span>
-          </div>
-          <div style="font-size:12.5px; color:var(--muted);">${t.description || ''}</div>
-        </button>
-      `).join('');
+      box.innerHTML = templates.map((t, idx) => {
+        const ttype = t.template_type || 'movie_recap';
+        const badgeTxt = ttype === 'qwen_svg' ? 'QWEN-SVG 1.5B' : (ttype === 'movie_recap' ? 'MOVIE RECAP' : 'MOVIE REVIEW');
+        const tabLabel = ttype === 'qwen_svg' ? `0${idx + 1} · SVG AI` : (ttype === 'movie_recap' ? `0${idx + 1} · RECAP` : `0${idx + 1} · TROLLS`);
+        const activeCls = t.id === activeTplId ? 'active' : '';
+        return `
+          <button type="button" class="ff-folder ${activeCls}" onclick="openTemplateStudio('${t.id}')" onmousemove="ffTilt(event, this)" onmouseleave="ffReset(this)">
+            <div class="ff-shell">
+              <div class="ff-tab">${tabLabel}</div>
+              <div class="ff-clip"></div>
+              <div class="ff-back">
+                ${_ffPocketArtwork(ttype)}
+                <div class="ff-front">
+                  <div class="ff-title">${t.name}</div>
+                  <div class="ff-desc">${t.description || ''}</div>
+                  <div class="ff-meta">
+                    <span>${badgeTxt}</span>
+                    <span>Open Studio &rarr;</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
       applySelectedTemplateUI();
     }
 
@@ -2261,28 +2611,60 @@ def get_template_studio_html() -> str:
     function applySelectedTemplateUI() {
       const t = templates.find(x => x.id === activeTplId);
       if (!t) return;
-      const isRecap = (t.template_type === 'movie_recap');
+      const ttype = t.template_type || 'movie_recap';
+      const isRecap = (ttype === 'movie_recap');
+      const isQwenSvg = (ttype === 'qwen_svg');
+      const wbTitle = document.getElementById('wbTemplateTitle');
+      const wbBadge = document.getElementById('wbTemplateBadge');
+      if (wbTitle) wbTitle.textContent = t.name;
+      if (wbBadge) wbBadge.textContent = isQwenSvg ? 'QWEN-SVG 1.5B' : (isRecap ? 'RECAP ENGINE' : 'TROLL STUDIO');
       document.getElementById('tplExplainText').textContent = t.explanation || t.description || '';
 
-      // Dynamically transform Step 2 based on template type!
+      // Dynamically transform Step 2 & Right Preview Panel based on active template!
       if (document.getElementById('recapSourceWrap')) {
         document.getElementById('recapSourceWrap').style.display = isRecap ? 'block' : 'none';
       }
       if (document.getElementById('trollDualDeck')) {
-        document.getElementById('trollDualDeck').style.display = isRecap ? 'none' : 'grid';
+        document.getElementById('trollDualDeck').style.display = (!isRecap && !isQwenSvg) ? 'grid' : 'none';
       }
       document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
-      document.getElementById('reviewOptionsPanel').style.display = isRecap ? 'none' : 'block';
-      toggleRecapAnnouncerBox();
-      document.getElementById('step2Heading').textContent = isRecap
-        ? 'Movie Source & Recap Engine Options'
-        : 'Two-Clip Troll Studio (Announcer + Movie Clip)';
-      document.getElementById('step2Sub').textContent = isRecap
-        ? 'Movie Recap does not require an announcer clip — pick AI Narrator or supply your own voiceover.'
-        : 'Upload or link Clip 1 (Announcer/Facecam) + Clip 2 (Movie/Trailer) with keyword & timestamp meme drops.';
-      if (!isRecap) {
-        onReviewNarratorChanged();
-        refreshTrollVaultShelf();
+      document.getElementById('reviewOptionsPanel').style.display = (!isRecap && !isQwenSvg) ? 'block' : 'none';
+      if (document.getElementById('commonMovieMetaRow')) {
+        document.getElementById('commonMovieMetaRow').style.display = isQwenSvg ? 'none' : 'grid';
+      }
+      if (document.getElementById('btnNextStep2')) {
+        document.getElementById('btnNextStep2').innerHTML = isQwenSvg ? 'Next: Ratio &amp; Render MP4 &rarr;' : 'Next: Captions &amp; Preview &rarr;';
+      }
+      if (document.getElementById('qsvgTemplatePanel')) {
+        document.getElementById('qsvgTemplatePanel').style.display = isQwenSvg ? 'block' : 'none';
+      }
+      if (document.getElementById('videoStageSection')) {
+        document.getElementById('videoStageSection').style.display = isQwenSvg ? 'none' : 'block';
+      }
+      if (document.getElementById('qsvgLiveStageWrap')) {
+        document.getElementById('qsvgLiveStageWrap').style.display = isQwenSvg ? 'flex' : 'none';
+      }
+
+      if (isQwenSvg) {
+        initQwenSvgView();
+        document.getElementById('step2Heading').textContent = 'Qwen-SVG AI Studio';
+        document.getElementById('step2Sub').textContent = 'Synthesize animated pure-code SVG artwork via our local 1.5B Spatial Scene-Graph Harness.';
+        if (document.getElementById('tab2Lbl')) document.getElementById('tab2Lbl').textContent = 'Prompt & Visual Style';
+        if (document.getElementById('tab3Lbl')) document.getElementById('tab3Lbl').textContent = 'Ratio & MP4 Render';
+      } else {
+        if (document.getElementById('tab2Lbl')) document.getElementById('tab2Lbl').textContent = 'Clips & Studio Config';
+        if (document.getElementById('tab3Lbl')) document.getElementById('tab3Lbl').textContent = 'Captions & Export';
+        toggleRecapAnnouncerBox();
+        document.getElementById('step2Heading').textContent = isRecap
+          ? 'Movie Source & Recap Engine Options'
+          : 'Two-Clip Troll Studio (Announcer + Movie Clip)';
+        document.getElementById('step2Sub').textContent = isRecap
+          ? 'Movie Recap does not require an announcer clip — pick AI Narrator or supply your own voiceover.'
+          : 'Upload or link Clip 1 (Announcer/Facecam) + Clip 2 (Movie/Trailer) with keyword & timestamp meme drops.';
+        if (!isRecap) {
+          onReviewNarratorChanged();
+          refreshTrollVaultShelf();
+        }
       }
 
       // Sync Step 3 defaults from selected template
@@ -3113,6 +3495,8 @@ def get_template_studio_html() -> str:
       renderInstantCaptionOverlay();
       const reqSeq = ++previewReqSeq;
       const t = templates.find(x => x.id === activeTplId);
+      const isQwenSvg = Boolean(t && t.template_type === 'qwen_svg');
+      if (isQwenSvg) return;
       const isRecap = t && t.template_type === 'movie_recap';
       const fgClip = isRecap
         ? (Array.from(selectedClips)[0] || '')
@@ -3166,6 +3550,8 @@ def get_template_studio_html() -> str:
         return;
       }
       const t = templates.find(x => x.id === activeTplId);
+      const isQwenSvg = Boolean(t && t.template_type === 'qwen_svg');
+      if (isQwenSvg) return;
       const isRecap = t && t.template_type === 'movie_recap';
       const trollAnnClip = ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim();
       const trollAnnUrl = ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim();
@@ -3232,6 +3618,12 @@ def get_template_studio_html() -> str:
             script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',
             lang_mix: (document.getElementById(isRecap ? 'recapLangMix' : 'reviewLangMix') || {}).value || 'natural_mix',
             custom_beats: (isRecap && generatedScriptData && Array.isArray(generatedScriptData.beats)) ? generatedScriptData.beats : null,
+            svg_code: (t && t.template_type === 'qwen_svg') ? (qsvgLastSvg || '') : '',
+            svg_prompt: (document.getElementById('qsvgPrompt') || {}).value || '',
+            svg_style: qsvgActiveStyle || 'realistic_vector',
+            svg_title: (document.getElementById('qsvgTitle') || {}).value || '',
+            svg_subtitle: (document.getElementById('qsvgSubtitle') || {}).value || '',
+            svg_audio: ((document.getElementById('qsvgAudioEnable') || {}).value || '1') === '1',
             troll_prefs: isRecap ? null : collectTrollPrefs(),
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
@@ -3654,6 +4046,229 @@ def get_template_studio_html() -> str:
                <div style="font-size:11px;color:#d1d5db;margin-top:4px;">${matchShot.visual_description}</div>`
             : '<div style="color:#9ca3af;">No cached frame available.</div>';
         }
+      }
+    }
+
+    // --- 21st.dev Frosted Folder Lookbook Tilt & Specular Sheen ---
+    function ffTilt(e, el) {
+      if (!el || !e) return;
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+      const y = Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 1)));
+      el.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+      el.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+      const rx = ((0.5 - y) * 5).toFixed(2);
+      const ry = ((x - 0.5) * 6).toFixed(2);
+      el.style.transform = `translateY(-4px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+    }
+    function ffReset(el) {
+      if (!el) return;
+      el.style.transform = '';
+    }
+
+    // --- Qwen-SVG Multimodal Pure-Code Studio ---
+    let qsvgStylesCatalog = [];
+    let qsvgActiveStyle = 'realistic_vector';
+    let qsvgLastSvg = '';
+    let qsvgLastMeta = {};
+
+    async function initQwenSvgView() {
+      const grid = document.getElementById('qsvgStyleGrid');
+      if (!grid) return;
+      if (!qsvgStylesCatalog.length) {
+        try {
+          const r = await fetch('/api/studio/qwen-svg/styles');
+          const d = await r.json();
+          qsvgStylesCatalog = d.styles || [];
+        } catch (_) {
+          qsvgStylesCatalog = [
+            { key: 'realistic_vector', label: 'Realistic Gradient Vector', desc: 'Layered volumetric glow & specular rims', accent: ['#f59e0b', '#fbbf24'] },
+            { key: 'cinematic_noir', label: 'Cinematic Noir Spotlight', desc: 'Dramatic film spotlight cones', accent: ['#ef4444', '#fb7185'] },
+            { key: 'frosted_glass', label: '21st.dev Frosted Glass', desc: 'Polycarbonate cards & mesh orbs', accent: ['#e4e4e7', '#a1a1aa'] },
+            { key: 'anime_cel', label: 'Anime / Mass Cel-Shaded', desc: 'Bold outlines & starburst action planes', accent: ['#f97316', '#facc15'] },
+            { key: 'minimal_swiss', label: 'Minimal Swiss Editorial', desc: 'Precision editorial hairlines', accent: ['#fafafa', '#d4d4d8'] },
+            { key: 'cyber_neon', label: 'Cyber Neon Bloom', desc: 'Chromatic neon horizon grid', accent: ['#06b6d4', '#ec4899'] },
+          ];
+        }
+      }
+      renderQsvgStyles();
+    }
+
+    function renderQsvgStyles() {
+      const grid = document.getElementById('qsvgStyleGrid');
+      if (!grid) return;
+      grid.innerHTML = qsvgStylesCatalog.map(s => `
+        <button type="button" class="qsvg-style-card ${s.key === qsvgActiveStyle ? 'active' : ''}" onclick="selectQsvgStyle('${s.key}')">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+            <strong style="font-size:12.5px;">${s.label}</strong>
+            <span style="width:10px; height:10px; border-radius:999px; background:linear-gradient(135deg, ${(s.accent && s.accent[0]) || '#fff'}, ${(s.accent && s.accent[1]) || '#a1a1aa'}); flex-shrink:0;"></span>
+          </div>
+          <div style="font-size:11px; color:var(--muted); line-height:1.35;">${s.desc || ''}</div>
+        </button>
+      `).join('');
+    }
+
+    function selectQsvgStyle(key) {
+      qsvgActiveStyle = key;
+      renderQsvgStyles();
+    }
+
+    function applyQsvgPreset(txt) {
+      const el = document.getElementById('qsvgPrompt');
+      if (el) el.value = txt;
+    }
+
+    function openQwenSvgFromStep2() {
+      const mName = (document.getElementById('recapMovieName')?.value || document.getElementById('reviewMovieName')?.value || '').trim();
+      const mYear = (document.getElementById('recapReleaseYear')?.value || document.getElementById('reviewReleaseYear')?.value || '').trim();
+      openTemplateStudio('tpl_qwen_svg_studio');
+      const pEl = document.getElementById('qsvgPrompt');
+      const tEl = document.getElementById('qsvgTitle');
+      if (mName) {
+        if (pEl && !pEl.value.trim()) pEl.value = `${mName} (${mYear || 'Cinema'}) dramatic viral recap cover art with spotlight rim`;
+        if (tEl) tEl.value = mName.toUpperCase();
+      }
+      runQwenSvgGenerate();
+    }
+
+    async function runQwenSvgGenerate() {
+      const promptEl = document.getElementById('qsvgPrompt');
+      const prompt = (promptEl ? promptEl.value : '').trim() || 'Doraemon eating a pancake from his plate on a table';
+      if (promptEl && !promptEl.value.trim()) promptEl.value = prompt;
+      const btn = document.getElementById('btnQsvgGen');
+      const status = document.getElementById('qsvgStatusMsg');
+      if (btn) { btn.disabled = true; btn.textContent = 'Synthesizing SVG...'; }
+      if (status) status.textContent = 'Running 1.5B Spatial Scene-Graph SVG Harness...';
+      try {
+        const res = await fetch('/api/studio/qwen-svg/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            style: qsvgActiveStyle,
+            aspect_ratio: document.getElementById('cfgAspect')?.value || '9:16',
+            title: document.getElementById('qsvgTitle')?.value || '',
+            subtitle: document.getElementById('qsvgSubtitle')?.value || '',
+            duration: _getTargetDurationSeconds(),
+            enable_audio_code: (document.getElementById('qsvgAudioEnable')?.value || '1') === '1',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'SVG synthesis failed');
+        qsvgLastSvg = data.svg || '';
+        qsvgLastMeta = data;
+        const stage = document.getElementById('qsvgPreviewStage');
+        if (stage) stage.innerHTML = qsvgLastSvg;
+        const codePre = document.getElementById('qsvgCodePre');
+        if (codePre) codePre.textContent = qsvgLastSvg;
+        const pill = document.getElementById('qsvgMetaPill');
+        if (pill) pill.textContent = `${data.aspect_ratio} · ${data.width}x${data.height} · ${data.style}`;
+        ['btnQsvgPlayAudio', 'btnQsvgDownload', 'btnQsvgCodeToggle'].forEach(id => {
+          const b = document.getElementById(id);
+          if (b) b.disabled = false;
+        });
+        if (status) status.textContent = `Synthesized ${data.style_label || data.style} (${qsvgLastSvg.length} bytes SVG). Click "Next: Captions & Export" to render MP4.`;
+        refreshStep2Gate(false);
+      } catch (err) {
+        if (status) status.textContent = 'Error: ' + (err && err.message ? err.message : err);
+        showToast('Qwen-SVG generation error');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Generate Live SVG Artwork'; }
+      }
+    }
+
+    function toggleQsvgCode() {
+      const wrap = document.getElementById('qsvgCodeWrap');
+      if (!wrap) return;
+      wrap.style.display = (wrap.style.display === 'none' || !wrap.style.display) ? 'block' : 'none';
+    }
+
+    function downloadCurrentSvg() {
+      if (!qsvgLastSvg) return;
+      const blob = new Blob([qsvgLastSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = qsvgLastMeta.svg_filename || 'cinecut_qwen_svg.svg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    function playQsvgAudioChime() {
+      if (!qsvgLastSvg) return;
+      try {
+        const doc = new DOMParser().parseFromString(qsvgLastSvg, 'image/svg+xml');
+        const cosines = Array.from(doc.querySelectorAll('cosine'));
+        if (!cosines.length) {
+          showToast('No CodeAudio <cosine> bands embedded in this SVG.');
+          return;
+        }
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) { showToast('WebAudio unsupported in this view.'); return; }
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        cosines.slice(0, 8).forEach(node => {
+          const freq = Math.max(80, Math.min(2400, parseFloat(node.getAttribute('f') || '220')));
+          const amp = Math.max(0.02, Math.min(0.28, parseFloat(node.getAttribute('a') || '0.15'))) * 0.4;
+          const t0 = parseFloat(node.getAttribute('t') || '0');
+          const dur = Math.max(0.2, Math.min(2.0, parseFloat(node.getAttribute('dur') || '0.8')));
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + t0);
+          gain.gain.setValueAtTime(0.0001, now + t0);
+          gain.gain.exponentialRampToValueAtTime(amp, now + t0 + 0.05);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + t0 + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + t0);
+          osc.stop(now + t0 + dur + 0.02);
+        });
+        showToast('Playing C-DCT CodeAudio harmonic preview...');
+      } catch (err) {
+        showToast('CodeAudio preview unavailable: ' + err);
+      }
+    }
+
+    async function exportQsvgToVideoAndClips() {
+      if (!qsvgLastSvg) return;
+      const btn = document.getElementById('btnQsvgExportMp4');
+      const status = document.getElementById('qsvgStatusMsg');
+      if (btn) { btn.disabled = true; btn.textContent = 'Rendering MP4...'; }
+      if (status) status.textContent = 'Capturing vector animation frames to MP4...';
+      try {
+        const res = await fetch('/api/studio/qwen-svg/export-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            svg_code: qsvgLastSvg,
+            aspect_ratio: document.getElementById('qsvgAspect')?.value || '9:16',
+            duration: parseFloat(document.getElementById('qsvgDuration')?.value || '3.5'),
+            fps: 24,
+            filename_prefix: 'qsvg_cover',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'MP4 export failed');
+        const box = document.getElementById('qsvgVideoOut');
+        const player = document.getElementById('qsvgVideoPlayer');
+        const msg = document.getElementById('qsvgVideoOutMsg');
+        if (box) box.style.display = 'block';
+        if (player) player.src = data.video_url;
+        if (msg) msg.textContent = `Rendered ${data.filename} (${data.duration}s) — added to Step 2 Clips!`;
+        if (data.filename) {
+          selectedClips.add(data.filename);
+          await loadClips();
+        }
+        if (status) status.textContent = `Exported ${data.filename} and synced with Step 2 Clips.`;
+        showToast('Qwen-SVG MP4 rendered & added to Clips!');
+      } catch (err) {
+        if (status) status.textContent = 'Render failed: ' + (err && err.message ? err.message : err);
+        showToast('MP4 render failed');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Render MP4 & Add to Clips'; }
       }
     }
 

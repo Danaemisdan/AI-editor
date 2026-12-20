@@ -2230,6 +2230,12 @@ class BatchGenerateRequest(BaseModel):
     lang_mix: Optional[str] = "natural_mix"
     custom_beats: Optional[List[Dict[str, Any]]] = None
     troll_prefs: Optional[Dict[str, Any]] = None
+    svg_code: Optional[str] = ""
+    svg_prompt: Optional[str] = ""
+    svg_style: Optional[str] = "realistic_vector"
+    svg_title: Optional[str] = ""
+    svg_subtitle: Optional[str] = ""
+    svg_audio: Optional[bool] = True
 
 
 class GenerateScriptRequest(BaseModel):
@@ -2363,6 +2369,24 @@ class ImportTrollYouTubeRequest(BaseModel):
     start_sec: Optional[float] = 0.0
     duration_sec: Optional[float] = 2.5
     insertion_style: Optional[str] = "full_cut"
+
+
+class QwenSVGRequest(BaseModel):
+    prompt: str
+    style: Optional[str] = "realistic_vector"
+    aspect_ratio: Optional[str] = "9:16"
+    title: Optional[str] = ""
+    subtitle: Optional[str] = ""
+    duration: Optional[float] = 3.2
+    enable_audio_code: Optional[bool] = True
+
+
+class QwenSVGExportVideoRequest(BaseModel):
+    svg_code: str
+    aspect_ratio: Optional[str] = "9:16"
+    duration: Optional[float] = 3.2
+    fps: Optional[int] = 24
+    filename_prefix: Optional[str] = "qsvg"
 
 
 def _resolve_studio_clip_path(fname: str) -> str:
@@ -3222,10 +3246,11 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
     if req.template_overrides:
         base_tpl.update(req.template_overrides)
 
+    is_qwen_svg_tpl = (base_tpl.get("template_type") == "qwen_svg")
     initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
     queued_links = [u.strip() for u in (req.review_urls or ([req.review_url] if req.review_url else [])) if u and u.strip()]
     has_any_link = bool(queued_links or (req.announcer_url or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip() or (req.movie_name or "").strip())
-    if not initial_clips and not has_any_link:
+    if not is_qwen_svg_tpl and not initial_clips and not has_any_link:
         raise HTTPException(status_code=400, detail="Select a clip, paste a Video Link, or enter a Movie Name in Step 2.")
 
     job_id = uuid.uuid4().hex[:10]
@@ -3300,7 +3325,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
             eff_narr_mode = str(req.narrator_mode or (req.template_overrides or {}).get("narrator_mode") or base_tpl.get("narrator_mode") or "").strip().lower()
             is_synth_review = (base_tpl.get("template_type") == "movie_review" and eff_narr_mode in ("natural", "ai_voiceover"))
 
-            if not clips and (req.movie_name and req.movie_name.strip()) and not is_synth_review:
+            if not clips and not is_qwen_svg_tpl and (req.movie_name and req.movie_name.strip()) and not is_synth_review:
                 job["current_step"] = f"Searching review/trailer for '{req.movie_name}'..."
                 job["progress_pct"] = 6
 
@@ -3326,7 +3351,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
             if _is_cancelled():
                 raise RuntimeError("Render cancelled by user.")
 
-            if not clips and not (is_synth_review and ((req.movie_name or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip())):
+            if not clips and not is_qwen_svg_tpl and not (is_synth_review and ((req.movie_name or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip())):
                 raise RuntimeError("No usable video clip resolved. Check your uploaded clips or link.")
 
             for c in clips:
@@ -3381,6 +3406,12 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "lang_mix": req.lang_mix or base_tpl.get("lang_mix", "natural_mix"),
                 "custom_beats": req.custom_beats or base_tpl.get("custom_beats") or None,
                 "troll_prefs": req.troll_prefs or (req.template_overrides or {}).get("troll_prefs") or base_tpl.get("troll_prefs") or {},
+                "svg_code": req.svg_code or (req.template_overrides or {}).get("svg_code") or "",
+                "svg_prompt": req.svg_prompt or req.topic_prompt or (req.template_overrides or {}).get("svg_prompt") or base_tpl.get("prompt_template") or "",
+                "svg_style": req.svg_style or (req.template_overrides or {}).get("svg_style") or "realistic_vector",
+                "svg_title": req.svg_title or (req.template_overrides or {}).get("svg_title") or "",
+                "svg_subtitle": req.svg_subtitle or (req.template_overrides or {}).get("svg_subtitle") or "",
+                "svg_audio": bool(req.svg_audio if req.svg_audio is not None else True),
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3783,6 +3814,94 @@ async def api_preview_intro(req: PreviewIntroRequest):
     }
     await asyncio.to_thread(render_title_card_mp4, cfg, out_path, 2.2, 24)
     return {"status": "success", "video_url": f"/media/{out_name}", "style": req.intro_style}
+
+
+@app.get("/api/studio/qwen-svg/styles")
+async def api_qwen_svg_styles():
+    from video_editor.qwen_svg_engine import QWEN_SVG_STYLES
+
+    styles = [
+        {
+            "key": k,
+            "label": v["label"],
+            "desc": v["desc"],
+            "accent": v["accent"],
+            "bg": v["bg"],
+        }
+        for k, v in QWEN_SVG_STYLES.items()
+    ]
+    return {
+        "styles": styles,
+        "harness": "Qwen2.5-1.5B-Instruct Pure-Code SVG Harness (inspired by QwenLM/Qwen-SVG)",
+    }
+
+
+@app.post("/api/studio/qwen-svg/generate")
+async def api_qwen_svg_generate(req: QwenSVGRequest):
+    from video_editor.qwen_svg_engine import QwenSVGHarness
+
+    prompt_clean = (req.prompt or "").strip()
+    if not prompt_clean:
+        raise HTTPException(status_code=400, detail="Please enter a visual prompt for Qwen-SVG.")
+    harness = QwenSVGHarness(llm_director=llm_director)
+    dur = max(1.5, min(12.0, float(req.duration or 3.2)))
+    res = await asyncio.to_thread(
+        harness.generate_svg,
+        prompt_clean,
+        req.style or "realistic_vector",
+        req.aspect_ratio or "9:16",
+        req.title or "",
+        req.subtitle or "",
+        dur,
+        bool(req.enable_audio_code),
+    )
+    svg_name = f"qsvg_{int(time.time() * 1000)}.svg"
+    svg_path = os.path.join(TEMP_DIR, svg_name)
+    with open(svg_path, "w", encoding="utf-8") as fh:
+        fh.write(res["svg"])
+    return {
+        "status": "success",
+        "svg": res["svg"],
+        "svg_url": f"/media/{svg_name}",
+        "svg_filename": svg_name,
+        "style": res["style"],
+        "style_label": res["style_label"],
+        "aspect_ratio": res["aspect_ratio"],
+        "width": res["width"],
+        "height": res["height"],
+        "blueprint": res["blueprint"],
+    }
+
+
+@app.post("/api/studio/qwen-svg/export-video")
+async def api_qwen_svg_export_video(req: QwenSVGExportVideoRequest):
+    from video_editor.qwen_svg_engine import render_svg_to_mp4
+
+    svg_code = (req.svg_code or "").strip()
+    if "<svg" not in svg_code.lower():
+        raise HTTPException(status_code=400, detail="Invalid SVG payload.")
+    safe_prefix = re.sub(r"[^a-zA-Z0-9_-]", "", req.filename_prefix or "qsvg")[:16] or "qsvg"
+    if not safe_prefix.startswith("qsvg"):
+        safe_prefix = f"qsvg_{safe_prefix}"
+    out_name = f"{safe_prefix}_{int(time.time() * 1000)}.mp4"
+    out_path = os.path.join(TEMP_DIR, out_name)
+    dur = max(1.5, min(12.0, float(req.duration or 3.2)))
+    fps = max(15, min(30, int(req.fps or 24)))
+    ar = req.aspect_ratio or "9:16"
+    await asyncio.to_thread(render_svg_to_mp4, svg_code, out_path, dur, fps, ar)
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 1024:
+        raise HTTPException(status_code=500, detail="Failed to render Qwen-SVG video clip.")
+    info = get_media_info(out_path)
+    thumb_url = get_or_create_thumbnail(out_path, out_name) if info["media_type"] == "video" else None
+    return {
+        "status": "success",
+        "filename": out_name,
+        "video_url": f"/media/{out_name}",
+        "thumb_url": thumb_url,
+        "duration": info["duration"],
+        "width": info["width"],
+        "height": info["height"],
+    }
 
 
 @app.post("/api/studio/preview-cutout")

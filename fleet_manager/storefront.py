@@ -119,16 +119,39 @@ DEFAULT_CATALOG: List[Dict[str, Any]] = [
         "status": "available",
     },
     {
+        "id": "pack_qwen_svg_studio",
+        "slug": "qwen-svg-ai-motion-graphics",
+        "badge": "TEMPLATE 03",
+        "name": "Qwen-SVG AI Motion Graphics",
+        "tagline": "1.5B SVG Harness synthesizing animated vector scenes, title posters, C-DCT CodeAudio & direct MP4 export.",
+        "description": (
+            "Generate pure XML-validated vector motion scenes, film posters, frosted glass title cards, "
+            "and cyber bumpers powered by our Qwen2.5-1.5B SVG Harness with 6 visual aesthetics."
+        ),
+        "template_ids": ["tpl_qwen_svg_studio"],
+        "price_usd": 19,
+        "price_inr": 799,
+        "languages": ["Telugu", "Hindi", "Tamil", "English"],
+        "aspect_ratios": ["9:16", "1:1", "16:9"],
+        "highlights": [
+            "6 built-in vector aesthetics (Realistic Gradient, Noir, Frosted Glass, Anime Cel, Swiss, Cyber Neon)",
+            "Unified Vision + Motion SMIL + Typography + C-DCT CodeAudio in pure SVG",
+            "Live interactive stage + source inspector + one-click MP4 export",
+        ],
+        "is_bundle": False,
+        "status": "available",
+    },
+    {
         "id": "pack_creator_bundle",
         "slug": "cinecut-creator-bundle",
         "badge": "ALL-ACCESS BUNDLE",
-        "name": "CineCut Pro Dual-Template Bundle",
-        "tagline": "Unlock BOTH Troll Movie Review Pro + Serious Movie Recap Studio + Cross-Platform Desktop App.",
+        "name": "CineCut Pro All-Template Bundle",
+        "tagline": "Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG AI Motion Graphics.",
         "description": (
-            "Includes full commercial template packs for both flagship workflows plus future seasonal template drops and "
+            "Includes full commercial template packs for all flagship workflows plus future seasonal template drops and "
             "offline desktop rendering for macOS, Windows, and Linux."
         ),
-        "template_ids": ["tpl_movie_review_troll", "tpl_movie_recap_telugu"],
+        "template_ids": ["tpl_movie_review_troll", "tpl_movie_recap_telugu", "tpl_qwen_svg_studio"],
         "price_usd": 39,
         "price_inr": 1499,
         "languages": ["Telugu", "Hindi", "Tamil", "English"],

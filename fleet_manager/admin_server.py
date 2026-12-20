@@ -2,6 +2,7 @@
 Standalone Owner Admin Console Server (Completely Isolated from Buyer Studio App).
 Run via: `python3 main.py admin --port 8002` or double-click `CineCut Owner Admin.command`.
 """
+import asyncio
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import HTMLResponse
 
@@ -125,7 +126,7 @@ async def owner_heartbeat(request: Request):
 
 @app.get("/api/app/latest")
 async def owner_app_latest():
-    snap = admin_dashboard_snapshot()
+    snap = await asyncio.to_thread(admin_dashboard_snapshot, False)
     st = snap.get("settings") or {}
     ru = st.get("release_urls") or {}
     return {
@@ -138,9 +139,9 @@ async def owner_app_latest():
 
 
 @app.get("/api/admin/dashboard")
-async def dashboard(request: Request):
+async def dashboard(request: Request, sync: int = 0):
     _require_owner(request)
-    return admin_dashboard_snapshot()
+    return await asyncio.to_thread(admin_dashboard_snapshot, bool(sync))
 
 
 @app.post("/api/admin/rotate-code")

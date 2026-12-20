@@ -109,6 +109,43 @@ DEFAULT_TEMPLATES: List[Dict[str, Any]] = [
         "variation_axes": ["caption_preset", "bg_removal_mode", "troll_frequency"],
         "is_builtin": True,
     },
+    {
+        "id": "tpl_qwen_svg_studio",
+        "name": "Qwen-SVG AI Motion Graphics",
+        "explanation": "Synthesizes pure XML-validated animated vector artwork, poster title cards, frosted glass cards, and kinetic motion clips using our Qwen2.5-1.5B SVG Harness (inspired by QwenLM/Qwen-SVG) with optional C-DCT CodeAudio tones — exports straight to high-DPI MP4.",
+        "description": "1.5B SVG Harness: 6 aesthetic styles, SMIL motion, WebAudio C-DCT chime & MP4 render.",
+        "template_type": "qwen_svg",
+        "language": "te",
+        "script_style": "native",
+        "aspect_ratio": "9:16",
+        "caption_preset": "none",
+        "caption_position": "bottom",
+        "caption_mode": "none",
+        "pacing_mode": "balanced",
+        "target_duration": 4,
+        "video_mood": "Qwen-SVG Motion Art",
+        "music_preference": "no_music",
+        "music_track": "none",
+        "bgm_volume": 0.0,
+        "enable_title_card": False,
+        "enable_end_credits": False,
+        "enable_blur_in": False,
+        "enable_fades": True,
+        "enable_watermark": False,
+        "watermark": "none",
+        "watermark_position": "top_right",
+        "title_accent": "amber",
+        "bg_removal_mode": "none",
+        "narrator_mode": "none",
+        "intro_style": "none",
+        "troll_frequency": "none",
+        "sequence_blocks": ["svg_stage"],
+        "custom_intro_clip": "",
+        "custom_outro_clip": "",
+        "prompt_template": "Cinematic dark thriller movie recap cover with volumetric rim spotlight",
+        "variation_axes": ["caption_preset"],
+        "is_builtin": True,
+    },
 ]
 
 UNLOCKABLE_TEMPLATES: Dict[str, Dict[str, Any]] = {
@@ -376,7 +413,7 @@ def _sanitize_template_payload(payload: Dict[str, Any], existing: Optional[Dict[
     if aspect not in ASPECT_DIMENSIONS:
         aspect = "9:16"
     tpl_type = str(payload.get("template_type", base.get("template_type", "general"))).strip().lower()
-    if tpl_type not in ("general", "movie_review", "movie_recap"):
+    if tpl_type not in ("general", "movie_review", "movie_recap", "qwen_svg"):
         tpl_type = "general"
 
     name = str(payload.get("name", base.get("name", "Custom Video Template"))).strip()[:80] or "Custom Video Template"
@@ -655,7 +692,7 @@ def build_variation_configs(
         lbl = (
             f"V{i + 1}: {v_bg.replace('_', ' ').title()} / {v_troll.upper()} Trolls / {v_preset.upper()}"
             if tpl_type == "movie_review"
-            else f"V{i + 1}: {h_pack['angle']} / {v_preset.upper()}"
+            else (f"V{i + 1}: Qwen-SVG ({str(mr_opts.get('svg_style') or 'realistic_vector')})" if tpl_type == "qwen_svg" else f"V{i + 1}: {h_pack['angle']} / {v_preset.upper()}")
         )
 
         configs.append({
@@ -713,6 +750,13 @@ def build_variation_configs(
             "announcer_clip": str(mr_opts.get("announcer_clip") or template.get("announcer_clip") or "").strip(),
             "part_mode": str(template.get("part_mode") or "part1_cliffhanger"),
             "reframe_mode": str(template.get("reframe_mode") or "dynamic"),
+            # Qwen-SVG standalone template settings
+            "svg_code": str(mr_opts.get("svg_code") or template.get("svg_code") or ""),
+            "svg_prompt": str(mr_opts.get("svg_prompt") or topic_prompt or template.get("prompt_template") or ""),
+            "svg_style": str(mr_opts.get("svg_style") or template.get("svg_style") or "realistic_vector"),
+            "svg_title": str(mr_opts.get("svg_title") or template.get("svg_title") or ""),
+            "svg_subtitle": str(mr_opts.get("svg_subtitle") or template.get("svg_subtitle") or ""),
+            "svg_audio": bool(mr_opts.get("svg_audio", True)),
         })
     return configs
 
@@ -945,6 +989,59 @@ async def run_batch_variation_job(
                     "duration": rc_res.get("duration", 260.0),
                     "trolls_inserted": 0,
                     "music_track": os.path.basename(str(eff_music)) if eff_music else "none",
+                })
+                job["completed_variations"] += 1
+                continue
+
+            elif vcfg.get("template_type") == "qwen_svg":
+                from video_editor.llm_director import LLMDirector
+                from video_editor.qwen_svg_engine import QwenSVGHarness, render_svg_to_mp4
+
+                dur = max(1.5, min(20.0, float(vcfg.get("target_duration") or 4.0)))
+                ar = vcfg.get("aspect_ratio") or "9:16"
+                svg_code = (vcfg.get("svg_code") or "").strip()
+                if "<svg" not in svg_code.lower():
+                    job["current_step"] = f"V{idx + 1}/{total}: Synthesizing Qwen-SVG pure vector scenes..."
+                    job["progress_pct"] = max(job.get("progress_pct", 0), 38)
+                    harness = QwenSVGHarness(llm_director=LLMDirector())
+                    gen = await asyncio.to_thread(
+                        harness.generate_svg,
+                        vcfg.get("svg_prompt") or "Cinematic dark thriller movie cover spotlight",
+                        vcfg.get("svg_style") or "realistic_vector",
+                        ar,
+                        vcfg.get("svg_title") or "",
+                        vcfg.get("svg_subtitle") or "",
+                        dur,
+                        bool(vcfg.get("svg_audio", True)),
+                    )
+                    svg_code = gen["svg"]
+
+                out_name = f"qsvg_{job_id}_v{idx + 1}.mp4"
+                out_dir = os.path.abspath("output")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+                job["current_step"] = f"V{idx + 1}/{total}: Rendering animated Qwen-SVG vector layers to MP4..."
+                job["progress_pct"] = max(job.get("progress_pct", 0), 65)
+                await asyncio.to_thread(render_svg_to_mp4, svg_code, out_path, dur, 24, ar)
+                saved_rec = export_and_register_saved_work(
+                    out_path,
+                    title=(vcfg.get("svg_title") or vcfg.get("svg_prompt") or "Qwen-SVG Motion Art")[:48],
+                    template_name="Qwen-SVG AI Motion Graphics",
+                    duration=dur,
+                )
+                var_rec.update({
+                    "status": "completed",
+                    "output_video": out_name,
+                    "video_url": f"/media/{out_name}",
+                    "download_url": f"/api/editor/download/{out_name}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
+                    "hook_text": vcfg.get("svg_title") or "Qwen-SVG AI Motion Art",
+                    "caption": vcfg.get("svg_prompt") or vcfg["social_caption"],
+                    "hashtags": "#qwen #svg #cinecut #ai",
+                    "duration": dur,
+                    "trolls_inserted": 0,
+                    "music_track": "CodeAudio C-DCT",
                 })
                 job["completed_variations"] += 1
                 continue

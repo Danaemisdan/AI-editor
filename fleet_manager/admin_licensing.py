@@ -20,6 +20,7 @@ import logging
 import os
 import secrets
 import subprocess
+import threading
 import time
 import urllib.request
 import uuid
@@ -307,8 +308,8 @@ def _sql_s(val: Any) -> str:
     return "'" + str(val or "").replace("\x00", "").replace("'", "''") + "'"
 
 
-def _run_d1_sql(sql_stmt: str) -> Optional[List[Dict[str, Any]]]:
-    """Runs SQL directly against remote Cloudflare D1 using local authenticated Wrangler."""
+def _run_d1_sql_batch(sql_stmt: str) -> Optional[List[List[Dict[str, Any]]]]:
+    """Executes one or more semicolon-separated SQL statements against remote D1 in a single CLI call."""
     if not _d1_is_configured():
         return None
     d1_dir = _d1_dir()
@@ -320,7 +321,7 @@ def _run_d1_sql(sql_stmt: str) -> Optional[List[Dict[str, Any]]]:
             cmd,
             cwd=d1_dir,
             stderr=subprocess.DEVNULL,
-            timeout=20,
+            timeout=15,
             text=True,
         )
         json_start = out.find("[")
@@ -329,14 +330,22 @@ def _run_d1_sql(sql_stmt: str) -> Optional[List[Dict[str, Any]]]:
         if json_start > 0:
             out = out[json_start:]
         parsed = json.loads(out)
-        if isinstance(parsed, list) and parsed:
-            return parsed[0].get("results") or []
+        if isinstance(parsed, list):
+            return [list(item.get("results") or []) if isinstance(item, dict) else [] for item in parsed]
         if isinstance(parsed, dict):
-            return parsed.get("results") or []
+            return [list(parsed.get("results") or [])]
         return []
     except Exception as exc:
         logger.debug(f"Cloudflare D1 sync skipped: {exc}")
         return None
+
+
+def _run_d1_sql(sql_stmt: str) -> Optional[List[Dict[str, Any]]]:
+    """Runs SQL directly against remote Cloudflare D1 using local authenticated Wrangler."""
+    batches = _run_d1_sql_batch(sql_stmt)
+    if batches is None:
+        return None
+    return batches[0] if batches else []
 
 
 def _sync_account_to_d1(acc: Dict[str, Any]) -> bool:
@@ -353,16 +362,31 @@ def _sync_account_to_d1(acc: Dict[str, Any]) -> bool:
     return _run_d1_sql(sql) is not None
 
 
+_D1_LOCK = threading.Lock()
+_D1_STATE: Dict[str, Any] = {
+    "last_sync_ts": 0.0,
+    "cloud_synced": False,
+    "syncing": False,
+    "cloud_admin_code": "",
+}
+
+
 def _pull_d1_into_db(db: Dict[str, Any]) -> bool:
-    """Pulls live accounts, devices, and alerts from Cloudflare D1 into the local Owner Admin snapshot."""
+    """Pulls live accounts, devices, and alerts from Cloudflare D1 in one batched CLI call."""
     if not _d1_is_configured():
         return False
-    accs_raw = _run_d1_sql("SELECT * FROM accounts ORDER BY created_at DESC LIMIT 200;")
-    if accs_raw is None:
+    batches = _run_d1_sql_batch(
+        "SELECT * FROM accounts ORDER BY created_at DESC LIMIT 200; "
+        "SELECT * FROM devices; "
+        "SELECT * FROM alerts ORDER BY created_at DESC LIMIT 80; "
+        "SELECT current_code FROM admin_auth WHERE id = 1;"
+    )
+    if not batches:
         return False
-    devs_raw = _run_d1_sql("SELECT * FROM devices;") or []
-    alerts_raw = _run_d1_sql("SELECT * FROM alerts ORDER BY created_at DESC LIMIT 80;") or []
-    auth_rows = _run_d1_sql("SELECT current_code FROM admin_auth WHERE id = 1;") or []
+    accs_raw = batches[0] if len(batches) > 0 else []
+    devs_raw = batches[1] if len(batches) > 1 else []
+    alerts_raw = batches[2] if len(batches) > 2 else []
+    auth_rows = batches[3] if len(batches) > 3 else []
 
     local_by_id = {a.get("account_id"): a for a in db.get("accounts", []) if a.get("account_id")}
     merged_accounts: List[Dict[str, Any]] = []
@@ -434,9 +458,36 @@ def _pull_d1_into_db(db: Dict[str, Any]) -> bool:
             for a in alerts_raw
         ]
     _save_db(db)
-    if auth_rows:
-        db["_cloud_admin_code"] = str(auth_rows[0].get("current_code") or "")
+    cloud_code = str(auth_rows[0].get("current_code") or "") if auth_rows else ""
+    if cloud_code:
+        db["_cloud_admin_code"] = cloud_code
+    with _D1_LOCK:
+        _D1_STATE["last_sync_ts"] = time.time()
+        _D1_STATE["cloud_synced"] = True
+        if cloud_code:
+            _D1_STATE["cloud_admin_code"] = cloud_code
     return True
+
+
+def _trigger_background_d1_sync() -> None:
+    if not _d1_is_configured():
+        return
+    with _D1_LOCK:
+        if _D1_STATE["syncing"]:
+            return
+        _D1_STATE["syncing"] = True
+
+    def _worker() -> None:
+        try:
+            db_fresh = _load_db()
+            _pull_d1_into_db(db_fresh)
+        except Exception as exc:
+            logger.debug(f"Background D1 sync error: {exc}")
+        finally:
+            with _D1_LOCK:
+                _D1_STATE["syncing"] = False
+
+    threading.Thread(target=_worker, daemon=True, name="admin-d1-sync").start()
 
 
 def _make_license_key(email: str) -> str:
@@ -729,9 +780,20 @@ def _sync_unlocked_templates_into_studio(
     return names
 
 
-def admin_dashboard_snapshot() -> Dict[str, Any]:
+def admin_dashboard_snapshot(sync_cloud: bool = False) -> Dict[str, Any]:
     db = _load_db()
-    cloud_synced = _pull_d1_into_db(db)
+    if sync_cloud:
+        cloud_synced = _pull_d1_into_db(db)
+        cloud_syncing = False
+    else:
+        with _D1_LOCK:
+            age = time.time() - float(_D1_STATE.get("last_sync_ts") or 0.0)
+            cloud_synced = bool(_D1_STATE.get("cloud_synced"))
+            cloud_syncing = bool(_D1_STATE.get("syncing"))
+        if _d1_is_configured() and age > 20.0:
+            _trigger_background_d1_sync()
+            with _D1_LOCK:
+                cloud_syncing = bool(_D1_STATE.get("syncing"))
     all_tpls: Dict[str, Dict[str, Any]] = {}
     for k, v in UNLOCKABLE_TEMPLATES.items():
         all_tpls[k] = {
@@ -751,11 +813,14 @@ def admin_dashboard_snapshot() -> Dict[str, Any]:
                 "language": t.get("language", "te"),
                 "description": t.get("description", ""),
             })
+    with _D1_LOCK:
+        cached_cloud_code = str(_D1_STATE.get("cloud_admin_code") or "")
     return {
         "admin_auth": {
             "current_code": db["admin_auth"]["current_code"],
-            "cloud_admin_code": db.get("_cloud_admin_code", ""),
+            "cloud_admin_code": db.get("_cloud_admin_code") or cached_cloud_code,
             "cloud_synced": cloud_synced,
+            "cloud_syncing": cloud_syncing,
             "rotated_at": db["admin_auth"].get("rotated_at"),
             "rotations_count": db["admin_auth"].get("rotations_count", 0),
         },

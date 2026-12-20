@@ -84,7 +84,9 @@ def get_admin_panel_html() -> str:
     <div class="container nav">
       <div class="brand"><svg width="26" height="26" viewBox="0 0 64 64" style="border-radius:6px;display:block;"><rect width="64" height="64" rx="15" fill="#fafafa"/><path d="M29 19H18a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><path d="M51 19H40a5 5 0 0 0-5 5v16a5 5 0 0 0 5 5h11v-7h-9V26h9v-7z" fill="#09090b"/><polygon points="44,28.5 52,32 44,35.5" fill="#09090b"/></svg><span>CineCut Owner Admin</span></div>
       <div style="display:flex; gap:10px; align-items:center;">
-        <span class="badge">Isolated Owner Console</span>
+        <span class="badge" id="adminSyncBadge">Isolated Owner Console</span>
+        <button class="btn btn-sm" id="btnSyncCloud" onclick="refreshDashboard(true)" style="display:none;">Sync Cloud</button>
+        <button class="btn btn-sm" id="btnAdminLogout" onclick="adminSignOut()" style="display:none;">Sign Out</button>
       </div>
     </div>
   </header>
@@ -175,6 +177,7 @@ def get_admin_panel_html() -> str:
           <option value="all">All Types</option>
           <option value="movie_recap">Movie Recap</option>
           <option value="movie_review">Movie Review / Trolls</option>
+          <option value="qwen_svg">Qwen-SVG Motion</option>
           <option value="custom">Custom / Other</option>
         </select>
         <select id="tplLangFilter" class="input" onchange="renderTemplateCatalog()">
@@ -291,29 +294,62 @@ def get_admin_panel_html() -> str:
       sessionStorage.setItem('cc_admin_token', adminToken);
       document.getElementById('loginGate').style.display = 'none';
       document.getElementById('adminDash').style.display = 'block';
-      await refreshDashboard();
+      document.getElementById('btnSyncCloud').style.display = 'inline-flex';
+      document.getElementById('btnAdminLogout').style.display = 'inline-flex';
+      await refreshDashboard(false);
+    }
+
+    function adminSignOut() {
+      sessionStorage.removeItem('cc_admin_token');
+      adminToken = '';
+      document.getElementById('loginGate').style.display = 'grid';
+      document.getElementById('adminDash').style.display = 'none';
+      document.getElementById('btnSyncCloud').style.display = 'none';
+      document.getElementById('btnAdminLogout').style.display = 'none';
+      document.getElementById('adminSyncBadge').textContent = 'Isolated Owner Console';
     }
 
     async function apiAdmin(path, opts = {}) {
       const headers = { ...(opts.headers || {}), 'X-Admin-Token': adminToken };
-      const res = await fetch(path, { ...opts, headers });
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 18000) : null;
+      let res;
+      try {
+        res = await fetch(path, { ...opts, headers, signal: ctrl ? ctrl.signal : undefined });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       if (res.status === 401) {
-        sessionStorage.removeItem('cc_admin_token');
-        document.getElementById('loginGate').style.display = 'grid';
-        document.getElementById('adminDash').style.display = 'none';
-        throw new Error('Unauthorized');
+        adminSignOut();
+        throw new Error('Admin session expired — enter your 10-digit code.');
       }
       return res;
     }
 
-    async function refreshDashboard() {
-      const res = await apiAdmin('/api/admin/dashboard');
-      const data = await res.json();
-      document.getElementById('nextCodeBox').textContent = data.admin_auth.current_code;
-      document.getElementById('rotInfo').textContent = `Rotations performed: ${data.admin_auth.rotations_count}` +
-        (data.admin_auth.cloud_synced
-          ? ` • Cloudflare D1 Sync: Active${data.admin_auth.cloud_admin_code ? ' • Web /admin Code: ' + data.admin_auth.cloud_admin_code : ''}`
-          : ' • Local Only (Cloudflare D1 not linked)');
+    let _bgSyncTimer = null;
+    async function refreshDashboard(forceSync = false) {
+      const syncBadge = document.getElementById('adminSyncBadge');
+      const syncBtn = document.getElementById('btnSyncCloud');
+      if (syncBadge) syncBadge.textContent = forceSync ? 'Syncing Cloudflare D1...' : 'Loading telemetry...';
+      if (syncBtn && forceSync) { syncBtn.disabled = true; syncBtn.textContent = 'Syncing...'; }
+      try {
+        const res = await apiAdmin('/api/admin/dashboard' + (forceSync ? '?sync=1' : ''));
+        if (!res.ok) {
+          const errD = await res.json().catch(() => ({}));
+          throw new Error(errD.detail || ('HTTP ' + res.status));
+        }
+        const data = await res.json();
+        document.getElementById('nextCodeBox').textContent = data.admin_auth.current_code;
+        document.getElementById('rotInfo').textContent = `Rotations performed: ${data.admin_auth.rotations_count}` +
+          (data.admin_auth.cloud_synced
+            ? ` • Cloudflare D1 Sync: Active${data.admin_auth.cloud_admin_code ? ' • Web /admin Code: ' + data.admin_auth.cloud_admin_code : ''}`
+            : (data.admin_auth.cloud_syncing ? ' • Cloudflare D1 Syncing in background...' : ' • Local Snapshot Active'));
+        if (syncBadge) {
+          syncBadge.textContent = data.admin_auth.cloud_synced ? 'D1 Synced' : (data.admin_auth.cloud_syncing ? 'Syncing D1...' : 'Local Ready');
+        }
+        if (data.admin_auth.cloud_syncing && !_bgSyncTimer) {
+          _bgSyncTimer = setTimeout(() => { _bgSyncTimer = null; refreshDashboard(false); }, 2400);
+        }
 
       const st = data.settings || {};
       const ru = st.release_urls || {};
@@ -361,6 +397,12 @@ def get_admin_panel_html() -> str:
       if ([...selEl.options].some(o => o.value === prevTarget)) selEl.value = prevTarget;
 
       renderAccountsTable();
+      } catch (err) {
+        if (syncBadge) syncBadge.textContent = 'Load Failed: ' + (err && err.message ? err.message : err);
+        document.getElementById('rotInfo').textContent = 'Could not load dashboard: ' + (err && err.message ? err.message : err);
+      } finally {
+        if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = 'Sync Cloud'; }
+      }
     }
 
     function fmtTs(unixSec) {
@@ -702,7 +744,9 @@ def get_admin_panel_html() -> str:
     if (adminToken) {
       document.getElementById('loginGate').style.display = 'none';
       document.getElementById('adminDash').style.display = 'block';
-      refreshDashboard().catch(() => {});
+      document.getElementById('btnSyncCloud').style.display = 'inline-flex';
+      document.getElementById('btnAdminLogout').style.display = 'inline-flex';
+      refreshDashboard(false);
     }
   </script>
 </body>
