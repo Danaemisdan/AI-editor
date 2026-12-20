@@ -114,6 +114,7 @@ def acquire_movie_footage(
                 "path": os.path.abspath(fallback_local_path),
                 "title": os.path.basename(fallback_local_path),
                 "source_url": "local_review",
+                "is_self_fallback": True,
                 "duration": _ffprobe_duration(fallback_local_path, 30.0),
                 "match_note": "No separate trailer link entered; using uploaded clip directly.",
             }
@@ -1305,6 +1306,16 @@ def render_movie_review_short(
             cancel_check=_is_cancelled,
         )
         trailer_path = trailer_info["path"]
+        same_source_as_announcer = bool(
+            orig_clip_p
+            and os.path.exists(orig_clip_p)
+            and os.path.exists(trailer_path)
+            and (
+                os.path.abspath(trailer_path) == os.path.abspath(orig_clip_p)
+                or bool(trailer_info.get("is_self_fallback"))
+            )
+            and str(narrator_mode or "uploaded_announcer").strip().lower() not in ("natural", "ai_voiceover")
+        )
         trailer_crop = _detect_letterbox_crop(trailer_path, probe_t=300.0 if _ffprobe_duration(trailer_path, 90.0) > 600.0 else 5.0)
         trailer_shots = index_trailer_shots(trailer_path, num_windows=24, crop_info=trailer_crop)
 
@@ -1647,8 +1658,11 @@ def render_movie_review_short(
                     rev_seg = trim_review(b_s, b_e, os.path.join(temp_dir, f"temp_{run_tag}_b{b_idx}_rev.mp4"))
 
                     mode = beat["visual_mode"]
+                    # Prevent compositing/cutting the announcer over their own video when no distinct Clip 2 / Trailer exists!
+                    if same_source_as_announcer and mode in ("cutout_over_trailer", "trailer_cutaway"):
+                        mode = "speaker_full"
                     # Force pure movie visual cutaways when narrator is synthesized AI/Human audio (no webcam speaker)
-                    if use_synth_narr or is_slide_explainer or (not has_speaker_cam and bg_removal_mode in ("full_frame", "face_cutout")):
+                    elif use_synth_narr or is_slide_explainer or (not has_speaker_cam and bg_removal_mode in ("full_frame", "face_cutout")):
                         mode = "trailer_cutaway"
 
                     if mode in ("trailer_cutaway", "cutout_over_trailer"):

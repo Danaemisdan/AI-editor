@@ -563,6 +563,17 @@ def get_template_studio_html() -> str:
                     <option value="fast_thriller">Fast Action &amp; Twist Breakdown</option>
                   </select>
                 </div>
+                <div class="field" style="min-width:155px; flex:0.95;">
+                  <label for="recapDurationVal">Target Script &amp; Video Length</label>
+                  <div style="display:flex; gap:6px;">
+                    <input id="recapDurationVal" class="input" type="number" min="1" step="any" value="4" style="width:66px; padding:7px 8px;" oninput="syncDurationInputs('step2')" onchange="syncDurationInputs('step2')" />
+                    <select id="recapDurationUnit" style="flex:1; padding:7px 8px;" onchange="syncDurationInputs('step2')">
+                      <option value="seconds">Sec</option>
+                      <option value="minutes" selected>Minutes</option>
+                      <option value="hours">Hours</option>
+                    </select>
+                  </div>
+                </div>
                 <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
                   <button type="button" class="btn btn-primary btn-sm" id="btnGenerateScript" onclick="generateStep2Script(false)">Generate AI Script</button>
                   <button type="button" class="btn btn-sm" id="btnOpenMovieIntel" onclick="openMovieIntelModal()" title="Inspect shots, characters, dual timeline &amp; evidence provenance">Movie Intelligence</button>
@@ -935,8 +946,8 @@ def get_template_studio_html() -> str:
             <div class="field">
               <label for="cfgDurationVal">Target Length (Sec / Min / Hr)</label>
               <div style="display:flex; gap:8px;">
-                <input id="cfgDurationVal" class="input" type="number" min="1" step="any" value="60" style="flex:1;" />
-                <select id="cfgDurationUnit" style="width:116px;">
+                <input id="cfgDurationVal" class="input" type="number" min="1" step="any" value="60" style="flex:1;" oninput="syncDurationInputs('step3')" onchange="syncDurationInputs('step3')" />
+                <select id="cfgDurationUnit" style="width:116px;" onchange="syncDurationInputs('step3')">
                   <option value="seconds">Seconds</option>
                   <option value="minutes">Minutes</option>
                   <option value="hours">Hours</option>
@@ -2296,24 +2307,40 @@ def get_template_studio_html() -> str:
       document.getElementById('cfgAspect').value = t.aspect_ratio || '9:16';
       document.getElementById('cfgAudio').value = (t.music_track === 'none') ? 'none' : 'auto_smart';
 
-      const secs = parseInt(t.target_duration || (isRecap ? 265 : 60), 10);
+      const secs = parseInt(t.target_duration || (isRecap ? 240 : 60), 10);
       const valEl = document.getElementById('cfgDurationVal');
       const unitEl = document.getElementById('cfgDurationUnit');
-      if (valEl && unitEl) {
-        if (secs >= 3600 && secs % 3600 === 0) {
-          unitEl.value = 'hours';
-          valEl.value = secs / 3600;
-        } else if (secs >= 120) {
-          unitEl.value = 'minutes';
-          valEl.value = Math.round((secs / 60) * 10) / 10;
-        } else {
-          unitEl.value = 'seconds';
-          valEl.value = secs;
-        }
+      const rValEl = document.getElementById('recapDurationVal');
+      const rUnitEl = document.getElementById('recapDurationUnit');
+      let dVal = secs;
+      let dUnit = 'seconds';
+      if (secs >= 3600 && secs % 3600 === 0) {
+        dUnit = 'hours';
+        dVal = secs / 3600;
+      } else if (secs >= 120) {
+        dUnit = 'minutes';
+        dVal = Math.round((secs / 60) * 10) / 10;
       }
+      if (valEl && unitEl) { unitEl.value = dUnit; valEl.value = dVal; }
+      if (rValEl && rUnitEl) { rUnitEl.value = dVal; rUnitEl.value = dUnit; }
       renderInstantCaptionOverlay();
       updateScriptLockState();
       refreshStep2Gate(false);
+    }
+
+    function syncDurationInputs(source) {
+      const s2v = document.getElementById('recapDurationVal');
+      const s2u = document.getElementById('recapDurationUnit');
+      const s3v = document.getElementById('cfgDurationVal');
+      const s3u = document.getElementById('cfgDurationUnit');
+      if (source === 'step2' && s2v && s2u && s3v && s3u) {
+        s3v.value = s2v.value;
+        s3u.value = s2u.value;
+      } else if (source === 'step3' && s2v && s2u && s3v && s3u) {
+        s2v.value = s3v.value;
+        s2u.value = s3u.value;
+      }
+      invalidateStaleScriptIfChanged();
     }
 
     document.addEventListener('keydown', (ev) => {
@@ -2620,9 +2647,11 @@ def get_template_studio_html() -> str:
       if (dlBtn) dlBtn.style.display = 'inline-flex';
       if (metaEl) {
         const srcs = Array.isArray(generatedScriptData.story_sources) ? generatedScriptData.story_sources : [];
+        const estS = Number(generatedScriptData.estimated_duration_sec || 0);
+        const durTag = estS > 10 ? ` · Est ~${formatTsShort(estS)}` : '';
         metaEl.textContent = srcs.length
-          ? `Story + Scene Sync (${srcs.join(' + ')}) — Edit any scene line below, download (.txt / .srt), Save As, or Dub Live!`
-          : 'Script Ready — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!';
+          ? `Story + Scene Sync (${srcs.join(' + ')})${durTag} — Edit any scene line below, download (.txt / .srt), Save As, or Dub Live!`
+          : `Script Ready${durTag} — Edit any scene line below, download (.txt / .srt), export Teleprompter Captions Only, or Dub Live!`;
       }
       list.innerHTML = generatedScriptData.beats.map((b, idx) => `
         <div class="script-beat-row" id="scriptBeatRow_${idx}">
@@ -3144,7 +3173,7 @@ def get_template_studio_html() -> str:
       const trollMovUrl = ((document.getElementById('trailerLinkInput') || {}).value || '').trim();
       const clips = isRecap ? Array.from(selectedClips) : (trollAnnClip ? [trollAnnClip] : []);
       const links = isRecap ? _parseInputLinks() : (trollAnnUrl ? [trollAnnUrl] : []);
-      const revUrl = isRecap ? (links[0] || '') : (trollAnnUrl || trollMovUrl);
+      const revUrl = isRecap ? (links[0] || '') : trollAnnUrl;
       const movieNm = document.getElementById('movieTitleInput').value.trim();
       invalidateStaleScriptIfChanged();
       const targetDurSec = _getTargetDurationSeconds();

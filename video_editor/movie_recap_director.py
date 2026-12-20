@@ -1157,8 +1157,171 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("సమాచారం అందించారు", "లీక్ చేశారు"),
             ("అనుమానించాడు", "డౌట్ పడ్డాడు"),
             ("భయపడి", "టెన్షన్ పడి"),
+            ("ఉన్నవి", "ఉన్నాయి"),
+            ("యొక్క ", ""),
+            ("భావజాలం విషయంలో", "ఆలోచనల విషయంలో"),
+            ("భావజాలం", "థింకింగ్"),
+            ("వైవాహిక జీవితం", "మ్యారేజ్ లైఫ్"),
+            ("వివాహ పతనాన్ని వేగవంతం చేశారు", "మ్యారేజ్ తొందరగా బ్రేక్ అయ్యేలా చేశారు"),
+            ("వివాహ పతనాన్ని వేగవంతం చేశాడు", "మ్యారేజ్ తొందరగా బ్రేక్ అయ్యేలా చేశాడు"),
+            ("పతనాన్ని వేగవంతం", "బ్రేక్ అవ్వడాన్ని ఫాస్ట్"),
+            ("తీవ్ర హింసాత్మకంగా", "చాలా సీరియస్ గా"),
+            ("హింసాత్మకంగా", "చాలా రచ్చగా"),
+            ("అహం ఘర్షణ", "ఈగో క్లాష్"),
+            ("లోతైన సాక్షాత్కారానికి దారి తీస్తుంది", "పెద్ద షాక్ ఇస్తుంది"),
+            ("సాక్షాత్కారానికి", "నిజం తెలియడానికి"),
+            ("విమోచించుకోవడం", "మంచిగా ప్రూవ్ చేసుకోవడం"),
+            ("విమోచించుకుంటాడు", "మంచిగా ప్రూవ్ చేసుకుంటాడు"),
+            ("బెదిరింపు తీవ్రతను", "త్రెట్ ఎంత సీరియస్ ఉందో"),
+            ("తీవ్రతను", "సీరియస్ నెస్ ని"),
+            ("సలహాదారుగా", "అడ్వైజర్ గా"),
+            ("సలహాదారు", "అడ్వైజర్"),
+            ("నియమించారు", "అపాయింట్ చేశారు"),
+            ("నియమించాడు", "అపాయింట్ చేశాడు"),
+            ("అధిక-స్థాయి ఘర్షణను", "పెద్ద ఫైట్ ని"),
+            ("అధిక-స్థాయి ఘర్షణ", "పెద్ద ఫైట్"),
+            ("ఘర్షణను", "గొడవను"),
+            ("ఘర్షణ", "గొడవ"),
+            ("శత్రు నాయకునితో", "విలన్ తో"),
+            ("శత్రు నాయకుడితో", "విలన్ తో"),
+            ("శత్రు నాయకుడు", "విలన్"),
+            ("విరోధిని", "విలన్ ని"),
+            ("విరోధి", "విలన్"),
+            ("పరిశోధించాడు", "ఇన్వెస్టిగేట్ చేశాడు"),
+            ("పరిశోధించింది", "ఇన్వెస్టిగేట్ చేసింది"),
+            ("పరిశోధించ", "ఇన్వెస్టిగేట్ చేయ"),
+            ("సోదరుడు", "బ్రదర్"),
+            ("సోదరుడి", "బ్రదర్"),
+            ("ఆరేళ్ళుగా", "6 ఏళ్ళుగా"),
+            ("ఆరేళ్లుగా", "6 ఏళ్ళుగా"),
+            ("ఇండియన్ ఆర్మీ", "ఇండియన్ ఆర్మీ"),
+            ("సాల్వ్ చేయడానికి", "సాల్వ్ చేయడానికి"),
+            ("సాల్వ్ చెయ్యడానికి", "సాల్వ్ చేయడానికి"),
+            ("డిమాండ్ చేస్తాడు", "అడుగుతాడు"),
+            ("నిర్లక్ష్యం చేసి", "పట్టించుకోకుండా"),
+            ("తిరస్కరించి", "రిజెక్ట్ చేసి"),
+            ("అయినప్పటికీ", "అయినా సరే"),
+            ("కలిగి ఉన్న", "ఉన్న"),
+            ("చెందిన ", "నుండి వచ్చిన "),
+            ("కొనసాగిస్తాడు", "కంటిన్యూ చేస్తాడు"),
+            ("కొనసాగిస్తుంది", "కంటిన్యూ చేస్తుంది"),
+            ("అంకితమైన", "నిజాయితీగా ఉన్న"),
+            ("లోతైన", "పెద్ద"),
+            ("నియంత్రణ స్వభావం", "కంట్రోల్ చేసే అలవాటు"),
+            ("విచ్ఛిన్నమవుతుంది", "బ్రేక్ అవుతుంది"),
+            ("విచ్ఛిన్నం", "బ్రేక్"),
+            ("వేడెక్కిన వాదన", "పెద్ద గొడవ"),
+            ("భౌతిక వాగ్వాదానికి", "పెద్ద ఫైట్ కి"),
+            ("వాగ్వాదానికి", "గొడవకు"),
+            ("హృదయవిదారకంగా", "చాలా బాధగా"),
+            ("చర్య గురించి", "నెక్స్ట్ స్టెప్ గురించి"),
+            ("నెక్స్ట్ చర్య", "నెక్స్ట్ స్టెప్"),
+            ("భరించలేనిది", "తట్టుకోలేనిది"),
+            ("తనిఖీ చేసి", "చెక్ చేసి"),
+            ("కనిపెడతాడు", "కనిపెట్టేస్తాడు"),
+            ("కుటుంబ తగాదాల", "ఫ్యామిలీ గొడవల"),
+            ("కుటుంబాన్ని", "ఫ్యామిలీని"),
+            ("కుటుంబంపై", "ఫ్యామిలీపై"),
+            ("కుటుంబం", "ఫ్యామిలీ"),
+            ("కుటుంబ", "ఫ్యామిలీ"),
+            ("అవకాశం", "ఛాన్స్"),
+            ("విడిపోవడం", "దూరమవ్వడం"),
+            ("ఆలోచనా భేదాల", "ఆలోచనలు కలవక"),
+            ("అహంకారం", "ఈగో"),
+            ("విభేదాల", "గొడవల"),
+            ("హత్య దాడిని", "మర్డర్ అటాక్ ని"),
+            ("దాడిని", "అటాక్ ని"),
+            ("దాడి", "అటాక్"),
+            ("మహిళ ఫ్యామిలీపై", "ఆ అమ్మాయి ఫ్యామిలీపై"),
+            ("మహిళ", "ఆ అమ్మాయి"),
+            ("ఒక అమ్మాయిపై పాడు చేసి", "ఒక అమ్మాయిని పాడు చేసి"),
+            ("అమ్మాయిపై పాడు చేసి", "అమ్మాయిని పాడు చేసి"),
+            ("అమ్మాయిపై ఒక అమ్మాయిని పాడు చేసి", "అమ్మాయిని పాడు చేసి"),
+            ("క్రితం ఓ ఒక", "క్రితం ఒక"),
+            ("ధైర్యమైన", "బోల్డ్"),
+            ("నిర్ణయం", "డిసిషన్"),
+            ("నమ్మకం", "ట్రస్ట్"),
+            ("సంభాషణ", "మాటలు"),
+            ("భావోద్వేగ", "ఎమోషనల్"),
+            ("విజయం", "సక్సెస్"),
+            ("వేధింపుల", "టార్చర్"),
+            ("ప్రేమకథ", "లవ్ స్టోరీ"),
+            ("ముక్కలు చేస్తానని", "బ్రేక్ చేస్తానని"),
+            ("కోల్పోయి", "పోగొట్టుకుని"),
+            ("తొందరగ", "తొందరగా"),
+            (", ఇంకా ", ", "),
+            ("సంగొడవ", "గొడవ"),
+            ("సంఘర్షణను", "గొడవను"),
+            ("సంఘర్షణ", "గొడవ"),
+            ("విధ్వంసక", "పెద్ద"),
+            ("అసమ్మతి", "గొడవ"),
+            ("విభజన", "గొడవ"),
+            ("కూలిపోతుంది", "బ్రేక్ అవుతుంది"),
+            ("కుప్పకూలిన", "బ్రేక్ అయిన"),
+            ("కుప్పకూలి", "బ్రేక్ అయి"),
+            ("అకస్మాత్తుగా", "సడెన్ గా"),
+            ("వైరుధ్యాలు", "డిఫరెన్సెస్"),
+            ("వ్యక్తిగత", "పర్సనల్"),
+            ("వృత్తిపరమైన", "కెరీర్"),
+            ("హైలైట్ చేస్తుంది", "చూపిస్తుంది"),
+            ("సంక్లిష్టమైన", "టఫ్"),
+            ("నావిగేట్", "హ్యాండిల్"),
+            ("కర్తవ్యం", "డ్యూటీ"),
+            ("పథకం రచించాడు", "ప్లాన్ వేశాడు"),
+            ("బలీయమైన", "పవర్ఫుల్"),
+            ("స్వల్పకాలిక", "కొద్దిరోజుల"),
+            ("స్వల్పకాల", "కొద్దిరోజుల"),
+            ("తనిఖీ", "చెక్"),
+            ("ప్రశ్నించాడు", "అడిగాడు"),
+            ("ఎదుర్కొంటాడు", "ఫేస్ చేస్తాడు"),
+            ("ఓ ఒక", "ఒక"),
+            ("కు నుండి", "నుండి"),
+            ("నమ్మకాన్ని గెలుచుకోవడానికి", "ట్రస్ట్ గెలవడానికి"),
+            ("మన్ననలను", "ఫర్గివ్ నెస్ ని"),
+            ("విషాదంలో", "బాధలో"),
+            ("విడాకుల", "divorce"),
+            ("ప్రవేశించాడు", "ఎంటర్ అయ్యాడు"),
+            ("లక్ష్యంగా చేసుకుని", "టార్గెట్ చేసి"),
+            ("ముప్పును", "థ్రెట్ ని"),
+            ("మాజీ", "ఎక్స్"),
+            ("ప్రధాన security అధికారిగా", "మెయిన్ security ఆఫీసర్ గా"),
+            ("ఒక అమ్మాయిపై పాడు చేసి", "ఒక అమ్మాయిని పాడు చేసి"),
+            ("బాలికపై పాడు చేసి", "ఒక అమ్మాయిని పాడు చేసి"),
+            ("మౌనంగా శిక్షణ ఇస్తున్నాడు", "సైలెంట్ గా ట్రైనింగ్ ఇస్తున్నాడు"),
+            ("కాన్వాయ్ నుండి", "convoy నుండి"),
+            ("అవకాశాన్ని ఉపయోగించి", "ఛాన్స్ వాడుకుని"),
+            ("ఉపయోగించుకుంటాడు", "యూజ్ చేసుకుంటాడు"),
+            ("అనుకుంటున్నారు", "అనుకుంటారు"),
+            ("యూజ్ చేసు", "use చేసు"),
+            ("ఫైనల్ గా", "final ga"),
+            ("డిమాండ్", "demand"),
+            ("సైలెంట్ గా", "silent ga"),
+            ("హత్యాచారాన్ని", "మర్డర్ అటాక్ ని"),
+            ("హత్యాచారం", "మర్డర్ అటాక్"),
+            ("హత్యాచార", "మర్డర్ అటాక్"),
+            ("నియమితులయ్యారు", "అపాయింట్ అయ్యారు"),
+            ("నియమితులయ్యాడు", "అపాయింట్ అయ్యాడు"),
+            ("ప్రధాన security అధికారిగా", "మెయిన్ security ఆఫీసర్ గా"),
+            ("ప్రధాన సెక్యూరిటీ అధికారిగా", "మెయిన్ security ఆఫీసర్ గా"),
+            ("ప్రధాన ", "మెయిన్ "),
+            ("అధికారిగా", "ఆఫీసర్ గా"),
+            ("అధికారి", "ఆఫీసర్"),
+            ("నిశ్చయించుకున్నాడు", "డిసైడ్ అయ్యాడు"),
+            ("నిందించాడు", "బ్లేమ్ చేశాడు"),
+            ("కర్ణాటకకు నుండి", "కర్ణాటక నుండి"),
+            ("కు నుండి", "నుండి"),
+            ("సంప్రదించినట్లు తెలిపారు", "వెళ్లి అడిగాడు"),
+            ("సంప్రదించాడు", "వెళ్లి అడిగాడు"),
+            ("గత స్నేహాన్ని", "పాత ఫ్రెండ్ షిప్ ని"),
+            ("మళ్ళీ కనుగొన్న", "మళ్ళీ గుర్తు చేసుకుని"),
+            ("శాంతిని పొందుతారు", "మళ్ళీ క్లోజ్ అవుతారు"),
+            ("తీవ్ర నష్టం, వాంఛతో", "చాలా బాధతో"),
+            ("అవిశ్రాంతంగా కృషి", "చాలా హార్డ్ వర్క్"),
+            ("అమాయకులను", "అందరినీ"),
+            ("వాంఛతో", "ఆశగా"),
+            ("ఒక అమ్మాయిని పాడు చేసి", "ఒక అమ్మాయిని పాడు చేసి"),
         ]
-        for old_w, new_w in smooth_pairs:
+        for old_w, new_w in sorted(smooth_pairs, key=lambda kv: -len(kv[0])):
             s = s.replace(old_w, new_w)
         s = re.sub(r"\s+,", ",", s)
         if lang_mix in ("natural_mix", "tinglish"):
@@ -1181,6 +1344,22 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("బిజినెస్ మ్యాన్", "businessman"),
                 ("ప్రభావవంతమైన", "పెద్ద"),
                 ("ఈగో క్లాష్", "ego clash"),
+                ("ఈగో", "ego"),
+                ("థింకింగ్", "thinking"),
+                ("అడ్వైజర్", "advisor"),
+                ("అపాయింట్", "appoint"),
+                ("ఇన్వెస్టిగేట్", "investigate"),
+                ("సీరియస్ నెస్", "seriousness"),
+                ("సీరియస్", "serious"),
+                ("ఫాస్ట్", "fast"),
+                ("విలన్ ని", "villain ని"),
+                ("విలన్ తో", "villain తో"),
+                ("విలన్", "villain"),
+                ("త్రెట్", "threat"),
+                ("హీరో", "hero"),
+                ("బ్రదర్", "brother"),
+                ("మ్యారేజ్", "marriage"),
+                ("డివోర్స్", "divorce"),
                 ("ఐడెంటిటీని", "identity ని"),
                 ("ఐడెంటిటీ", "identity"),
                 ("టీమ్ మెంబర్స్", "team members"),
@@ -1382,6 +1561,21 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("దోపిడీ", "extortion"),
                 ("హంతకులను", "assassins ని"),
                 ("హంతకులు", "assassins"),
+                ("మాన్షన్ లో", "mansion లో"),
+                ("మాన్షన్", "mansion"),
+                ("మెయిన్", "main"),
+                ("థ్రెట్", "threat"),
+                ("ట్రస్ట్", "trust"),
+                ("ఫర్గివ్ నెస్", "forgiveness"),
+                ("ఛాన్స్", "chance"),
+                ("డిసైడ్", "decide"),
+                ("బ్లేమ్", "blame"),
+                ("యూజ్", "use"),
+                ("ఫ్రెండ్ షిప్", "friendship"),
+                ("కర్ణాటక కు నుండి", "Karnataka నుండి"),
+                ("Karnataka కు నుండి", "Karnataka నుండి"),
+                ("ఎక్స్ ", "ex "),
+                ("హత్యాప్రయత్నం", "murder attempt"),
                 ("హత్యాయత్నాన్ని", "murder attempt ని"),
                 ("హత్యాయత్నం", "murder attempt"),
                 ("ఎన్‌కౌంటర్ హత్యలో", "encounter లో"),
@@ -1736,8 +1930,61 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("lav chestadu", "love chestadu"), ("gaardugaa", "guard gaa"),
         ("tatastha bhaavanto", "no expression tho"), ("eks preshanlato", "expressions tho"),
         ("eevent", "event"), ("ayomaya", "confused"),
+        ("bhaavajaalam", "thinking"), ("bhaavajalam", "thinking"),
+        ("unnavi", "unnayi"), ("salahaadaaru", "advisor"), ("salahaadaru", "advisor"),
+        ("niyaminchaaru", "appoint chesaru"), ("niyaminchaadu", "appoint chesadu"),
+        ("saakshaatkaaraam", "realization"), ("saakshaatkaraam", "realization"),
+        ("vimochinchukovadam", "prove chesukuntadu"),
+        ("adhika-sthaayi gharshana", "pedda fight"),
+        ("shatru nayakunito", "villain tho"), ("shatru nayakudu", "villain"),
+        ("virodhini", "villain ni"), ("virodhi", "villain"),
+        ("parishodhinchaadu", "investigate chesadu"), ("teevrata", "seriousness"),
+        ("saalv", "solve"), ("heero", "hero"), ("dimaand", "demand"),
+        ("vivaaha patanaanni vegavantam", "marriage ni tondaraga break"),
+        ("aham gharshana", "ego clash"), ("hinsaatmakangaa", "serious ga"),
+        ("aarellugaa", "6 years ga"), ("sodarudu", "brother"),
+        ("ankitamaina", "honest"), ("gaardu", "guard"), ("kereer", "career"),
+        ("tanikhee chesi", "check chesi"), ("shaaking", "shocking"),
+        ("hrudayavidaarakangaa", "chala badhaga"), ("bharinchalenidi", "thattukolenidi"),
+        ("charya", "step"), ("avakasham", "chance"), ("kutumbaanni", "family ni"),
+        ("kutumbam", "family"), ("kutumba", "family"), ("daadi", "attack"),
+        ("mardar", "murder"), ("vivaaha", "pelli"),
+        ("aalochanala", "thinking"), ("niyantrana", "controlling"), ("svabhaavam", "nature"),
+        ("vichchinnamavutundi", "break avutundi"), ("vedekkina vaadana", "pedda godava"),
+        ("bhautika vaagvaadaaniki", "pedda fight ki"), ("apaart ment", "apartment"),
+        ("sangodava", "godava"), ("vidhvansaka", "pedda"), ("asammati", "godava"),
+        ("vibhajana", "godava"), ("kuppakuli", "break ayi"), ("kulipotundi", "break avutundi"),
+        ("baleeyamaina", "powerful"), ("kartavyam", "duty"), ("sanklishtamaina", "tough"),
+        ("naviget", "handle"), ("pathakam rachinchadu", "plan vesadu"),
+        ("udriktatanu hailait chestundi", "tension chupistundi"),
+        ("chalaa", "chala"), ("tarvaata", "tarvata"), ("vidipovadam", "dooram avvadam"),
+        ("phes chestadu", "face chestadu"), ("manshan", "mansion"), ("(piti)", "(PT)"),
+        ("shashirekhala", "Sasirekha"), ("shashirekhe", "Sasirekha"), ("kunundi", "nundi"),
+        ("avakashaanni upayoginchi", "chance vaadukuni"), ("upayoginchukuntadu", "use chesukuntadu"),
+        ("nammakanni", "trust ni"), ("muppunu", "threat ni"), ("lakshyangaa", "target ga"),
+        ("praveshinchaadu", "enter ayyadu"), ("mannanalanu", "forgiveness ni"),
+        ("vishaadanlo", "badhalo"), ("vidaakula", "divorce"),
+        ("ammayipai paadu", "ammayini paadu"), ("yuj ", "use "), ("phainal gaa", "final ga"),
+        ("dimaand", "demand"), ("sailent gaa", "silent ga"), ("muppunu", "threat ni"),
+        ("lakshyangaa", "target ga"), ("eks ", "ex "), ("pradhaana", "main"),
+        ("adhikarigaa", "officer ga"), ("niyamitulayyaaru", "appoint ayyaru"),
+        ("nishchayinchukunnadu", "decide ayyadu"), ("nindinchaadu", "blame chesadu"),
+        ("ku nundi", "nundi"), ("gata snehaanni", "paatha friendship ni"),
+        ("shaantini pondutaru", "malli friends avutaru"),
+        ("mansionlo", "mansion lo"), ("atak", "attack"), ("Prasadku", "Prasad ki"),
+        ("sodaruniki", "brother ki"), ("nyayam", "help"), ("nyaayam", "help"),
+        ("vipareetamaina", "chala"), ("ottidini", "tension ni"),
+        ("avishraantangaa krushi", "chala hard work"), ("amayakulanu", "andarini"),
     ):
         res = re.sub(rf"(?<!\w){re.escape(raw_t)}(?!\w)", clean_t, res, flags=re.IGNORECASE) if len(raw_t) <= 5 else re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
+    res = res.replace("paadu", "paadu")
+    res = re.sub(r"([aou])\1{2,}", r"\1", res, flags=re.IGNORECASE)
+    res = re.sub(
+        r"\b(twist|school|shock|plan|ego|trap|target|boss|friend|family|office|police|officer|doctor|hospital|hero|villain|case|bail|murder|divorce|marriage|guard|trigger|bullet|cooler|cancer|liver|career|attack|apartment|chance)(ni|nu|ki|ku|lo|tho|to|ga|gaa|lu)\b",
+        r"\1 \2",
+        res,
+        flags=re.IGNORECASE,
+    )
     res = re.sub(r",\s*,+", ", ", res)
     res = re.sub(r"\s+([,.!?])", r"\1", res)
     res = re.sub(r"\s+", " ", res).strip()
@@ -1994,7 +2241,37 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("copy", "కాపీ"),
         ("guide", "గైడ్"),
         ("loan", "లోన్"),
+        ("ego", "ఈగో"),
+        ("clash", "క్లాష్"),
+        ("thinking", "థింకింగ్"),
+        ("appoint", "అపాయింట్"),
+        ("investigate", "ఇన్వెస్టిగేట్"),
+        ("serious", "సీరియస్"),
+        ("villain", "విలన్"),
+        ("marriage", "మ్యారేజ్"),
+        ("brother", "బ్రదర్"),
+        ("threat", "త్రెట్"),
+        ("fast", "ఫాస్ట్"),
+        ("trigger", "ట్రిగ్గర్"),
+        ("bullet", "బుల్లెట్"),
+        ("cartel", "కార్టెల్"),
+        ("cooler", "కూలర్"),
+        ("cancer", "క్యాన్సర్"),
+        ("donor", "డోనర్"),
+        ("liver", "లివర్"),
+        ("deal", "డీల్"),
+        ("realize", "రియలైజ్"),
+        ("solve", "సాల్వ్"),
+        ("interesting", "ఇంట్రెస్టింగ్"),
         ("of", "ఆఫ్"),
+        ("career", "కెరీర్"),
+        ("apartment", "అపార్ట్మెంట్"),
+        ("chance", "ఛాన్స్"),
+        ("step", "స్టెప్"),
+        ("attack", "అటాక్"),
+        ("controlling", "కంట్రోలింగ్"),
+        ("shocking", "షాకింగ్"),
+        ("guard", "గార్డ్"),
         ("arrest", "అరెస్ట్"),
         ("attack", "అటాక్"),
         ("escape", "ఎస్కేప్"),
@@ -2249,18 +2526,45 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bcomes\s+back\s+hungry\s+for\s+revenge\s+(?:against|on)\b", "comes back to take revenge against"),
         (r"\bbetween\s+Prasad\s+and\s+his\s+father-in-law,\s*GVR,\s*a\s+powerful\s+and\s+influential\s+businessman\b", "between Prasad and his powerful businessman father-in-law GVR"),
         (r"\bhis\s+father-in-law,\s*([A-Z][A-Za-z]{2,15}),\s*a\s+([^.,;]{4,45})", r"his \2 father-in-law \1"),
-        (r"\bis\s+short-lived\s+due\s+to\s+(?:a|an)\s+severe\s+ideological\s+rift\b", "breaks down fast after a major ego clash"),
-        (r"\bthe\s+conflict\s+escalates\s+to\s+the\s+point\s+that\b", "the fight gets so ugly that"),
+        (r"\bis\s+short-lived\s+due\s+to\s+(?:a|an)\s+(?:severe\s+)?ideological\s+(?:rift|clash|differences)\b", "breaks down fast after a major ego clash"),
+        (r"\b(?:severe\s+|growing\s+)?ideological\s+(?:rift|clash|differences)\b", "ego clash and thinking differences"),
+        (r"\bthe\s+conflict\s+escalates\s+(?:violently\s+)?to\s+the\s+point\s+that\b", "the fight gets so serious that"),
+        (r"\bescalates\s+violently\b", "gets super serious"),
+        (r"\baccelerates?\s+(?:their\s+)?marriage'?s?\s+downfall\b", "breaks their marriage fast"),
         (r"\bare\s+forced\s+to\s+divorce\b", "end up getting a divorce"),
-        (r"\blongs\s+for\s+(?:an|a)\s+opportunity\s+to\s+reunite\s+with\b", "waits desperately for one chance to reunite with"),
-        (r"\bseizing\s+the\s+chance\s+to\s+reconnect\s+with\b", "grabbing that chance to get close to"),
+        (r"\blongs\s+for\s+(?:an|a)\s+opportunity\s+to\s+reunite\s+with\b", "waits for one chance to get back with"),
+        (r"\bseizing\s+the\s+chance\s+to\s+reconnect\s+with\b", "using this chance to get close to"),
         (r"\badopts\s+a\s+new\s+identity\s+and\s+secures\s+a\s+position\b", "uses a fake identity and joins"),
         (r"\bdespite\s+her\s+initial\s+shock,\s*", "even though she gets shocked at first, "),
+        (r"\bleads?\s+to\s+a\s+deep\s+realization\b", "leaves everyone shocked"),
+        (r"\bcontinues?\s+his\s+efforts\s+to\s+redeem\s+himself\b", "tries hard to win their trust back"),
+        (r"\blead\s+security\s+advisor\b", "main security officer"),
+        (r"\brecognizing\s+the\s+seriousness\s+of\s+the\s+threat,?\s*", "seeing how serious the threat is, "),
+        (r"\bappoints?\s+([A-Z][a-z]+)\s+as\b", r"puts \1 as"),
         (r"\bwith\s+the\s+dual\s+aim\s+of\b", "with two clear plans:"),
+        (r"\bamid\s+wedding\s+preparations\s+and\s+family\s+misunderstandings,?\s*", "in the middle of wedding plans and family fights, "),
         (r"\bcomplications\s+arise\s+when\b", "just then, big trouble starts when"),
-        (r"\bconcludes\s+that\s+the\s+real\s+target\s+was\b", "discovers the real twist that the actual target was"),
-        (r"\bsubsequently\s+attacks\b", "comes directly to attack"),
-        (r"\bultimately\s+earns\s+the\s+forgiveness\s+of\b", "finally wins back the trust and forgiveness of"),
+        (r"\binvestigates?\b", "checks into"),
+        (r"\bconcludes\s+that\s+the\s+real\s+target\s+was\b", "finds the shocking twist that the real target was"),
+        (r"\bsubsequently\s+attacks\b", "comes straight to attack"),
+        (r"\bultimately\s+earns\s+the\s+forgiveness\s+of\b", "finally wins back the forgiveness of"),
+        (r"\bsubsequently\b", "next"),
+        (r"\bultimately\b", "finally"),
+        (r"\bantagonist\b|\badversary\b", "villain"),
+        (r"\bassassination\s+attempt\b", "murder attack"),
+        (r"\bintervenes?\b", "steps in"),
+        (r"\breconciles?\b", "makes peace"),
+        (r"\bnavigates?\b", "handles"),
+        (r"\bcatastrophic\b|\bdevastating\b|\bformidable\b|\bmonumental\b", "big"),
+        (r"\bhighlights?\b|\bunderscores?\b|\bexemplifies\b", "shows"),
+        (r"\bcomplex\b|\bintricate\b", "tough"),
+        (r"\bdelicate\b|\bfragile\b", "shaky"),
+        (r"\bconcocts?\b|\bhatches\b|\bdevises?\b", "makes"),
+        (r"\bscheme\b", "plan"),
+        (r"\bcustody\b", "jail"),
+        (r"\bshort-lived\b", "short"),
+        (r"\bheated\s+argument\b", "big fight"),
+        (r"\bphysical\s+altercation\b", "big fight"),
     )
     for pat, rep in rewrites:
         s = re.sub(pat, rep, s, flags=re.IGNORECASE)
@@ -2284,14 +2588,6 @@ _CHAR_TRANSLIT_CACHE: Dict[Tuple[str, str], str] = {}
 _SENT_SPLIT_RE = re.compile(r"(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<=[.!?])\s+")
 
 
-def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_variants: bool = True) -> Dict[str, str]:
-    """Maps native-script transliterations of story character/city names back to crisp English spelling."""
-    out: Dict[str, str] = {}
-    _COMMON_INDIC_COLLISIONS = {
-        "vara", "garu", "mana", "katha", "part", "hero", "zero", "city", "maya", "rama",
-        "gita", "nila", "kala", "pelli", "prema", "mass", "john", "doe", "king", "animal",
-        "kingdom", "eagle", "businessman",
-    }
 def _translate_google_resilient(lines: List[str], target_lang: str) -> List[str]:
     """Batch-translates lines in compact chunks across clients5 -> gtx -> mymemory with cache & zero 429 overload."""
     out = list(lines)
@@ -2383,7 +2679,8 @@ def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_var
     _COMMON_INDIC_COLLISIONS = {
         "the", "and", "his", "her", "police", "city", "mayor", "gang", "baby", "wife", "son",
         "king", "queen", "mass", "john", "doe", "animal", "kingdom", "eagle", "businessman",
-        "god", "auto", "driver", "village", "maya", "raju",
+        "god", "auto", "driver", "village", "maya", "raju", "vara", "garu", "mana", "katha",
+        "part", "hero", "zero", "gita", "nila", "kala", "pelli", "prema", "target", "story",
     }
     clean_list: List[str] = []
     for raw_n in names:
@@ -2890,6 +3187,7 @@ def generate_recap_beat_plan_from_cues(
     )
     # Deduplicate repetitive dialogue, song lyrics, and noisy filler cues
     _filler_re = re.compile(r"^(?:yes|no|yeah|ok|okay|hello|hi|hey|please|sorry|thank you|thanks|madam|sir|hm+|uh+|ah+|what|why|la+|na+|oh+)[.!?, ]*$", re.IGNORECASE)
+    _dialogue_quote_re = re.compile(r"\b(?:i|i'm|i'll|we|we're|our|you|your|you're|my|mine|me|nuvvu|nenu|meeru|manam|mee|naa|please|sir|madam)\b", re.IGNORECASE)
     _song_re = re.compile(r"(?:♪|\b(?:la\s+la|oh\s+oh|na\s+na|hey\s+hey|baby\s+baby)\b)", re.IGNORECASE)
     filtered_cues: List[Tuple[float, float, str]] = []
     prev_toks: set[str] = set()
@@ -2901,7 +3199,7 @@ def generate_recap_beat_plan_from_cues(
         import unicodedata
         clean_t = "".join(ch for ch in clean_t if unicodedata.category(ch) not in ("So", "Sk"))
         clean_t = re.sub(r"\s+", " ", clean_t).strip()
-        if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t) or _song_re.search(clean_t):
+        if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t) or _song_re.search(clean_t) or _dialogue_quote_re.search(clean_t):
             continue
         cue_sig = re.sub(r"[^a-z0-9\u0c00-\u0c7f\u0900-\u097f]+", "", clean_t.lower())
         if cue_sig and cue_sig in seen_cue_text:
@@ -2944,8 +3242,8 @@ def generate_recap_beat_plan_from_cues(
             best_c = max(cand_cues, key=lambda c: sum(2 for k in twist_kws if k in c[2].lower()) + len(c[2]) * 0.02)
             end_t = max(start_t + max(30.0, duration_sec * 0.15), min(end_guard, best_c[1] + 25.0))
 
-    min_beats = 4 if target_duration < 45 else 12
-    num_beats = max(min_beats, min(180, int(round(float(target_duration or 240.0) / 5.5)) + 3))
+    min_beats = 4 if target_duration < 45 else max(12, int(round(max(45.0, float(target_duration or 240.0)) / 6.0)) + 2)
+    num_beats = max(min_beats, min(160, int(round(float(target_duration or 240.0) / 5.8)) + 3))
     if duration_sec < 90.0:
         num_beats = min(num_beats, max(4, int(duration_sec / 3.5) + 2))
     step = (end_t - start_t) / float(max(1, num_beats - 2))
@@ -3010,36 +3308,39 @@ def generate_recap_beat_plan_from_cues(
     else:
         intro_base = f"Today we dive into the story of {en_prefix}{movie_name}."
 
-    # Build a curiosity-gap cold-open hook strictly grounded to opening_premise (no Qwen inventions)
+    # Build a Claude-style viral cold-open curiosity hook grounded to central dilemma/conflict (so Scene 1 != Scene 2!)
     intro_hook_en = ""
-    raw_premise = str((story_info or {}).get("opening_premise") or "").strip()
-    if not raw_premise and story_info and story_info.get("story_beats"):
-        raw_premise = " ".join(str(b) for b in (story_info.get("story_beats") or [])[:2]).strip()
+    story_beats_hook = list((story_info or {}).get("story_beats") or [])
+    raw_premise = " ".join(str(b) for b in story_beats_hook[:3]).strip()
+    if not raw_premise:
+        raw_premise = str((story_info or {}).get("opening_premise") or "").strip()
     story_chars = list((story_info or {}).get("characters") or [])
     if raw_premise and has_ready_llm:
         raw_hk = _llm_chat_generate(
             llm_director,
             (
-                f"Summarize ONLY the opening conflict of '{story_info.get('title_resolved') or movie_name}' in ONE simple spoken English sentence (10-15 words). "
-                "Stay 100% faithful to the input facts — NEVER invent words like empire, loyalty, or secret agent. NO questions."
+                f"Write a gripping 2-sentence YouTube movie-recap viral cold-open hook (18-26 words total) for '{story_info.get('title_resolved') or movie_name}'. "
+                "Start with the hero's REAL job/conflict and urgent dilemma from the facts given to hook viewers immediately. "
+                "Keep every character's real job and name 100% accurate, NEVER swap roles or spoil the ending."
             ),
-            raw_premise[:340],
-            max_tokens=50,
+            raw_premise[:520],
+            max_tokens=80,
         )
         if raw_hk:
-            cand_hk = _clean_english_plot_line(_SENT_SPLIT_RE.split(raw_hk)[0])
+            hk_sents = [s.strip() for s in _SENT_SPLIT_RE.split(raw_hk) if s.strip()][:2]
+            cand_hk = _simplify_plot_for_narration(_clean_english_plot_line(" ".join(hk_sents)), max_words=32)
             prem_toks = {w for w in re.findall(r"[a-z]{3,}", raw_premise.lower()) if w not in ("the", "and", "his", "her", "with")}
             hk_toks = {w for w in re.findall(r"[a-z]{3,}", cand_hk.lower()) if w not in ("the", "and", "his", "her", "with")}
-            bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
+            bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent", "king", "traitor", "kingdom", "throne"))
             bad_geo = any(g in cand_hk.lower() and g not in raw_premise.lower() for g in ("village", "small village", "rural", "town"))
             bad_save = ("save" in cand_hk.lower() and "money" in raw_premise.lower() and "money" not in cand_hk.lower())
             bad_flip = any(w in raw_premise.lower() for w in ("never", "respect", "loves", "dotes")) and any(w in cand_hk.lower() for w in ("disrespect", "betray", "disappoint", "ignores", "hates"))
-            if not bad_inv and not bad_geo and not bad_save and not bad_flip and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
+            if not bad_inv and not bad_geo and not bad_save and not bad_flip and len(cand_hk.split()) >= 8 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
-            premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=20)
+            premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=24)
             if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
-                intro_hook_en = premise_first
+                intro_hook_en = f"{premise_first.rstrip('.!?')}, and that is when the real trouble starts."
     char_glossary = ", ".join(story_chars[:6])
     cast_summary = str((story_info or {}).get("cast_summary") or "").strip()
     if cast_summary and len(char_glossary) < 180:
@@ -3048,12 +3349,7 @@ def generate_recap_beat_plan_from_cues(
     eng_to_te_intro = {v: k for k, v in name_restore_intro.items()}
     if intro_hook_en:
         hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
-        if language == "te" and mix_norm == "natural_mix":
-            intro_raw = f"{hook_loc} — ఇదే {movie_name} కథ, స్టార్ట్ చేద్దాం!"
-        elif language == "te":
-            intro_raw = f"{hook_loc} — ఇదే {movie_name} కథ!"
-        else:
-            intro_raw = f"{hook_loc} ({movie_name})"
+        intro_raw = hook_loc
     else:
         intro_raw = intro_base
     intro_tts = _to_telugu_tts_phonetic(intro_raw, eng_to_te_intro) if language == "te" else _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
@@ -3077,26 +3373,20 @@ def generate_recap_beat_plan_from_cues(
     story_beats_list = list((story_info or {}).get("story_beats") or [])
     has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
     pre_non_empty: Optional[List[Dict[str, str]]] = None
+    min_needed_chaps = max(6, min(145, int(round(max(45.0, float(target_duration or 240.0)) / 6.0)) + 2))
     if has_story_beats:
-        # Respect requested `target_duration`! Never collapse a 4 min (240s) video down to 45s-100s
-        # just because online plot info is short; keep enough chronological beats (~9.2s each)
-        # so intermediate scenes cover the actual movie footage & dialogue cleanly!
-        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 5.5)) + 3)
         if total_chaps < min_needed_chaps and duration_sec > 180.0:
             total_chaps = min_needed_chaps
         pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
         non_empty = [a for a in pre_alloc if a.get("plot")]
         real_plot_cnt = len(non_empty)
-        if real_plot_cnt >= min_needed_chaps and total_chaps > real_plot_cnt:
-            extra_cues_cnt = sum(1 for c in cues if "crucial visual confrontation" not in c[2].lower() and len(c[2].strip()) >= 16)
-            if target_duration <= max(480.0, real_plot_cnt * 24.0) or extra_cues_cnt < real_plot_cnt:
-                total_chaps = real_plot_cnt
-                pre_non_empty = non_empty
-    elif duration_sec > 180.0:
-        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 5.5)) + 3)
-        if total_chaps < min_needed_chaps:
-            total_chaps = min_needed_chaps
-    cand_count = max(total_chaps, min(60, int(round(total_chaps * 1.35)))) if has_story_beats else min(60, int(round(total_chaps * 1.25)))
+        # Keep `total_chaps >= min_needed_chaps` so 4-min (240s) and 10-min (600s) targets NEVER collapse to 2m!
+        if real_plot_cnt >= min_needed_chaps and total_chaps > real_plot_cnt and float(target_duration or 240.0) <= real_plot_cnt * 7.0:
+            total_chaps = max(min_needed_chaps, real_plot_cnt)
+            pre_non_empty = non_empty
+    elif duration_sec > 180.0 and total_chaps < min_needed_chaps:
+        total_chaps = min_needed_chaps
+    cand_count = max(total_chaps, min(155, int(round(total_chaps * 1.25)))) if has_story_beats else min(155, int(round(total_chaps * 1.2)))
     cand_step = (end_t - start_t) / float(max(1, cand_count))
 
     cand_specs: List[Dict[str, Any]] = []
@@ -3353,8 +3643,8 @@ def generate_recap_beat_plan_from_cues(
                 female_names.append(ch_n)
             elif m_hits > f_hits:
                 male_names.append(ch_n)
-    if has_ready_llm and chapter_specs and not story_bible:
-        if True:
+    if has_ready_llm and chapter_specs:
+        if not story_bible:
             sample_digest = "\n".join(
                 f"[{int(sp['scene_s']//60):02d}:{int(sp['scene_s']%60):02d}] {sp['snippet'][:160]}"
                 for sp in chapter_specs[::max(1, len(chapter_specs) // 10)][:10]
@@ -3381,9 +3671,9 @@ def generate_recap_beat_plan_from_cues(
             prev_ctx = f"{prev_plot_ctx}ALREADY NARRATED (connect smoothly; NEVER repeat these facts or emotions):\n{prev_tail}\n" if prev_tail else prev_plot_ctx
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style (Viral Telugu YouTube Recap Skill): Tell an irresistible gripping story like top Telugu recap storytellers — "
-                "hook curiosity immediately, highlight WHY each move matters, connect cause-and-effect smoothly ('because of this twist...', 'meanwhile...'), "
-                "convert visual actions into dramatic story stakes (NEVER narrate neutral camera posture like 'stands looking serious'), and keep wording natural everyday spoken English ready for casual Telugu."
+                "Style (Viral Telugu YouTube Recap Skill): Write like an engaging human storyteller explaining the movie to a friend — "
+                "punchy active voice, ultra-simple everyday words, connect cause-and-effect ('because of that...', 'right then...'), "
+                "and make viewers eager to see what happens next!"
                 if tone_norm == "viral_hook"
                 else (
                     "Style (Fast Action Thriller): Crisp 12-17 word punchy active sentences connecting moves, betrayals, and fast turns seamlessly."
@@ -3391,23 +3681,26 @@ def generate_recap_beat_plan_from_cues(
                     else "Style (Serious Storyteller): Natural, gripping conversational narrative highlighting character motives and consequences."
                 )
             )
-            len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
+            len_rule = (
+                "2 crisp spoken sentences, 22-30 words total"
+                if float(target_duration or 240.0) >= 180.0
+                else ("12-18 words" if tone_norm == "fast_thriller" else "16-24 words")
+            )
             sys_p = (
                 f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
-                "STRICT STORYTELLING RULES (ZERO OFF-SCREEN ACTOR NEWS & ZERO FILLER):\n"
-                f"1. Every [index] sentence ({len_rule}) MUST explicitly describe: (a) WHO is acting (use character names ONLY when given in Plot/Said, never actor gossip), (b) WHAT specific tension/move happens, and (c) WHY it raises stakes.\n"
-                "2. Connect smoothly from ALREADY NARRATED, and NEVER repeat the opening synopsis or duplicate an emotion already told.\n"
-                "3. Stay 100% inside the fictional movie — NEVER include off-screen actor career news, interviews, box office, debut trivia, dates/clock times, camera/frame words, or generic clichés.\n"
-                "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
+                "STRICT STORYTELLING RULES:\n"
+                f"1. Every [index] line ({len_rule}) MUST use ULTRA-SIMPLE everyday 5th-grade English words ready for casual spoken Telugu/Tinglish — "
+                "BANNED words: ideological, navigate, catastrophic, devastating, formidable, highlight, underscore, fragile, delicate, confrontation, tension, short-lived, antagonism, escalation, redemption, reconciliation, scheme, custody.\n"
+                "2. Show WHO acts (preserve exact character names and roles), WHAT happens now, and WHY it matters. NEVER invent kings, kingdoms, cats, mats, rooms, tears, or off-screen actor trivia.\n"
+                "3. Connect smoothly from ALREADY NARRATED without repeating previous plot facts or emotions, and NEVER use 1st/2nd person ('I', 'you', 'we').\n"
+                "4. Start directly with the narration sentence — NEVER write headings, dates, camera terms, or explanations.\n"
                 "Output strictly: [index] <your sentence>"
             )
             has_any_plot_in_chunk = any(sp.get("story_slice") for sp in chunk)
-            # Only pass CHARACTER ROLES when Plot anchors exist in this chunk so Qwen doesn't shoehorn hero/villain names onto random dancers/workers!
             role_note = glossary_hint if has_any_plot_in_chunk else (f"STORY CONTEXT: {raw_premise[:220]}\n" if raw_premise else "")
             usr_p = f"{role_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
             raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 120 * len(chunk)))
             accepted_recent: List[str] = []
-            # Primary parser: clean [idx] / idx: / idx. numbered lines
             for raw_ln in (raw_out or "").splitlines():
                 m_ln = re.match(r"^\s*(?:\[(\d+)\]|(\d+)[\]:.)\-])\s*(.+)$", raw_ln.strip())
                 if not m_ln:
@@ -3417,17 +3710,16 @@ def generate_recap_beat_plan_from_cues(
                 if not txt_v or set(txt_v) <= {".", " ", '"', "'"}:
                     continue
                 sents = [s.strip() for s in _SENT_SPLIT_RE.split(txt_v) if s.strip()]
-                merged_s = sents[0] if sents else txt_v
-                # Reject multi-sentence summaries echoing previous scenes; allow complete causal sentences up to 28 words
-                if len(sents) >= 3 or len(merged_s.split()) > 28:
+                _join_two = (len(sents) >= 2 and float(target_duration or 240.0) >= 180.0 and len((sents[0] + " " + sents[1]).split()) <= 36)
+                merged_s = f"{sents[0]} {sents[1]}" if _join_two else (sents[0] if sents else txt_v)
+                if len(sents) >= 4 or len(merged_s.split()) > 38:
                     continue
-                if len(merged_s.split()) < 7 and len(sents) == 2 and len((merged_s + " " + sents[1]).split()) <= 24:
+                if not _join_two and len(merged_s.split()) < 7 and len(sents) == 2 and len((merged_s + " " + sents[1]).split()) <= 28:
                     merged_s = f"{merged_s.rstrip('.!?')}, and {sents[1][0].lower() + sents[1][1:]}"
-                txt_clean = _simplify_plot_for_narration(_strip_visual_furniture(merged_s), max_words=28)
+                txt_clean = _simplify_plot_for_narration(_strip_visual_furniture(merged_s), max_words=36)
                 if txt_clean:
                     narrations[idx_v] = txt_clean
                     accepted_recent.append(txt_clean)
-            # JSON fallback if model wrapped response in JSON
             if not accepted_recent and raw_out:
                 try:
                     m_js = re.search(r"\{.*\}", raw_out, re.DOTALL)
@@ -3438,7 +3730,7 @@ def generate_recap_beat_plan_from_cues(
                                 raw_t = str(item.get("text") or "").strip()
                                 if raw_t and set(raw_t) > {".", " "}:
                                     first_sent = _SENT_SPLIT_RE.split(raw_t)[0]
-                                    txt_clean = _simplify_plot_for_narration(first_sent, max_words=22)
+                                    txt_clean = _simplify_plot_for_narration(first_sent, max_words=24)
                                     if txt_clean:
                                         narrations[int(item["i"])] = txt_clean
                                         accepted_recent.append(txt_clean)
@@ -3461,8 +3753,18 @@ def generate_recap_beat_plan_from_cues(
             return False
         if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger|the film follows|the movie follows|directed by|box office|makes his debut|makes her debut|after proving|teamed up with|reappears on screen|press meet|audio launch|in this frame|the immediate setting|background is blurred)\b", low) or "dramatic story moment" in low or any(lbl in low for lbl in ("visual:", "dialogue:", "plot:", "screen:", "said:", "action:", "actioncue:")):
             return False
+        # Reject raw 1st/2nd-person character dialogue fragments & broken single-letter Whisper glitches
+        if re.search(r"\b(?:i|i'm|i'll|we|we're|our|you|your|you're|my|mine|me|please|sir|madam)\b", low):
+            return False
+        if re.search(r"\s[b-hj-z]\s", f" {low} "):
+            return False
+        # Reject hallucinated fantasy/non-movie sentences (king, cat, mat, dialogue fragments)
+        if _halluc_global_re.search(b_low := low) and not _halluc_global_re.search((story_bible or "").lower()):
+            return False
+        if re.search(r"\b(?:nuvvu|nenu|meeru|manam|cat|mat|mandali|rajadrohi|saikalajist)\b", b_low):
+            return False
         toks = re.findall(r"[a-z]{3,}", low)
-        if len(s.split()) < 5:
+        if len(s.split()) < 6:
             return False
         # Reject degenerate single-line LLM word loops (e.g. "warehouse by harbor, warehouse at harbor")
         from collections import Counter as _Cnt
@@ -3471,8 +3773,6 @@ def generate_recap_beat_plan_from_cues(
             return False
         non_latin = len(re.findall(r"[\u0400-\u05ff\u0900-\u0d7f\u3040-\u9fff]", s))
         if non_latin >= 2:
-            return False
-        if re.search(r"\b(?:sir|madam|hello|hi|thank you|one second|what happened|how are you)\b", low) and len(s.split()) <= 7:
             return False
         return True
 
@@ -3522,6 +3822,8 @@ def generate_recap_beat_plan_from_cues(
             "secret agent", "flying", "spy", "undercover cop", "detective", "artifact", "hope", "challenges",
             "lawyer", "attorney", "doctor", "judge", "to escape", "closer to work", "avoiding",
             "festival", "harvest", "wise old", "farmer", "government's promises",
+            "king", "kingdom", "traitor", "council", "execute", "empty apartment", "tears streaming",
+            "heart pounding", "fist clenched", "storms off",
         ):
             if inv_role in cl_low and inv_role not in sl_low and inv_role not in bible_low:
                 return False
@@ -3531,6 +3833,7 @@ def generate_recap_beat_plan_from_cues(
     seen_en: List[str] = ([intro_hook_en] if intro_hook_en else [])
     raw_en_lines: List[str] = []
     kept_specs: List[Dict[str, Any]] = []
+    _halluc_global_re = re.compile(r"\b(?:king|kingdom|traitor|council|execute|empty apartment|tears streaming|fist clenched|storms off)\b", re.IGNORECASE)
     _weak_vlm_re = re.compile(
         r"^(?:the frame|it shows|two people|a person|a man|a woman)?\s*(?:is|are)?\s*(?:looking at the camera|standing still|smiling)\.?$",
         re.IGNORECASE,
@@ -3545,6 +3848,9 @@ def generate_recap_beat_plan_from_cues(
         has_scene_evidence = has_real_cue or has_real_visual
         # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot or real Scene Audio/Video!)
         llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=32)
+        if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
+            if _halluc_global_re.search(llm_c) and not _halluc_global_re.search(story_bible or ""):
+                llm_c = ""
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             if sp.get("story_slice"):
                 if _is_faithful_to_slice(llm_c, sp["story_slice"]):
@@ -3592,21 +3898,22 @@ def generate_recap_beat_plan_from_cues(
                     if not near_exact:
                         cand = ss_c
                         break
-        # 4. Concrete visual+dialogue fallback directly from observed movie scene (`vlm_desc` + `spoken_clues`) — ZERO fake clichés!
+        # 4. Concrete 3rd-person visual/story progression (NEVER dump raw 1st/2nd-person Whisper quotes verbatim!)
         if not cand and has_scene_evidence:
             vis_part = re.sub(r"^(?:Action|ActionCue|Plot|Visual|Said|Dialogue)\s*:\s*", "", _clean_english_plot_line(vlm_s), flags=re.IGNORECASE).strip()
-            cue_part = re.sub(r"^(?:Action|ActionCue|Plot|Visual|Said|Dialogue)\s*:\s*", "", _clean_english_plot_line((sp.get("scene_cues") or [cue_s])[0]), flags=re.IGNORECASE).strip() if cue_s else ""
-            if vis_part and cue_part and len(cue_part.split()) >= 4:
-                combined = f"{vis_part.rstrip('.!?')}, where the conversation reveals {cue_part[0].lower() + cue_part[1:]}"
-            else:
-                combined = cue_part if (cue_part and len(cue_part.split()) >= 6) else vis_part
-            vis_best = _simplify_plot_for_narration(combined, max_words=28)
-            _min_need = max(12, int(round(float(target_duration or 240.0) / 9.0)))
+            if vis_part and len(vis_part.split()) >= 6 and has_ready_llm:
+                rewr_v = _llm_chat_generate(
+                    llm_director,
+                    "Rewrite this visual moment into ONE gripping 3rd-person movie-recap sentence (12-20 words) connecting naturally to the story stakes. ZERO camera words, ZERO first/second person quotes.",
+                    f"Previous beat: {(seen_en[-1] if seen_en else raw_premise)[:180]}\nVisual action now: {vis_part[:200]}",
+                    max_tokens=55,
+                )
+                vis_part = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(rewr_v or "")[0] or vis_part, max_words=28)
+            vis_best = _simplify_plot_for_narration(vis_part, max_words=28)
+            _min_need = max(12, int(round(float(target_duration or 240.0) / 7.5)))
             _ov_tol = 0.68 if len(raw_en_lines) < _min_need else 0.56
-            if vis_best and len(vis_best.split()) >= 5 and _is_clean_story_narration(vis_best) and not _is_repetitive(vis_best, seen_en, max_overlap=_ov_tol):
+            if vis_best and len(vis_best.split()) >= 6 and _is_clean_story_narration(vis_best) and not _is_repetitive(vis_best, seen_en, max_overlap=_ov_tol):
                 cand = vis_best
-        # Still never fall back to vague generic 'safe_bridges' ('rivals clash', 'multiple characters collect');
-        # skip only genuinely empty/song/ungrounded slots!
         if not cand:
             continue
         seen_en.append(cand)
@@ -3614,6 +3921,95 @@ def generate_recap_beat_plan_from_cues(
         kept_specs.append(sp)
     chapter_specs = kept_specs
 
+    # Spoken duration calibration: if user wants 4m-10m+, pull ONLY genuinely unused chronological beats
+    # from `story_beats_list` (never duplicate any slice already mapped into `chapter_specs`!)
+    def _est_recap_sec(lines_in: List[str], intro_txt: str) -> float:
+        tot_w = len((intro_txt or "").split()) + sum(len((x or "").split()) for x in lines_in)
+        return (tot_w / 2.35) + (len(lines_in) * 0.28) + 4.5
+
+    est_now = _est_recap_sec(raw_en_lines, intro_hook_en or intro_base)
+    if float(target_duration or 240.0) >= 120.0 and est_now < float(target_duration) * 0.90 and story_beats_list:
+        already_used_slices = [str(sp.get("story_slice") or "") for sp in chapter_specs if sp.get("story_slice")]
+        for sb_raw in story_beats_list:
+            if _est_recap_sec(raw_en_lines, intro_hook_en or intro_base) >= float(target_duration) * 0.96:
+                break
+            sb_raw_l = str(sb_raw).strip()
+            if any(sb_raw_l in u_s or u_s in sb_raw_l for u_s in already_used_slices if u_s):
+                continue
+            for sub_part in _SENT_SPLIT_RE.split(sb_raw_l):
+                sb_c = _simplify_plot_for_narration(sub_part, max_words=32)
+                if (
+                    sb_c
+                    and _is_clean_story_narration(sb_c)
+                    and not _is_repetitive(sb_c, seen_en + raw_en_lines + already_used_slices, max_overlap=0.40)
+                ):
+                    frac = min(0.95, max(0.05, story_beats_list.index(sb_raw) / float(max(1, len(story_beats_list) - 1))))
+                    s_pos = max((chapter_specs[-1]["scene_e"] + 1.0) if chapter_specs else start_t, min(end_t - 6.0, start_t + frac * (end_t - start_t)))
+                    sp_new = {
+                        "scene_s": round(s_pos, 2),
+                        "scene_e": round(min(float(duration_sec or 9999.0), s_pos + 8.0), 2),
+                        "auto_mode": "dynamic",
+                        "idx": len(raw_en_lines),
+                        "story_slice": sb_raw_l,
+                    }
+                    ins_idx = len(chapter_specs)
+                    for k_i, k_sp in enumerate(chapter_specs):
+                        if k_sp["scene_s"] > sp_new["scene_s"]:
+                            ins_idx = k_i
+                            break
+                    raw_en_lines.insert(ins_idx, sb_c)
+                    chapter_specs.insert(ins_idx, sp_new)
+                    seen_en.append(sb_c)
+                    already_used_slices.append(sb_raw_l)
+        cur_floor = title_e + 1.0
+        for sp_fix in chapter_specs:
+            if sp_fix["scene_s"] < cur_floor:
+                sp_fix["scene_s"] = round(cur_floor, 2)
+                sp_fix["scene_e"] = round(min(float(duration_sec or 9999.0), sp_fix["scene_s"] + 7.5), 2)
+            cur_floor = max(cur_floor, sp_fix["scene_s"] + 1.0)
+
+    # Short-beat depth expansion: if script falls short of `target_duration` (4m/10m) after exhausting unique plots,
+    # enrich brief <18-word chronological beats with a vivid 2nd sentence anchored strictly to `story_bible` (ZERO duplicates!)
+    est_now = _est_recap_sec(raw_en_lines, intro_hook_en or intro_base)
+    if float(target_duration or 240.0) >= 180.0 and est_now < float(target_duration) * 0.90 and has_ready_llm:
+        need_w = int(round((float(target_duration) * 0.96 - est_now) * 2.35))
+        added_w = 0
+        # Spread enrichment evenly across brief chronological beats
+        cand_indices = [idx_k for idx_k, ln_k in enumerate(raw_en_lines) if len(ln_k.split()) <= 18]
+        for idx_k in cand_indices:
+            if added_w >= need_w:
+                break
+            cur_ln = raw_en_lines[idx_k]
+            ctx_slice = str(chapter_specs[idx_k].get("story_slice") or cur_ln)
+            next_ln = raw_en_lines[idx_k + 1] if idx_k + 1 < len(raw_en_lines) else ""
+            deep_out = _llm_chat_generate(
+                llm_director,
+                (
+                    "Rewrite ONLY this single movie scene cleanly in 2 short everyday spoken sentences (22-28 words total). "
+                    "Focus 100% on the action and immediate suspense inside THIS scene only using ALL original character names. "
+                    "Use ultra-simple 5th-grade English ONLY, ZERO spoilers of later events, ZERO off-screen actor news."
+                ),
+                f"Scene fact: {ctx_slice}",
+                max_tokens=80,
+            )
+            if not deep_out:
+                continue
+            d_sents = [s.strip() for s in _SENT_SPLIT_RE.split(deep_out) if s.strip()][:2]
+            if not d_sents:
+                continue
+            if len(d_sents) == 2 and _is_repetitive(d_sents[1], [d_sents[0]], max_overlap=0.52):
+                continue
+            d_clean = _simplify_plot_for_narration(" ".join(d_sents), max_words=32)
+            if (
+                d_clean
+                and len(d_clean.split()) > len(cur_ln.split()) + 4
+                and _is_clean_story_narration(d_clean)
+                and not (_halluc_global_re.search(d_clean) and not _halluc_global_re.search(story_bible or ""))
+                and (not ctx_slice or _is_faithful_to_slice(d_clean, ctx_slice))
+                and (not next_ln or not _is_repetitive(d_clean, [next_ln], max_overlap=0.45))
+            ):
+                added_w += len(d_clean.split()) - len(cur_ln.split())
+                raw_en_lines[idx_k] = d_clean
     if progress_cb:
         progress_cb(95, f"Translating {len(raw_en_lines)} story scenes to {language.upper()}...")
     _common_caps = {
@@ -3720,8 +4116,8 @@ def generate_recap_beat_plan_from_cues(
         seen_final.append(fl_c)
 
     cta_by_lang = {
-        ("te", "natural_mix"): "Next ఏం జరుగుతుందో చూడాలంటే, Part 2 కోసం ఇప్పుడే subscribe చేసి bell icon click చేయండి.",
-        ("te", "pure_native"): "తర్వాత ఏం జరుగుతుందో తెలుసుకోవాలంటే పార్ట్ టూ కోసం ఇప్పుడే సబ్ స్క్రైబ్ చేసి బెల్ ఐకాన్ నొక్కండి.",
+        ("te", "natural_mix"): f"ఇక {movie_name} లో దీని తర్వాత ఏం జరుగుతుందో చూడాలంటే, Part 2 కోసం ఇప్పుడే subscribe చేసి bell icon click చేయండి.",
+        ("te", "pure_native"): f"ఇక {movie_name} కథలో తర్వాత ఏం జరుగుతుందో చూడాలంటే పార్ట్ టూ కోసం ఇప్పుడే సబ్ స్క్రైబ్ చేసి బెల్ ఐకాన్ నొక్కండి.",
         ("hi", "natural_mix"): "Next क्या होने वाला है ये देखने के लिए Part 2 के लिए अभी subscribe करके bell icon click करें।",
         ("hi", "pure_native"): "आगे क्या होगा यह जानने के लिए भाग दो के लिए अभी सदस्यता लें।",
         ("ta", "natural_mix"): "Next என்ன நடக்கும் என்று பார்க்க, Part 2 க்கு இப்போவே subscribe செய்து bell icon click பண்ணுங்க.",
@@ -3958,20 +4354,20 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
 
 VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "natural": [
-        {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-IN-PrabhatNeural"}, "rate": "+13%", "pitch": "+0Hz"},
-        {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+13%", "pitch": "+0Hz"},
-        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+12%", "pitch": "+0Hz"},
-        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+13%", "pitch": "+0Hz"},
-        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+12%", "pitch": "+0Hz"},
-        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+13%", "pitch": "+0Hz"},
+        {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-IN-PrabhatNeural"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+7%", "pitch": "+0Hz"},
+        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+7%", "pitch": "+0Hz"},
+        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+8%", "pitch": "+0Hz"},
     ],
     "ai_voiceover": [
-        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-BrianNeural"}, "rate": "+13%", "pitch": "+0Hz"},
-        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Shruti Studio)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AriaNeural"}, "rate": "+13%", "pitch": "+1Hz"},
-        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Google Native)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "ml": "gtts:ml", "kn": "gtts:kn", "en": "gtts:en"}, "rate": "+14%", "pitch": "+0Hz"},
-        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Mohan Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+11%", "pitch": "-3Hz"},
-        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Shruti Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+14%", "pitch": "+2Hz"},
-        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Mohan Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+15%", "pitch": "-1Hz"},
+        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-BrianNeural"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Shruti Studio)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AriaNeural"}, "rate": "+8%", "pitch": "+0Hz"},
+        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Google Native)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "ml": "gtts:ml", "kn": "gtts:kn", "en": "gtts:en"}, "rate": "+10%", "pitch": "+0Hz"},
+        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Mohan Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+7%", "pitch": "-2Hz"},
+        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Shruti Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+9%", "pitch": "+1Hz"},
+        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Mohan Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+11%", "pitch": "-1Hz"},
     ],
 }
 
@@ -4228,11 +4624,15 @@ def generate_recap_script_only(
             lines_txt.append(f"[CLIFFHANGER CTA]: {b.cta_narration}")
         lines_txt.append("")
         srt_lines.append(f"{b.index}\n{_srt_ts(b.scene_start)} --> {_srt_ts(max(b.scene_start + 1.0, b.scene_end))}\n{b.narration}\n")
+    est_words = sum(len(str(b.narration or "").split()) for b in beats)
+    est_sec = round((est_words / 2.35) + (len(beats) * 0.28), 1)
     return {
         "beats": beats_to_dicts(beats),
         "script_text": "\n".join(lines_txt),
         "srt_text": "\n".join(srt_lines),
         "movie_duration": movie_dur,
+        "estimated_duration_sec": est_sec,
+        "estimated_words": est_words,
         "title_card_hit": title_hit,
         "story_sources": list(story_info.get("sources_used") or []),
         "resolved_title": str(story_info.get("title_resolved") or movie_name),

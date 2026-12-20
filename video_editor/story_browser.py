@@ -809,15 +809,20 @@ def browse_story_knowledge(
 
     merged_beats: List[str] = list(primary.get("story_beats") or [])
     seen_sigs = {re.sub(r"[^a-z0-9]+", "", s.lower())[:40] for s in merged_beats}
-    # Preserve pure chronological order whenever primary source (e.g. Wikipedia Plot / TVMaze)
-    # already provides a solid plot timeline (>= 6 beats); only backfill very short synopses!
-    if len(merged_beats) < 6:
+    # Preserve pure chronological order when primary source already provides rich coverage (>= 14 beats),
+    # or merge genuinely distinct complementary plot developments cleanly when > 12s/long recap needs more beats
+    if len(merged_beats) < 14:
         for extra in results[1:]:
             if len(merged_beats) >= 55:
                 break
             for s in (extra.get("story_beats") or []):
                 sig = re.sub(r"[^a-z0-9]+", "", s.lower())[:40]
-                if sig and sig not in seen_sigs and len(merged_beats) < 55:
+                s_toks = {w for w in re.findall(r"[a-z]{4,}", s.lower()) if w not in {"that", "this", "with", "from", "into", "their", "then"}}
+                overlaps = any(
+                    (len(s_toks & {w for w in re.findall(r"[a-z]{4,}", m_b.lower()) if w not in {"that", "this", "with", "from", "into", "their", "then"}}) / float(max(1, len(s_toks)))) >= 0.45
+                    for m_b in merged_beats
+                ) if s_toks else False
+                if sig and sig not in seen_sigs and not overlaps and len(merged_beats) < 55:
                     seen_sigs.add(sig)
                     merged_beats.append(s)
 
@@ -928,22 +933,22 @@ def allocate_story_slices_for_chapters(
     if not pool:
         return [{"plot": "", "bridge": ""} for _ in range(n_ch)]
 
-    # Expand ONLY long multi-event sentences where every split piece is a complete >=8-word clause with its own subject
+    # Expand long multi-event sentences whenever we need more beats for 4m/10m recaps
     expanded: List[str] = []
     _split_re = re.compile(
-        r"(?:;\s+|,\s+(?:and\s+(?=(?:he|she|they|[A-Z][a-z]+)\b)|where\s+(?=(?:he|she|they|[A-Z][a-z]+)\b))|\s+(?=where\s+(?:he|she|they)\b))",
+        r"(?:;\s+|,\s+(?:and\s+(?=(?:he|she|they|it|his|her|[A-Z][a-z]+)\b)|but\s+(?=(?:he|she|they|[A-Z][a-z]+)\b)|while\s+(?=(?:he|she|they|[A-Z][a-z]+)\b)|after\s+(?=(?:he|she|they|[A-Z][a-z]+)\b)|where\s+(?=(?:he|she|they|[A-Z][a-z]+)\b))|\s+(?=where\s+(?:he|she|they)\b))",
         re.IGNORECASE,
     )
     _weak_starts = ("later ", "eventually ", "soon ", "then ", "the media ", "this incident ")
     for s in pool:
-        if len(pool) < n_ch and len(s) > 105:
+        if len(pool) < n_ch and len(s) > 78:
             parts = _split_re.split(s)
             good_parts = []
             valid_split = len(parts) >= 2
             for raw_p in parts:
                 p = re.sub(r"^(?:and|but|while|where|which)\s+", "", raw_p.strip().lstrip(",; ")).strip().rstrip(",; ")
                 p_low = p.lower()
-                if len(p.split()) < 8 or any(p_low.startswith(ws) for ws in _weak_starts):
+                if len(p.split()) < 6 or any(p_low.startswith(ws) for ws in _weak_starts):
                     valid_split = False
                     break
                 if p[0].islower():

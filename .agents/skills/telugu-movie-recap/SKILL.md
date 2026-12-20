@@ -41,7 +41,12 @@ Never use stiff Sanskritized / Google-Translate textbook phrasing. Always use ev
 | అంచనాలకు సవాలుగా మారింది | పెద్ద ఛాలెంజ్ గా మారింది (`pedda challenge ga maarindi`) |
 | పెద్ద ఘర్షణకు వేదిక ఏర్పాటు చేశాడు | పెద్ద ఫైట్ కి దారి తీస్తుంది (`pedda fight ki daari teestundi`) |
 | కూలదోయగలడు / విచ్ఛిన్నం | కూల్చేయగలడు / బ్రేక్ అవుతుంది (`break chestadu`) |
+| భావజాలం / అహం ఘర్షణ | ఆలోచనల గొడవ / ego clash |
+| వివాహ పతనం / సాక్షాత్కారం | పెళ్లి బ్రేక్ / అసలు నిజం బయటపడటం |
+| సలహాదారు / నియమించారు / విరోధి | advisor / appoint చేశారు / villain |
 
-## 4. Hima TTS & Romanized Tinglish Sync Rules
-- Display `narration` in clean readable **Tinglish** (`honest`, `railway station`, `police`, `college`, `love`) OR **Natural Telugu + English Mix**, while keeping `tts_narration` 100% Telugu phonetic syllables (`హానెస్ట్`, `రైల్వే స్టేషన్`, `మాస్ జాతర`, `సబ్స్క్రైబ్` with no ASCII) so voice pronunciation stays natural and crisp.
-- Maintain continuous pacing (`~40–46` tightly grounded beats for a 4-minute recap, `<= 1.25s` breathing pause between beats, zero silent captionless gaps).
+## 4. Viral Hook, Raw-Quote Ban & Duration Pacing Rules
+- **Beat 1 Viral Cold-Open**: Jump straight into the central crisis / stakes / deadline (`Stakes -> Danger / Twist -> Curiosity`), never dry `"ide <Movie> katha, start cheddaam!"` filler. Reveal movie title + CTA cleanly at the climax/end CTA (`Subscribe / Part 2`).
+- **Ban Raw Whisper Dialogue Quotes**: Never emit raw 1st/2nd-person character dialogue fragments (`"Meeru mee intiki vastunnaru"`, `"Pakkaku dabbulivvandi"`). Always narrate in 3rd-person storyteller voice!
+- **Target Duration Math (~2.3 words/sec)**: Scale total spoken word budget (`~530 words` across ~38–44 scenes for **4 mins**; `~1,350 words` across ~85–95 scenes for **10 mins**), keeping pauses `<= 0.55s`.
+- **Natural Telugu + English Mix & Tinglish**: Keep everyday English loanwords (`ego clash`, `divorce`, `security officer`, `advisor`, `mentor`, `identity`, `target`, `murder attempt`, `villain`, `plan`, `shock`, `problem`, `serious`) intact while writing `tts_narration` in clean phonetic Telugu script so voices pronounce them naturally.
