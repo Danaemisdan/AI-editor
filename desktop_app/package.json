@@ -1,6 +1,6 @@
 {
   "name": "cinecut-studio-desktop",
-  "version": "1.0.49",
+  "version": "1.0.50",
   "description": "Cross-platform AI Movie Review & Movie Recap Video Studio for macOS, Windows, and Linux.",
   "main": "main.js",
   "scripts": {

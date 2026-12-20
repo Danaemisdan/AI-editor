@@ -34,6 +34,20 @@ const TEMPLATE_VAULT = {
     bg_removal_mode: 'face_cutout', narrator_mode: 'uploaded_announcer', intro_style: 'none', troll_frequency: 'elevate_emotion',
     sequence_blocks: ['hook', 'intro', 'review_body', 'outro'], custom_intro_clip: '', custom_outro_clip: '',
     prompt_template: 'Analyze every sentence of the review, cut in matching trailer shots, drop fitting trolls, and wrap cleanly in 60 seconds.'
+  },
+  tpl_qwen_svg_studio: {
+    id: 'tpl_qwen_svg_studio',
+    name: 'Qwen-SVG AI Motion Graphics',
+    explanation: 'Open-world visual research, live stroke-by-stroke SVG drawing, and video export at any timestamp length.',
+    description: '1.5B SVG Harness: 6 aesthetic styles, live stroke drawing, WebAudio C-DCT chime & MP4 render.',
+    template_type: 'qwen_svg', language: 'en', script_style: 'native', aspect_ratio: '9:16',
+    caption_preset: 'none', caption_position: 'bottom', caption_mode: 'none', pacing_mode: 'balanced',
+    target_duration: 10, video_mood: 'Qwen-SVG Motion Art', music_preference: 'no_music', music_track: 'none',
+    bgm_volume: 0.0, enable_title_card: false, enable_end_credits: false, enable_blur_in: false, enable_fades: true,
+    enable_watermark: false, watermark: 'none', watermark_position: 'top_right', title_accent: 'amber',
+    bg_removal_mode: 'none', narrator_mode: 'none', intro_style: 'none', troll_frequency: 'none',
+    sequence_blocks: ['svg_stage'], custom_intro_clip: '', custom_outro_clip: '',
+    prompt_template: 'Creative animated vector artwork'
   }
 };
 
@@ -92,11 +106,27 @@ const STORE_CATALOG = [
     is_bundle: false
   },
   {
+    id: 'pack_qwen_svg_studio',
+    badge: 'TEMPLATE 03',
+    name: 'Qwen-SVG AI Motion Graphics',
+    tagline: 'Open-world visual research, live stroke-by-stroke SVG drawing & MP4 video export at any duration.',
+    template_ids: ['tpl_qwen_svg_studio'],
+    price_usd: 19,
+    price_inr: 799,
+    languages: ['Telugu', 'Hindi', 'Tamil', 'English'],
+    highlights: [
+      '6 visual aesthetics with live stroke-by-stroke pen-draw reveal',
+      'Open-world Wikipedia/Commons visual lookup + K-means Bezier tracer',
+      'Arbitrary duration MP4 export (Seconds, Minutes, or Hours)'
+    ],
+    is_bundle: false
+  },
+  {
     id: 'pack_creator_bundle',
     badge: 'ALL-ACCESS BUNDLE',
-    name: 'CineCut Pro Dual-Template Bundle',
-    tagline: 'Unlock BOTH Troll Movie Review Pro + Serious Movie Recap Studio + Cross-Platform Desktop App.',
-    template_ids: ['tpl_movie_review_troll', 'tpl_movie_recap_telugu'],
+    name: 'CineCut Pro All-Template Bundle',
+    tagline: 'Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG AI Motion Graphics.',
+    template_ids: ['tpl_movie_review_troll', 'tpl_movie_recap_telugu', 'tpl_qwen_svg_studio'],
     price_usd: 39,
     price_inr: 1499,
     languages: ['Telugu', 'Hindi', 'Tamil', 'English'],

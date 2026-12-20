@@ -345,7 +345,12 @@ def _ensure_templates_file() -> List[Dict[str, Any]]:
         if not lk:
             return []
         vaulted = unseal_json_for_device(lk, fp, TEMPLATES_VAULT_FILE, magic=_TPL_MAGIC)
-        return [dict(t) for t in vaulted] if isinstance(vaulted, list) else []
+        items = [dict(t) for t in vaulted] if isinstance(vaulted, list) else []
+        if items and not any(t.get("id") == "tpl_qwen_svg_studio" for t in items):
+            svg_tpl = UNLOCKABLE_TEMPLATES.get("tpl_qwen_svg_studio")
+            if svg_tpl:
+                items.append(dict(svg_tpl))
+        return items
 
     os.makedirs(os.path.dirname(TEMPLATES_FILE), exist_ok=True)
     if not os.path.exists(TEMPLATES_FILE):
