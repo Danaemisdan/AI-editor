@@ -221,6 +221,9 @@ def _extract_story_characters(sentences: List[str], movie_name: str = "") -> Lis
         "court", "supreme", "high", "department", "school", "boarding", "college", "company",
         "bureau", "agency", "force", "chief", "prime", "months", "years", "later", "eventually",
         "finally", "subsequently", "complications", "recognizing", "revenge", "marriage", "wedding",
+        "covid", "lockdown", "pandemic", "deepavali", "diwali", "holi", "english", "telugu",
+        "hindi", "malayalam", "kannada", "dubai", "antics", "over", "across", "throughout",
+        "hotel", "hotels", "ambulance", "bank", "nadu", "lucky", "john", "doe",
     }
     _acronyms_skip = {"USA", "UK", "CIA", "FBI", "CBI", "NIA", "NSG", "IAS", "IPS", "IFS", "PT", "MLA", "MP", "CM", "PM", "CEO", "VIP", "TV"}
     title_low = re.sub(r"\s+", " ", (movie_name or "").strip()).lower()
@@ -257,20 +260,26 @@ def _extract_wiki_cast(raw_ext: str) -> List[str]:
     cast_out: List[str] = []
     m_cast = re.search(r"==+\s*Cast\s*==+\s*(.*?)(?:\n==[^=]|\Z)", raw_ext or "", re.DOTALL | re.IGNORECASE)
     if m_cast:
+        _trivia_cast_re = re.compile(r"\b(?:principal photography|released on|commenced|filming|director|produced|music|box office|soundtrack|schedule|19\d\d|20\d\d)\b", re.IGNORECASE)
         for ln in m_cast.group(1).splitlines():
             clean_ln = re.sub(r"^[\*\-\•\s]+", "", ln).strip()
             clean_ln = re.sub(r"\s*\[[^\]]+\]", "", clean_ln).strip()
-            if 4 <= len(clean_ln) <= 95 and "=" not in clean_ln and not clean_ln.lower().startswith(("the following", "in addition")):
+            if (
+                4 <= len(clean_ln) <= 95
+                and "=" not in clean_ln
+                and not _trivia_cast_re.search(clean_ln)
+                and not clean_ln.lower().startswith(("the following", "in addition", "later", "initially"))
+            ):
                 cast_out.append(clean_ln)
                 if len(cast_out) >= 12:
                     break
     if not cast_out and raw_ext:
         lead = raw_ext.split("\n==")[0]
-        m_st = re.search(r"\bstars\s+([^.]{10,220})\.", lead, re.IGNORECASE)
+        m_st = re.search(r"\b(?:stars|starring|features)\s+([^.]{10,220})\.", lead, re.IGNORECASE)
         if m_st:
             for item in re.split(r",\s*(?:and\s+)?|\band\b|\bwhile\b", m_st.group(1)):
-                it = re.sub(r"\bplaying supporting roles?\b|\bplay supporting roles?\b|\bin supporting roles?\b", "", item, flags=re.IGNORECASE).strip(" ,.")
-                if 3 <= len(it) <= 45:
+                it = re.sub(r"\bplaying supporting roles?\b|\bplay supporting roles?\b|\bin supporting roles?\b|\bin pivotal roles?\b", "", item, flags=re.IGNORECASE).strip(" ,.")
+                if 3 <= len(it) <= 45 and not re.search(r"\b(?:film|movie|comedy|drama|thriller|released|20\d\d|19\d\d)\b", it, re.IGNORECASE):
                     cast_out.append(it)
                     if len(cast_out) >= 12:
                         break

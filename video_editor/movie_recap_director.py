@@ -967,6 +967,57 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("బయటపెట్టేశాడు", "బయటపెట్టాడు"),
             ("నిర్ధారించి", "కన్ఫర్మ్ చేసి"),
             ("నిర్ధారించాడు", "కన్ఫర్మ్ చేశాడు"),
+            # Everyday conversational Telugu grammar (no bookish/translated structure)
+            ("సంపన్న కుటుంబానికి చెందిన", "చాలా రిచ్ ఫ్యామిలీ అమ్మాయి"),
+            ("విపరీతంగా జీవిస్తుంది", "ఫుల్ లగ్జరీ లైఫ్ ఎంజాయ్ చేస్తుంది"),
+            ("విపరీతంగా జీవిస్తాడు", "ఫుల్ లగ్జరీ లైఫ్ ఎంజాయ్ చేస్తాడు"),
+            ("అనేక హోటళ్లను కలిగి ఉంది", "చాలా హోటల్స్ ఉన్న"),
+            ("కలిగి ఉంది", "ఉంది"),
+            ("కలిగి ఉన్నందున", "కావడంతో"),
+            ("అనేక ", "చాలా "),
+            ("జీవసంబంధమైన", "సొంత"),
+            ("అజ్ఞాతంగా", "ఎవరికీ తెలియకుండా"),
+            ("రక్తదానం చేసింది", "బ్లడ్ డోనేట్ చేసింది"),
+            ("రక్తదానం చేశాడు", "బ్లడ్ డోనేట్ చేసింది"),
+            ("రక్తదానం", "బ్లడ్ డోనేట్"),
+            ("యాదృచ్ఛికంగా", "అనుకోకుండా"),
+            ("బోధించే", "చెప్పే"),
+            ("కాలక్రమేణా", "కొన్ని రోజులకి"),
+            ("ప్రత్యేకించి", "ముఖ్యంగా"),
+            ("విజృంభిస్తున్నందున", "ఎక్కువైపోవడంతో"),
+            ("తగ్గించబడ్డాయి", "సింపుల్ గా ప్లాన్ చేశారు"),
+            ("ఆమోదించారు", "ఒప్పుకున్నారు"),
+            ("చెల్లించవలసి వచ్చాడు", "ఇవ్వాల్సి వచ్చింది"),
+            ("చెల్లించవలసి వచ్చింది", "ఇవ్వాల్సి వచ్చింది"),
+            ("చెల్లించాల్సి వచ్చింది", "ఇవ్వాల్సి వచ్చింది"),
+            ("బంగారు హారంతో", "గోల్డ్ చైన్ ఇచ్చి"),
+            ("బంగారు హారం", "గోల్డ్ చైన్"),
+            ("జీవనశైలికి తిండికి అయ్యే ఖర్చుతో", "లగ్జరీ లైఫ్, ఫుడ్ ఖర్చులు చూసి"),
+            ("అధ్వాన్నమైన పరిస్థితులను", "ఇంట్లో ఉన్న పరిస్థితుల్ని"),
+            ("వ్యవహరించాలి", "మేనేజ్ చేయాల్సి వస్తుంది"),
+            ("విరోధంగా ఉంటాడు", "ఫుల్ గా వ్యతిరేకిస్తాడు"),
+            ("చిక్కాడు", "దొరికాడు"),
+            ("జిత్తులమారి", "పిసినారితనం"),
+            ("నీచమైన అలవాటు", "పిసినారితనం"),
+            ("నీచమైన", "చెత్త"),
+            ("అత్యంత చాలా ", "చాలా "),
+            ("రిచ్ ఫ్యామిలీ అమ్మాయిది", "రిచ్ ఫ్యామిలీ అమ్మాయి"),
+            ("పూర్తి విలాసవంతమైన జీవితాన్ని గడుపుతోంది", "ఫుల్ లగ్జరీ లైఫ్ ఎంజాయ్ చేస్తుంది"),
+            ("విలాసవంతమైన జీవితాన్ని గడుపుతోంది", "ఫుల్ లగ్జరీ లైఫ్ ఎంజాయ్ చేస్తుంది"),
+            ("విలాసవంతమైన జీవనశైలిని నడిపిస్తుంది", "ఫుల్ లగ్జరీ లైఫ్ ఎంజాయ్ చేస్తుంది"),
+            ("విలాసవంతమైన", "లగ్జరీ"),
+            ("బహుళ హోటళ్లతో", "చాలా హోటల్స్ ఉన్న"),
+            ("సమాచారం ఇవ్వకుండా తెలివిగా", "తెలియకుండా సీక్రెట్ గా"),
+            ("అదుపులోకి తీసుకుంది", "పోలీసులకు దొరికిపోయేలా చేసింది"),
+            ("ఇవ్వవలసి వచ్చాడు", "ఇవ్వాల్సి వచ్చింది"),
+            ("బంగారు గొలుసును", "గోల్డ్ చైన్ ని"),
+            ("బంగారు గొలుసు", "గోల్డ్ చైన్"),
+            ("కల్పన ", "వింత భ్రమలు "),
+            ("సోంత", "సొంత"),
+            ("ప్రాణాంతకమైన", "చాలా డేంజరస్"),
+            ("ప్రతి ఉపాయాన్ని", "ఏ పనైనా"),
+            ("అనుమానించాడు", "డౌట్ పడ్డాడు"),
+            ("భయపడి", "టెన్షన్ పడి"),
         ]
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
@@ -1013,6 +1064,19 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("టాలీవుడ్", "Tollywood"),
                 ("ఇండియన్ ఆర్మీ", "Indian Army"),
                 ("సెక్యూరిటీని", "security ని"),
+                ("భీమా ఏజెంట్", "insurance agent"),
+                ("బీమా ఏజెంట్", "insurance agent"),
+                ("నకిలీ అంబులెన్స్", "fake ambulance"),
+                ("నిర్లక్ష్యపు డ్రైవింగ్", "careless driving"),
+                ("లాక్ డౌన్", "lockdown"),
+                ("బ్లడ్ గ్రూప్", "blood group"),
+                ("నైట్ క్లాస్", "night class"),
+                ("గోల్డ్ చైన్", "gold chain"),
+                ("స్మగ్లింగ్", "smuggling"),
+                ("డ్రైవింగ్", "driving"),
+                ("అంబులెన్స్", "ambulance"),
+                ("ఆంబులెన్స్", "ambulance"),
+                ("యాక్సిడెంట్", "accident"),
                 ("సెక్యూరిటీ", "security"),
                 ("ప్రమాదం", "danger"),
                 ("హత్యాయత్నాన్ని", "murder attempt ని"),
@@ -1353,6 +1417,22 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("daut", "doubt"),
         ("kanpharm", "confirm"),
         ("kamand", "command"),
+        ("bheema ejent", "insurance agent"),
+        ("laak daun", "lockdown"),
+        ("blad grup", "blood group"),
+        ("nait klaas", "night class"),
+        ("ambulens", "ambulance"),
+        ("smagling", "smuggling"),
+        ("draiving", "driving"),
+        ("chikaakupadataru", "irritate avutaru"),
+        ("chikakupadataru", "irritate avutaru"),
+        ("insurens ejent", "insurance agent"),
+        ("blad donet", "blood donate"),
+        ("blud", "blood"),
+        ("menej", "manage"),
+        ("setap", "setup"),
+        ("simpul", "simple"),
+        ("tarchar", "torture"),
         ("phul", "full"),
         ("schul", "school"),
         ("kloj", "close"),
@@ -1495,7 +1575,7 @@ def _ascii_word_to_telugu_phonetic(word: str) -> str:
         i += len(c_hit)
         if not base_c:
             continue
-        # Soft 'c' before e/i/y -> స, and 'th'/'dh' before r -> త
+        # Soft 'c' before e/i/y -> స, 'nd'/'nt'/'mp' -> anusvara ం, final coda 'sh' -> ష్
         if c_hit == "c" and i < n and wl[i] in ("e", "i", "y"):
             base_c = "స"
         m_hit = next((m for m in ("aa", "ee", "ea", "oo", "ai", "ei", "au", "ou", "a", "i", "u", "e", "o", "y") if wl.startswith(m, i)), None)
@@ -1504,10 +1584,10 @@ def _ascii_word_to_telugu_phonetic(word: str) -> str:
             out.append(base_c + mat)
             i += len(m_hit)
         else:
-            if base_c.endswith("్"):
+            if c_hit in ("n", "m") and i < n and wl[i] in ("d", "t", "b", "p", "g", "k", "j", "c"):
+                out.append("ం")
+            elif base_c.endswith("్"):
                 out.append(base_c)
-            elif i < n:
-                out.append(base_c + "్")
             else:
                 out.append(base_c + "్")
     res_te = "".join(out).replace("్్", "్")
@@ -1683,8 +1763,42 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("movie", "మూవీ"),
         ("story", "స్టోరీ"),
         ("flashback", "ఫ్లాష్ బ్యాక్"),
-        ("subscribe", "సబ్ స్క్రైబ్"),
+        ("insurance", "ఇన్సూరెన్స్"),
+        ("ambulance", "ఆంబులెన్స్"),
+        ("smuggling", "స్మగ్లింగ్"),
+        ("lifestyle", "లైఫ్ స్టైల్"),
+        ("accident", "యాక్సిడెంట్"),
+        ("lockdown", "లాక్డౌన్"),
+        ("driving", "డ్రైవింగ్"),
+        ("surgery", "సర్జరీ"),
+        ("manager", "మేనేజర్"),
+        ("middle-class", "మిడిల్ క్లాస్"),
+        ("luxury", "లగ్జరీ"),
+        ("hotels", "హోటల్స్"),
+        ("hotel", "హోటల్"),
+        ("agent", "ఏజెంట్"),
+        ("blood", "బ్లడ్"),
+        ("group", "గ్రూప్"),
+        ("night", "నైట్"),
+        ("class", "క్లాస్"),
+        ("covid", "కోవిడ్"),
+        ("orphan", "ఆర్ఫన్"),
+        ("donate", "డోనేట్"),
+        ("chain", "చైన్"),
+        ("gold", "గోల్డ్"),
+        ("subscribe", "సబ్స్క్రైబ్"),
         ("bell icon", "బెల్ ఐకాన్"),
+        ("press", "ప్రెస్"),
+        ("chesadu", "చేశాడు"),
+        ("chesindi", "చేసింది"),
+        ("chestadu", "చేస్తాడు"),
+        ("chestundi", "చేస్తుంది"),
+        ("chesaru", "చేశారు"),
+        ("cheyandi", "చేయండి"),
+        ("katha", "కథ"),
+        ("expose", "ఎక్స్పోజ్"),
+        ("reveal", "రివీల్"),
+        ("truth", "ట్రూత్"),
         ("witness", "విట్నెస్"),
         ("villain", "విలన్"),
         ("hero", "హీరో"),
@@ -1790,6 +1904,29 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bproposal\s+(?:is|was)\s+turned\s+down\b", "proposal gets rejected"),
         (r"\bin\s+order\s+to\s+", "to "),
         (r"\bfurther\s+helps\b", "also helps"),
+        (r"\bhails?\s+from\s+(?:a\s+)?rich\s+family\s+that\s+owns\s+numerous\b", "is from a super rich family with many"),
+        (r"\blives?\s+extravagantly\b", "lives a full luxury life"),
+        (r"\bextravagantly\b", "lavishly"),
+        (r"\bwill\s+do\s+anything\s+to\s+save\s+a\s+little\s+money\b", "tries every trick to save even small money"),
+        (r"\bare\s+shocked\s+by\s+his\s+sparse\s+house\b", "get shocked seeing his simple small house"),
+        (r"\bbeing\s+particularly\s+antagonistic\s+towards\b", "strongly opposing"),
+        (r"\bantagonistic\s+(?:towards|to)\b", "strictly against"),
+        (r"\bramps\s+up\b", "increases fast"),
+        (r"\bto\s+([A-Z][a-z]+'s)\s+delight\b", r"making \1 very happy"),
+        (r"\band\s+poor\s+conditions\s+inside\s+the\s+home\b", "and simple setup at home"),
+        (r"\bstinginess\b", "extreme miser habit"),
+        (r"\banonymously\b", "secretly without telling anyone"),
+        (r"\bdonated\s+her\s+blood\b", "gave her blood"),
+        (r"\breciprocates?\s+(?:his|her)\s+love\b", "also falls in love back"),
+        (r"\bcoincidentally\s+taught\b", "happened to teach"),
+        (r"\brash\s+driving\b", "careless driving"),
+        (r"\bhallucinations\b", "weird imaginations"),
+        (r"\bfor\s+his\s+gold\s+necklace\b|\bat\s+the\s+cost\s+of\s+his\s+gold\s+necklace\b", "by giving up his gold chain"),
+        (r"\bafter\s+setting\s+up\s+a\s+trap,\s*it\s+is\s+revealed\s+that\s+([A-Z][a-z]+)\s+is\s+an\s+orphan\s+who\s+has\s+been\s+living\s+with\s+his\s+friend,\s*who\s+is\s+the\s+biological\s+son\s+of\s+his\s+\"?parents\"?", r"After setting a trap, the real truth comes out. \1 is actually an orphan, and his friend is the real son of those parents"),
+        (r"\bbiological\s+son\b", "real own son"),
+        (r"\bbiological\s+parents\b", "real own parents"),
+        (r"\brebuffs?\b", "harshly rejects"),
+        (r"\bwithout\s+a\s+second\s+thought\b", "without thinking twice"),
         (r"\bin\s+the\s+respective\s+areas\b", "everywhere"),
         (r"\bbends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
         (r"\bfor\s+the\s+laying\s+down\s+of\s+([^.,;]+)", r"to build \1"),
@@ -1905,7 +2042,7 @@ def _translate_texts_batch(
 
     def _tr_one(idx_txt: Tuple[int, str]) -> Tuple[int, str]:
         i, src = idx_txt
-        clean_src = _simplify_plot_for_narration(src, max_words=24) if sum(1 for c in str(src or "") if ord(c) < 256) >= len(str(src or "")) * 0.8 else re.sub(r"\s+", " ", str(src or "")).strip()
+        clean_src = _simplify_plot_for_narration(src, max_words=32) if sum(1 for c in str(src or "") if ord(c) < 256) >= len(str(src or "")) * 0.8 else re.sub(r"\s+", " ", str(src or "")).strip()
         if not clean_src:
             return i, clean_src
         if lang_norm in ("te", "hi", "ta", "ml", "kn") and sum(1 for c in clean_src if ord(c) > 255) >= 4:
@@ -1922,15 +2059,17 @@ def _translate_texts_batch(
         lead_words = re.findall(r"[a-z]+", lead_stripped)
         subj_tok = lead_words[0] if lead_words else (src_words[0] if src_words else "")
         src_starts_male = bool(subj_tok in male_set) or bool(re.match(r"^(?:he)\b", lead_stripped))
-        has_fem_subj = bool(subj_tok in female_set) or bool(re.match(r"^(?:she)\b", lead_stripped)) or bool(re.search(r"\bshe\b", src_low))
+        src_starts_fem = bool(subj_tok in female_set) or bool(re.match(r"^(?:she)\b", lead_stripped))
+        has_fem_subj = src_starts_fem or bool(re.search(r"\bshe\b", src_low))
         has_fem_cue = bool(re.search(r"\b(?:she|herself|girl|daughter|wife|mother|woman)\b", src_low)) or any(fn in src_words for fn in female_set)
         has_male_cue = (
             src_starts_male
             or bool(re.match(r"^(?:he)\b", lead_stripped))
             or bool(re.search(rf"^(?:{re.escape(subj_tok)})\s+[^.,;]*\bhimself\b", lead_stripped))
         )
-        # Keep masculine verbs strictly when the main clause subject itself is clearly male
+        # Keep verb gender strictly aligned with the clause's primary subject (male OR female)
         enforce_masc = (src_starts_male or has_male_cue) and not has_fem_subj and not (subj_tok and subj_tok in female_set)
+        enforce_fem = src_starts_fem and not (subj_tok and subj_tok in male_set) and not enforce_masc
 
         for _attempt in range(2):
             try:
@@ -1972,6 +2111,19 @@ def _translate_texts_batch(
                             ("వదులుతుంది", "వదులుతాడు"), ("మారుతుంది", "మారుతాడు"),
                         ):
                             out = out.replace(fem_v, masc_v)
+                    if lang_norm == "te" and enforce_fem:
+                        for masc_v, fem_v in (
+                            ("చేస్తాడు", "చేస్తుంది"), ("చేశాడు", "చేసింది"),
+                            ("వస్తాడు", "వస్తుంది"), ("వచ్చాడు", "వచ్చింది"),
+                            ("ఇస్తాడు", "ఇస్తుంది"), ("ఇచ్చాడు", "ఇచ్చింది"),
+                            ("చెప్తాడు", "చెప్తుంది"), ("చెప్పాడు", "చెప్పింది"),
+                            ("అవుతాడు", "అవుతుంది"), ("అయ్యాడు", "అయింది"),
+                            ("ఉంటాడు", "ఉంటుంది"), ("పెడతాడు", "పెడుతుంది"), ("పెట్టాడు", "పెట్టింది"),
+                            ("వెళ్ళాడు", "వెళ్ళింది"), ("వెళ్తాడు", "వెళ్తుంది"),
+                            ("చూశాడు", "చూసింది"), ("చూస్తాడు", "చూస్తుంది"),
+                            ("తెలుసుకున్నాడు", "తెలుసుకుంది"),
+                        ):
+                            out = out.replace(masc_v, fem_v)
                     if lang_norm == "te" and not re.search(r"\b(?:kill|killed|murder|murdered|dead|death|die|died|slay)\b", src_low):
                         out = out.replace("చంపేశాడు", "గాయపరిచాడు").replace("చంపాడు", "గాయపరిచాడు")
                     if name_restore:
@@ -2457,7 +2609,8 @@ def generate_recap_beat_plan_from_cues(
             prem_toks = {w for w in re.findall(r"[a-z]{3,}", raw_premise.lower()) if w not in ("the", "and", "his", "her", "with")}
             hk_toks = {w for w in re.findall(r"[a-z]{3,}", cand_hk.lower()) if w not in ("the", "and", "his", "her", "with")}
             bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
-            if not bad_inv and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
+            bad_save = ("save" in cand_hk.lower() and "money" in raw_premise.lower() and "money" not in cand_hk.lower())
+            if not bad_inv and not bad_save and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
             premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=20)
@@ -2856,9 +3009,14 @@ def generate_recap_beat_plan_from_cues(
             return False
         if "parent" in sl_low and "parent" not in cl_low:
             return False
-        # Preserve primary subject gender when source clause starts with male hero ('he ...') vs female co-star
+        # Reject character-swap when slice clearly contrasts `him`/`his` against another named relative (e.g. father-in-law)
         sl_head = sl_low.split(",")[0].strip()
         cl_head = cl_low.split(",")[0].strip()
+        if re.search(r"\b(?:him|his)\b", sl_head) and "appearance" in cl_low:
+            for m_nm in male_names:
+                if f"{m_nm.lower()}'s appearance" in cl_low and f"{m_nm.lower()}'s appearance" not in sl_low:
+                    return False
+        # Preserve primary subject gender when source clause starts with male hero ('he ...') vs female co-star
         if re.search(r"\b(?:although\s+he|as\s+he|while\s+he|when\s+he|he)\b", sl_head):
             for fn in female_names:
                 if re.match(rf"^(?:though|although|while|as|when|soon)?\s*{re.escape(fn.lower())}\b", cl_head):

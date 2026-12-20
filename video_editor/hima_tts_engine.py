@@ -108,23 +108,21 @@ def synthesize_hima_telugu(
         os.makedirs(os.path.dirname(os.path.abspath(out_audio_path)), exist_ok=True)
         tts.save(audio, raw_wav)
 
-    m_r = re.match(r"([+-]?\d+)%", str(rate or "+13%"))
-    pct = int(m_r.group(1)) if m_r else 13
-    # Crisp YouTube storytelling tempo (default 1.13x) without sounding rushed
-    tempo = max(0.95, min(1.20, 1.0 + (pct / 100.0)))
-    # Studio-clean anti-echo chain: remove sub-85Hz rumble & >7.8kHz ONNX hiss, gentle spectral
-    # denoise + noise-gate (prevents inter-syllable vocoder ringing), NO dynaudnorm pumping!
+    m_r = re.match(r"([+-]?\d+)%", str(rate or "+11%"))
+    pct = int(m_r.group(1)) if m_r else 11
+    # Natural fluent YouTube storytelling tempo (default 1.11x) without vocal rushing
+    tempo = max(0.95, min(1.18, 1.0 + (pct / 100.0)))
+    # Smooth transparent studio chain (NO aggressive noise gate chopping soft Telugu consonant tails)
     af_parts = [
-        "highpass=f=88",
-        "lowpass=f=7800",
-        "afftdn=nf=-24:tn=1",
-        "agate=threshold=-33dB:ratio=4:attack=4:release=80",
-        "equalizer=f=3600:width_type=h:width=1400:g=-1.8",
-        "acompressor=threshold=-16dB:ratio=2.0:attack=8:release=120:makeup=1.2",
+        "highpass=f=75",
+        "lowpass=f=10500",
+        "afftdn=nf=-28:tn=1",
+        "equalizer=f=3200:width_type=h:width=1500:g=-1.2",
+        "acompressor=threshold=-17dB:ratio=1.8:attack=10:release=140:makeup=1.2",
         "loudnorm=I=-16:TP=-1.5:LRA=8",
     ]
     if abs(tempo - 1.0) >= 0.05:
-        af_parts.insert(4, f"atempo={tempo:.2f}")
+        af_parts.insert(3, f"atempo={tempo:.2f}")
     af_str = ",".join(af_parts)
 
     cmd = ["ffmpeg", "-y", "-i", raw_wav, "-af", af_str, "-ar", "44100", "-ac", "2"]
