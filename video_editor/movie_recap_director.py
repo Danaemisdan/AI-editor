@@ -1041,6 +1041,18 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("సుపరిచితమైన జీవనశైలి", "అలవాటైన లైఫ్ స్టైల్"),
             ("జీవనశైలి", "లైఫ్ స్టైల్"),
             ("తక్షణమే గణనీయమైన మొత్తంలో", "చాలా అర్జెంట్ గా పెద్ద అమౌంట్ లో"),
+            ("తన అధికార పరిధిలో లేని", "తన ఏరియా కాకపోయినా"),
+            ("అధికార పరిధిని విస్మరించి", "తన పరిధి కాకపోయినా"),
+            ("న్యాయపరిధి పరిమితులను", "తన పరిధిని"),
+            ("అధికార పరిధి", "ఏరియా"),
+            ("కథానాయకుడు", "హీరో"),
+            ("కుమారుడికి", "కొడుక్కి"),
+            ("తనదైన శైలిలో", "తన స్టైల్ లో"),
+            ("సలహా ఇచ్చారు", "వార్నింగ్ ఇస్తాడు"),
+            ("బదిలీ చేయబడ్డాడు", "ట్రాన్స్‌ఫర్ అయ్యాడు"),
+            ("బదిలీ", "ట్రాన్స్‌ఫర్"),
+            ("మరిజువానా సామ్రాజ్యాన్ని", "గంజాయి సామ్రాజ్యాన్ని"),
+            ("రాజకీయ వ్యవస్థ మద్దతు ఉన్న", "ఫుల్ పొలిటికల్ సపోర్ట్ ఉన్న"),
             ("గణనీయమైన మొత్తంలో", "చాలా పెద్ద అమౌంట్ లో"),
             ("తక్షణమే", "అర్జెంట్ గా"),
             ("అవసరమని గుర్తిస్తారు", "అవసరం పడుతుంది"),
@@ -1174,6 +1186,13 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("స్కూల్లో", "school లో"),
                 ("స్కూల్ లో", "school లో"),
                 ("స్కూల్", "school"),
+                ("రైల్వే స్టేషన్", "railway station"),
+                ("రైల్వే", "Railway"),
+                ("స్టేషన్", "station"),
+                ("సస్పెండ్", "suspend"),
+                ("ట్రాన్స్‌ఫర్", "transfer"),
+                ("ట్రాన్స్ ఫర్", "transfer"),
+                ("ఎస్ ఐ", "SI"),
                 ("బ్రిడ్జి", "bridge"),
                 ("సైరన్లు", "sirens"),
                 ("రెడ్ హ్యాండెడ్", "red-handed"),
@@ -1544,6 +1563,14 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("sarkil", "circle"),
         ("shodaun", "showdown"),
         ("rileshan", "relation"),
+        ("railvesteshan", "railway station"),
+        ("railve", "railway"),
+        ("steshan", "station"),
+        ("saspend", "suspend"),
+        ("es ai", "SI"),
+        ("traans phar", "transfer"),
+        ("kanvaay", "convoy"),
+        ("sarjaree", "surgery"),
         ("mugustundi", "padatadu"),
         ("phul", "full"),
         ("schul", "school"),
@@ -2066,6 +2093,7 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bin\s+urgent\s+need\s+of\s+(?:a\s+)?large\s+sum\s+of\s+money\b", "desperately needing big money urgently"),
         (r"\bundertake\s+one\s+last\s+operation,?\s*which\s+goes\s+wrong\b", "take on one risky final job that goes badly wrong"),
         (r"\bthis\s+event\s+triggers\s+a\s+series\s+of\s+unforeseen\s+challenges\b", "Because of that mistake, nonstop problems hit them"),
+        (r",?\s*(?:makes|forms)\s+(?:up\s+)?(?:the\s+)?rest\s+of\s+the\s+(?:story|film|plot)\b.*", " sets up the major clash ahead."),
         (r"\bin\s+the\s+respective\s+areas\b", "everywhere"),
         (r"\bbends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
         (r"\bfor\s+the\s+laying\s+down\s+of\s+([^.,;]+)", r"to build \1"),
@@ -2469,20 +2497,10 @@ def _describe_chapter_visual(
         prop_txt = f" around a {props[0]}" if props else ""
         vis_tag = f"{subj}, {pace}{prop_txt}"
 
-        # Compose crisp story-event fallback (zero lighting/scenery descriptions)
-        if n_people >= 3 and mot >= 9.0:
-            px_sent = f"Chaos erupts as several people clash during a {pace}{prop_txt}."
-        elif n_people >= 3:
-            px_sent = f"Multiple characters gather as pressure escalates around the group{prop_txt}."
-        elif n_people == 2 or auto_mode == "two_speaker_cut":
-            px_sent = f"Two opponents face off in a {pace}{prop_txt}."
-        elif props:
-            px_sent = f"Someone makes a decisive move involving a {props[0]}."
-        else:
-            px_sent = f"A key character pushes the plan forward despite rising risk."
-        return vis_tag, px_sent
+        # Never fabricate plot/narration lines from YOLO object/person counts ("Two rivals", "Multiple characters collect")
+        return vis_tag, ""
     except Exception:
-        return "dramatic story moment", "Tension deepens as events push the characters into a harder spot."
+        return "dramatic story moment", ""
 
 
 def _align_story_beats_to_windows(
@@ -2975,6 +2993,26 @@ def generate_recap_beat_plan_from_cues(
         "detective questions",
         "refusing to answer",
         "face challenges and live with hope",
+        "multiple characters",
+        "several people clash",
+        "two opponents",
+        "two rivals",
+        "rivals clash",
+        "a key character",
+        "makes a daring move",
+        "shifts focus toward",
+        "surprising new target",
+        "rival territory",
+        "pressure mounting",
+        "pressure builds",
+        "risky play",
+        "dangerous setback",
+        "raises the price",
+        "suspicions spread",
+        "next showdown",
+        "refusing to compromise",
+        "pushes the plan",
+        "makes the rest of the story",
     )
 
     _CHAR_WORDS = {tok for ch in story_chars for tok in re.findall(r"[a-z]+", ch.lower()) if len(tok) > 2}
@@ -3088,10 +3126,10 @@ def generate_recap_beat_plan_from_cues(
             len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
             sys_p = (
                 f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
-                "STRICT STORYTELLING RULES:\n"
-                f"1. Write ONE crisp, natural spoken sentence ({len_rule}) per [index] covering the full cause-and-effect turning point & character motive.\n"
+                "STRICT STORYTELLING RULES (ZERO GENERIC FILLER):\n"
+                f"1. Every [index] sentence ({len_rule}) MUST explicitly answer: (a) WHO is acting (use real names), (b) WHAT specific action happens, and (c) WHY it matters or what changes.\n"
                 "2. Connect smoothly from ALREADY NARRATED (why characters act), and NEVER repeat an emotion or reveal already stated.\n"
-                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, keeping every character name, job/designation, and relationship accurate (never invent roles or actions; if 'his/her daughter/son' refers to another character, name that parent explicitly).\n"
+                "3. Stay 100% faithful to [index]'s Plot or Dialogue cues — keep ALL specific names, places (cities/districts/stations), designations, and concrete objects (never write vague filler like 'rivals clash', 'pressure builds', 'risky move', 'multiple characters collect', or 'makes the rest of the story').\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
@@ -3171,11 +3209,15 @@ def generate_recap_beat_plan_from_cues(
         req_ov = 2 if len(sl_act) >= 4 else 1
         if not sl_act or len(sl_act & cl_act) < req_ov:
             return False
-        # Must preserve ALL character names & key designations present in the plot slice (never drop or invent roles)
-        for ch_n in story_chars[:10]:
+        # Must preserve ALL character names & key specific nouns/locations present in the plot slice
+        for ch_n in story_chars[:12]:
             c_l = ch_n.lower()
             if re.search(rf"\b{re.escape(c_l)}\b", sl_low) and not re.search(rf"\b{re.escape(c_l)}\b", cl_low):
                 return False
+        for cap_tok in re.findall(r"(?<!^)\b([A-Z][a-z]{4,})\b", slice_txt or ""):
+            if cap_tok.lower() not in sl_act or cap_tok.lower() in cl_low:
+                continue
+            return False
         _kill_w = re.compile(r"\b(?:kill|killed|murder|murdered|dead|death|die|died)\b", re.IGNORECASE)
         if _kill_w.search(cand_ln) and not _kill_w.search(slice_txt):
             return False
@@ -3205,37 +3247,43 @@ def generate_recap_beat_plan_from_cues(
     kept_specs: List[Dict[str, Any]] = []
     for pos, sp in enumerate(chapter_specs):
         cand = ""
-        has_real_cue = bool(sp.get("spoken_clues") or (sp.get("vlm_desc") and sp.get("vlm_desc") != "dramatic story moment"))
+        # Require at least >= 40 chars of real non-music dialogue to narrate a non-Plot intermediate scene
+        has_real_cue = bool(len(str(sp.get("spoken_clues") or "").strip()) >= 40)
         # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot or real Scene Audio/Video!)
-        llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=28)
+        llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=32)
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             if sp.get("story_slice"):
                 if _is_faithful_to_slice(llm_c, sp["story_slice"]):
                     cand = llm_c
-            elif has_real_cue and not any(hw in llm_c.lower() for hw in ("detective", "artifact", "museum", "suspect")):
-                cand = llm_c
+            elif has_real_cue and not any(hw in llm_c.lower() for hw in ("detective", "artifact", "museum", "suspect", "rivals clash", "pressure")):
+                # Avoid pre-repeating an exact upcoming Wikipedia plot anchor when the Plot beat already exists
+                _up_slices = [str(x.get("story_slice") or "").lower() for x in chapter_specs[pos + 1:] if x.get("story_slice")]
+                _c_kw = {w for w in re.findall(r"[a-z]{5,}", llm_c.lower()) if w not in _NON_ACTION_WORDS}
+                _already_in_later_plot = any(_c_kw and (len(_c_kw & set(re.findall(r"[a-z]{5,}", u))) >= 3) for u in _up_slices)
+                if not _already_in_later_plot:
+                    cand = llm_c
         # 2. Secondary: Retry single-scene grounded rewrite directly from THIS scene's Plot/Action only
         if not cand and has_ready_llm and (sp.get("story_slice") or has_real_cue) and sp.get("snippet"):
             alt_out = _llm_chat_generate(
                 llm_director,
-                "Rewrite ONLY this single scene as ONE accurate active-voice sentence (14-24 words). Preserve all character names, roles, and motives—never invent facts or mix roles.",
+                "Rewrite ONLY this single scene answering WHO did WHAT specifically and WHY in ONE concrete active-voice sentence (14-26 words). Preserve every name, location, and event — ZERO generic filler.",
                 f"{sp['snippet']}",
-                max_tokens=60,
+                max_tokens=70,
             )
             if alt_out:
                 alt_sents = [s.strip() for s in _SENT_SPLIT_RE.split((alt_out.splitlines() or [""])[0]) if s.strip()]
                 alt_first = alt_sents[0] if alt_sents else ""
-                alt_ln = _simplify_plot_for_narration(alt_first, max_words=28)
-                if alt_ln and len(alt_sents) <= 2 and len(alt_ln.split()) <= 28 and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
+                alt_ln = _simplify_plot_for_narration(alt_first, max_words=32)
+                if alt_ln and len(alt_sents) <= 2 and len(alt_ln.split()) <= 32 and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
                     if sp.get("story_slice"):
                         if _is_faithful_to_slice(alt_ln, sp["story_slice"]):
                             cand = alt_ln
-                    elif not any(hw in alt_ln.lower() for hw in ("detective", "artifact", "museum", "suspect")):
+                    elif not any(hw in alt_ln.lower() for hw in ("detective", "artifact", "museum", "suspect", "rivals clash", "pressure")):
                         cand = alt_ln
         # 3. Direct simplified chronological story slice (NEVER discard a grounded Plot beat into generic bridges!)
         if not cand and sp.get("story_slice"):
             for st_s in _SENT_SPLIT_RE.split(str(sp["story_slice"])):
-                ss_c = _simplify_plot_for_narration(st_s, max_words=28)
+                ss_c = _simplify_plot_for_narration(st_s, max_words=32)
                 if ss_c and _is_clean_story_narration(ss_c):
                     # Keep unique plot event even if characters overlap; skip only near-exact >78% copies
                     ss_toks = {w for w in re.findall(r"[a-z]{3,}", ss_c.lower()) if w not in _NON_ACTION_WORDS}
@@ -3247,40 +3295,13 @@ def generate_recap_beat_plan_from_cues(
                     if not near_exact:
                         cand = ss_c
                         break
-        if not cand and (sp.get("vlm_desc") or sp.get("scene_cues")):
-            vd = _clean_english_plot_line(sp.get("vlm_desc") or "")
-            cue_best = _clean_english_plot_line((sp.get("scene_cues") or [""])[0])
-            combo_fb = f"{vd.rstrip('.')} as tensions rise on screen." if (vd and len(vd.split()) < 6 and cue_best) else (vd or cue_best)
-            if combo_fb and _is_clean_story_narration(combo_fb) and not _is_repetitive(combo_fb, seen_en):
-                cand = combo_fb
-            elif vd and not _is_repetitive(vd, seen_en):
-                cand = vd
-        # 4. Safe neutral progression fallback (only when Plot + VLM + Dialogue are ALL empty)
-        if not cand:
-            fb = _simplify_plot_for_narration(sp.get("vis_px_fallback") or sp.get("fallback") or "", max_words=19)
-            if fb and _is_clean_story_narration(fb) and not _is_repetitive(fb, seen_en):
-                cand = fb
-            else:
-                lead_c = story_chars[0] if story_chars else "The hero"
-                vis_raw = _clean_english_plot_line(sp.get("vlm_desc") or sp.get("vis_yolo") or "")
-                cue_raw = _clean_english_plot_line((sp.get("scene_cues") or [""])[0])
-                safe_bridges = [
-                    f"Right after that, {lead_c} makes a daring move before his rivals can respond.",
-                    f"Seeing the stakes climb, {lead_c} shifts focus toward a surprising new target.",
-                    f"Instead of backing down, {lead_c} pushes straight into rival territory.",
-                    f"With pressure mounting from all sides, {lead_c} tightens control over his team.",
-                    f"Behind closed doors, {lead_c} sets up a risky play that catches rivals off guard.",
-                    f"Forced to adapt fast, {lead_c} turns a dangerous setback into leverage.",
-                    f"Refusing to compromise, {lead_c} raises the price for anyone standing in his way.",
-                    f"As suspicions spread across the city, {lead_c} prepares for the next showdown.",
-                ]
-                if cue_raw and len(cue_raw.split()) >= 5 and not _is_repetitive(cue_raw, seen_en):
-                    cand = f"In this moment, {cue_raw[0].lower() + cue_raw[1:]}"
-                elif vis_raw and len(vis_raw.split()) >= 5 and not _is_repetitive(vis_raw, seen_en):
-                    cand = f"{lead_c} moves ahead while {vis_raw[0].lower() + vis_raw[1:]}"
-                else:
-                    # Only use a unique non-repeating bridge when needed; NEVER duplicate old filler lines
-                    cand = next((sb for sb in safe_bridges if not _is_repetitive(sb, seen_en)), "")
+        # 4. Concrete dialogue fallback when story_slice is absent AND window has rich specific spoken cues
+        if not cand and has_real_cue and sp.get("scene_cues"):
+            cue_best = _simplify_plot_for_narration(_clean_english_plot_line((sp.get("scene_cues") or [""])[0]), max_words=28)
+            if cue_best and len(cue_best.split()) >= 6 and _is_clean_story_narration(cue_best) and not _is_repetitive(cue_best, seen_en):
+                cand = cue_best
+        # NEVER fall back to generic 'safe_bridges' or YOLO pixel guesses ('Multiple characters collect', 'Two rivals fight');
+        # skip empty slots cleanly so 100% of remaining beats are concrete and movie-specific!
         if not cand:
             continue
         seen_en.append(cand)
