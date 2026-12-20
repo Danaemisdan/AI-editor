@@ -28,6 +28,10 @@ class LLMDirector:
     _SHARED_SERVER_PROC = None
     _SHARED_SERVER_URL = None
     _LOAD_LOCK = threading.Lock()
+    # MLX shares one Metal command queue across director instances. Concurrent
+    # calls can corrupt/coalesce command buffers on Apple Silicon and abort the
+    # native app, so serialize all generation through the shared model.
+    _MLX_GENERATE_LOCK = threading.RLock()
 
     def __init__(self, defer_load: bool = False):
         self.backend = None
@@ -308,11 +312,12 @@ class LLMDirector:
                 gen_kw["sampler"] = make_sampler(temp=0.22, top_p=0.88)
             except Exception:
                 pass
-            try:
-                txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
-            except TypeError:
-                gen_kw.pop("sampler", None)
-                txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
+            with LLMDirector._MLX_GENERATE_LOCK:
+                try:
+                    txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
+                except TypeError:
+                    gen_kw.pop("sampler", None)
+                    txt = mlx_lm.generate(self.model, self.tokenizer, **gen_kw)
         elif self.backend == "llama_cpp" and self.gguf_model is not None:
             out = self.gguf_model(prompt, max_tokens=max_tokens, stop=["<|im_end|>", "<|eot_id|>", "</s>"], echo=False)
             choices = out.get("choices") or []

@@ -1652,14 +1652,25 @@ def generate_recap_beat_plan_from_cues(
     _song_re = re.compile(r"(?:♪|\b(?:la\s+la|oh\s+oh|na\s+na|hey\s+hey|baby\s+baby)\b)", re.IGNORECASE)
     filtered_cues: List[Tuple[float, float, str]] = []
     prev_toks: set[str] = set()
+    seen_cue_text: set[str] = set()
     for cs, ce, ctxt in (cues or []):
         clean_t = re.sub(r"\s+", " ", str(ctxt or "")).strip()
+        # ASR can emit emoji/music glyphs as speech tokens. Strip symbol and
+        # pictograph categories before they reach scene prompts or narration.
+        import unicodedata
+        clean_t = "".join(ch for ch in clean_t if unicodedata.category(ch) not in ("So", "Sk"))
+        clean_t = re.sub(r"\s+", " ", clean_t).strip()
         if not clean_t or is_ad_or_bumper_text(clean_t) or _filler_re.match(clean_t) or _song_re.search(clean_t):
+            continue
+        cue_sig = re.sub(r"[^a-z0-9\u0c00-\u0c7f\u0900-\u097f]+", "", clean_t.lower())
+        if cue_sig and cue_sig in seen_cue_text:
             continue
         toks = {w for w in re.findall(r"[a-z0-9\u0c00-\u0c7f\u0900-\u097f\u0b80-\u0bff]+", clean_t.lower()) if len(w) > 2}
         if prev_toks and toks and (len(toks & prev_toks) / float(max(1, len(toks | prev_toks)))) >= 0.72:
             continue
         filtered_cues.append((cs, ce, clean_t))
+        if cue_sig:
+            seen_cue_text.add(cue_sig)
         if toks:
             prev_toks = toks
     cues = filtered_cues
@@ -1855,7 +1866,7 @@ def generate_recap_beat_plan_from_cues(
         cap.release()
 
     if progress_cb:
-        progress_cb(68, f"Analyzing {len(cand_frames)} movie keyframes with Scene Vision AI...")
+        progress_cb(69, f"Preparing local Scene Vision analysis for {len(cand_frames)} movie keyframes...")
     vlm_descriptions = describe_keyframes_batch(cand_frames, batch_size=6, progress_cb=progress_cb)
     for sp, vlm_txt in zip(cand_specs, vlm_descriptions):
         sp["vlm_desc"] = _strip_visual_furniture(vlm_txt) if vlm_txt else ""
@@ -2271,6 +2282,44 @@ def generate_recap_beat_plan_from_cues(
         male_names=male_names,
         female_names=female_names,
     )
+
+    # Do not export machine-corrupted lines as a finished narration script.
+    # ASR and LLM output can contain replacement glyphs, repeated decoding
+    # fragments, or untranslated English even when Telugu was requested.
+    def _narration_line_issue(line: str) -> str:
+        raw = str(line or "").strip()
+        if "\ufffd" in raw or "\x00" in raw:
+            return "contains invalid text-decoding characters"
+        words = re.findall(r"[\w\u0c00-\u0c7f]+", raw.lower(), flags=re.UNICODE)
+        if len(words) >= 6:
+            for width in (1, 2, 3, 4):
+                if any(words[i:i + width] == words[i + width:i + width * 2] == words[i + width * 2:i + width * 3]
+                       for i in range(max(0, len(words) - width * 3 + 1))):
+                    return "contains a repeated decoding/generation fragment"
+        if language == "te" and not use_romanized and raw and not re.search(r"[\u0c00-\u0c7f]", raw):
+            return "did not produce Telugu script"
+        return ""
+
+    for pos, line in enumerate(final_lines):
+        # Clean harmless emoji; for actual decoder repetition, retry from the
+        # grounded English line after collapsing an exact repeated token group.
+        import unicodedata
+        cleaned = "".join(ch for ch in str(line or "") if unicodedata.category(ch) not in ("So", "Sk"))
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        issue = _narration_line_issue(cleaned)
+        if issue:
+            src = raw_en_lines[pos]
+            retry = _translate_texts_batch([src], language=language, llm_director=llm_director,
+                                           movie_name=movie_name, lang_mix=mix_norm,
+                                           keep_names=dynamic_names, male_names=male_names,
+                                           female_names=female_names)
+            candidate = str(retry[0] if retry else src).strip()
+            candidate = "".join(ch for ch in candidate if unicodedata.category(ch) not in ("So", "Sk"))
+            candidate = re.sub(r"\s+", " ", candidate).strip()
+            # If retry is still malformed, retain the grounded source sentence
+            # rather than fail the entire script or export corrupted decoding.
+            cleaned = candidate if not _narration_line_issue(candidate) else src
+        final_lines[pos] = cleaned
 
     # Final safety pass: detect & rewrite any post-translation collisions in Indic/English scripts
     def _trigram_set(txt: str) -> set[str]:

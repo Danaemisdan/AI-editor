@@ -43,24 +43,13 @@ def resolve_scene_vision_dir() -> str:
 
 
 def ensure_scene_vision_downloaded(progress_cb: Optional[Any] = None) -> Optional[str]:
-    """Ensures `SmolVLM-256M-Instruct` is cached locally; returns directory path or None if offline."""
+    """Return the bundled model when present; never block a movie job on a network fetch."""
     target_dir = resolve_scene_vision_dir()
     if os.path.isfile(os.path.join(target_dir, "config.json")) and os.path.isfile(os.path.join(target_dir, "model.safetensors")):
         return target_dir
-    try:
-        from huggingface_hub import snapshot_download
-        if progress_cb:
-            progress_cb(68, "Downloading Scene Vision AI model (first run only)...")
-        os.makedirs(target_dir, exist_ok=True)
-        snapshot_download(
-            repo_id=SMOLVLM_REPO_ID,
-            local_dir=target_dir,
-            ignore_patterns=["onnx/*", "*.onnx", "*.onnx_data", "README.md", ".gitattributes"],
-        )
-        if os.path.isfile(os.path.join(target_dir, "model.safetensors")):
-            return target_dir
-    except Exception as exc:
-        logger.debug("Scene Vision VLM download skipped/failed (%s)", exc)
+    logger.warning("Bundled Scene Vision model is missing at %s; skipping remote download and continuing with local fallback vision", target_dir)
+    if progress_cb:
+        progress_cb(70, "Scene Vision model is not installed; continuing with local fallback vision...")
     return None
 
 
@@ -118,14 +107,20 @@ def _get_vlm(progress_cb: Optional[Any] = None) -> Tuple[Optional[Any], Optional
             model_src = resolve_scene_vision_dir()
             if not os.path.isfile(os.path.join(model_src, "model.safetensors")):
                 dl = ensure_scene_vision_downloaded(progress_cb=progress_cb)
-                model_src = dl if dl else SMOLVLM_REPO_ID
+                if not dl:
+                    _VLM_CACHE["failed"] = True
+                    return None, None
+                model_src = dl
 
-            proc = AutoProcessor.from_pretrained(model_src)
+            if progress_cb:
+                progress_cb(69, "Loading bundled Scene Vision model into memory...")
+
+            proc = AutoProcessor.from_pretrained(model_src, local_files_only=True)
             if hasattr(proc, "image_processor") and hasattr(proc.image_processor, "do_image_splitting"):
                 # Keep single 384x384 image pass so CPU inference stays ~0.45-0.65s/frame
                 proc.image_processor.do_image_splitting = False
 
-            model = AutoModelForImageTextToText.from_pretrained(model_src, dtype=torch.float32).to("cpu")
+            model = AutoModelForImageTextToText.from_pretrained(model_src, dtype=torch.float32, local_files_only=True).to("cpu")
             model.eval()
             _VLM_CACHE["proc"] = proc
             _VLM_CACHE["model"] = model
