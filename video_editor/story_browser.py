@@ -148,6 +148,12 @@ _BOILERPLATE_PATTERNS = (
     "in quieter moments", "sincerity that keeps", "more experienced cast", "layer of warmth",
     "central to the story", "portrayed more convincingly", "without fresh perspective",
     "holds her own", "in her best moments",
+    "after proving", "teamed up with", "reappears on screen", "after a long gap",
+    "makes his debut", "makes her debut", "upcoming hero", "busy shooting",
+    "spotted at", "birthday", "press meet", "audio function", "trailer launch",
+    "remuneration", "fan following", "social media", "twitter", "instagram",
+    "amazon prime", "aha video", "zee5", "hotstar", "jiocinema", "sony liv",
+    "earlier seen in", "next project", "signed his next", "interview",
 )
 
 _PUBLISH_DATE_PREFIX_RE = re.compile(

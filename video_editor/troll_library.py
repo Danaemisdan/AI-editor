@@ -461,7 +461,7 @@ def build_troll_search_query(
     lang_k = str(language or "").strip().lower()[:2]
     if lang_k in LANG_DISPLAY_NAMES:
         parts.append(LANG_DISPLAY_NAMES[lang_k])
-    parts.append("comedy meme template green screen OR reaction clip")
+    parts.append("comedy meme reaction clip")
     return " ".join(p for p in parts if p)[:140].strip()
 
 
@@ -501,7 +501,11 @@ def ensure_targeted_troll_clip(
             str(it.get("situation") or ""),
             " ".join(str(t) for t in (it.get("tags") or [])),
         ]).lower()
-        toks = [w for w in re.split(r"[\s,;|]+", raw_terms) if len(w) >= 3]
+        toks = list(dict.fromkeys(w for w in re.split(r"[\s,;|]+", raw_terms) if len(w) >= 3))
+        if celeb_l and celeb_l not in hay:
+            continue
+        if movie_l and movie_l not in hay:
+            continue
         hits = sum(1 for w in toks if w in hay)
         if celeb_l and celeb_l in hay:
             hits += 2
@@ -589,6 +593,7 @@ def match_troll_for_beat(
     pref_celeb = str(prefs.get("troll_celeb") or "").strip().lower()
     pref_movie = str(prefs.get("troll_movie") or "").strip().lower()
     pref_sit = str(prefs.get("troll_situation") or prefs.get("custom_query") or "").strip().lower()
+    forced_id = str(prefs.get("forced_troll_id") or "").strip()
     type_emos = TROLL_TYPE_EMOTION_MAP.get(pref_type, set())
 
     pref_tokens = [
@@ -600,6 +605,8 @@ def match_troll_for_beat(
     best_item = None
     for it in items:
         score = 0.0
+        if forced_id and it.get("id") == forced_id:
+            return it
         if not it.get("is_starter", False):
             score += 6.0
         if it.get("id") in used:

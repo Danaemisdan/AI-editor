@@ -900,7 +900,7 @@ def _generate_ai_review_voiceover_track(
                 f"Write exactly {n_lines} short standalone reaction/review sentences for a {int(target_duration)}s video.\n"
                 "Cover opening hook, trailer action visuals, hero entry mass hype, logic fail / comedy roast moment, "
                 "and final theatre watch verdict. Keep each line under 16 words.\n"
-                "Respond ONLY as a JSON list of strings: [\"line 1\", \"line 2\", ...]\n"
+                "Respond ONLY as a JSON array of actual spoken review sentences (NEVER output placeholder text like 'line 1' or 'line 2').\n"
                 "<|eot_id|><|start_header_id|>user<|end_header_id|>\n"
                 f"Movie: {meta_str}\nTroll style: {t_type} | Meme context: {t_celeb} {t_sit}\n"
                 "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n"
@@ -910,7 +910,10 @@ def _generate_ai_review_voiceover_track(
             if m:
                 arr = json.loads(m.group(0))
                 if isinstance(arr, list):
-                    en_lines = [str(x).strip() for x in arr if str(x).strip()][:n_lines]
+                    en_lines = [
+                        str(x).strip() for x in arr
+                        if str(x).strip() and len(str(x).strip().split()) >= 4 and not re.match(r"^line\s*\d+$", str(x).strip(), re.I)
+                    ][:n_lines]
         except Exception as exc:
             logger.debug("AI review script LLM fallback: %s", exc)
 
@@ -1404,7 +1407,7 @@ def render_movie_review_short(
             _report(36, "Scouting matching meme & troll clips for your criteria...")
             eff_tlang = str(t_prefs.get("troll_language") or detected_lang or "all")
             if any(t_prefs.get(k) for k in ("troll_celeb", "troll_movie", "troll_situation")):
-                ensure_targeted_troll_clip(
+                main_scout = ensure_targeted_troll_clip(
                     query_hint=str(t_prefs.get("troll_situation") or ""),
                     emotion="laugh",
                     language=eff_tlang,
@@ -1414,9 +1417,11 @@ def render_movie_review_short(
                     situation=str(t_prefs.get("troll_situation") or ""),
                     troll_type=str(t_prefs.get("troll_type") or ""),
                 )
-            for tc_cue in (t_prefs.get("custom_troll_cues") or [])[:3]:
-                if isinstance(tc_cue, dict) and (tc_cue.get("query") or tc_cue.get("celeb")):
-                    ensure_targeted_troll_clip(
+                if main_scout and main_scout.get("id"):
+                    t_prefs["forced_main_troll_id"] = main_scout["id"]
+            for tc_cue in (t_prefs.get("custom_troll_cues") or [])[:6]:
+                if isinstance(tc_cue, dict) and (tc_cue.get("query") or tc_cue.get("celeb") or tc_cue.get("when")):
+                    sc_entry = ensure_targeted_troll_clip(
                         query_hint=str(tc_cue.get("query") or tc_cue.get("when") or ""),
                         emotion=str(tc_cue.get("emotion") or "laugh"),
                         language=eff_tlang,
@@ -1426,6 +1431,8 @@ def render_movie_review_short(
                         situation=str(tc_cue.get("when") or ""),
                         troll_type=str(t_prefs.get("troll_type") or ""),
                     )
+                    if sc_entry and sc_entry.get("id"):
+                        tc_cue["forced_troll_id"] = sc_entry["id"]
 
         beat_plan = _classify_beats_for_trailer_and_trolls(
             body_segs,
@@ -1775,9 +1782,12 @@ def render_movie_review_short(
                         if forced_cue:
                             beat_prefs = {
                                 **t_prefs,
+                                "forced_troll_id": str(forced_cue.get("forced_troll_id") or ""),
                                 "troll_celeb": str(forced_cue.get("celeb") or t_prefs.get("troll_celeb") or ""),
                                 "troll_situation": str(forced_cue.get("query") or forced_cue.get("when") or t_prefs.get("troll_situation") or ""),
                             }
+                        elif t_prefs.get("forced_main_troll_id") and t_prefs["forced_main_troll_id"] not in used_trolls:
+                            beat_prefs = {**t_prefs, "forced_troll_id": str(t_prefs["forced_main_troll_id"])}
                         troll = match_troll_for_beat(
                             beat["text"],
                             beat["troll_emotion"],

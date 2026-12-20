@@ -1073,6 +1073,36 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("ఉల్లాసమైన", "సరదాగా సాగే"),
             ("జీవితాన్ని అనుసరిస్తుంది", "లైఫ్ ని చూపిస్తుంది"),
             ("నిజాయితీగల", "హానెస్ట్"),
+            ("వ్యక్తీకరణ", "ఎక్స్ ప్రెషన్"),
+            ("తటస్థంగా", "సైలెంట్ గా"),
+            ("భావరహితంగా", "ఎలాంటి ఎక్స్ ప్రెషన్ లేకుండా"),
+            ("గంభీరంగా", "సీరియస్ గా"),
+            ("గంభీరమైన", "సీరియస్"),
+            ("ప్రవర్తనతో", "యాటిట్యూడ్ తో"),
+            ("పరిశీలిస్తాడు", "అబ్జర్వ్ చేస్తాడు"),
+            ("గమనిస్తున్నప్పుడు", "నోటీస్ చేస్తున్నప్పుడు"),
+            ("అమితంగా ప్రేమిస్తాడు", "చాలా లవ్ చేస్తాడు"),
+            ("అమితంగా", "చాలా"),
+            ("శక్తి మేరకు", "తన వల్ల అయినంత వరకు"),
+            ("బాధ్యతాయుతంగా", "రెస్పాన్సిబుల్ గా"),
+            ("నిరాశపరచదు", "హర్ట్ చెయ్యదు"),
+            ("నిర్లక్ష్యపు", "కేర్ లెస్"),
+            ("ఉత్సాహభరితమైన", "ఎనర్జిటిక్"),
+            ("ఊహించని", "అన్ ఎక్స్పెక్టెడ్"),
+            ("వైదొలిగింది", "దూరంగా వెళ్లిపోయింది"),
+            ("కూలదోయగలడు", "కూల్చేయగలడు"),
+            ("మున్ముందు", "ముందు ముందు"),
+            ("పెద్ద ఘర్షణను ఏర్పాటు చేస్తాడు", "పెద్ద ఫైట్ కి దారి తీస్తుంది"),
+            ("పెద్ద ఘర్షణకు దారితీసింది", "పెద్ద ఫైట్ కి దారి తీసింది"),
+            ("ఆదేశిస్తాడు", "ఆర్డర్ వేస్తాడు"),
+            ("ప్రశ్నిస్తాడు", "క్వశ్చన్ చేస్తాడు"),
+            ("ప్రశ్నించింది", "క్వశ్చన్ చేసింది"),
+            ("విడిచిపెట్టమని", "వదిలేయమని"),
+            ("సంభాషణలో", "మాటల్లో"),
+            ("ప్రదర్శిస్తాడు", "చూపిస్తాడు"),
+            ("ప్రదర్శించింది", "చూపించింది"),
+            ("ఉపయోగిస్తాడు", "యూజ్ చేస్తాడు"),
+            ("ప్రారంభించి", "స్టార్ట్ చేసి"),
             ("నిజాయితీ గల", "హానెస్ట్"),
             ("ప్రయాణీకులను వేధిస్తున్న", "ప్యాసింజర్స్ ని టార్చర్ చేస్తున్న"),
             ("ప్రయాణీకులను", "ప్యాసింజర్స్ ని"),
@@ -1690,6 +1720,22 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("paikappupai", "roof meeda"), ("leedars", "leaders"),
         ("politikal", "political"), ("es aito", "SI tho"), ("espee", "SP"),
         ("phrem", "frame"), ("seeriyas", "serious"), ("yuniphaam", "uniform"),
+        ("tatasthangaa", "silent gaa"), ("bhaavarahitangaa", "no expression tho"),
+        ("gambheerangaa", "serious gaa"), ("gambheeramaina", "serious"),
+        ("pravartanato", "attitude tho"), ("parisheelistadu", "observe chestadu"),
+        ("gamanistunnappudu", "notice chesthunnappudu"), ("amitangaa", "chaala"),
+        ("shakti meraku", "thana valla ainantha varaku"),
+        ("baadhyatayutangaa", "responsible gaa"), ("niraashaparachadu", "hurt cheyyadu"),
+        ("utsaahabharitamaina", "energetic"), ("uhinchani", "unexpected"),
+        ("vaidoligindi", "dooram gaa vellipoindi"), ("kuladoyagaladu", "koolcheyagaladu"),
+        ("munmundu", "mundu mundu"), ("upayogistadu", "use chestadu"),
+        ("vyakteekarana", "expression"), ("sambhaashanalo", "maatallo"),
+        ("chekka plaat phaaram", "wooden platform"), ("plaat phaaram", "platform"),
+        ("praivet shutar", "private shooter"), ("aadeshistadu", "order vestadu"),
+        ("vidichipettamani", "vadileyamani"), ("grahinchina", "artham chesukunna"),
+        ("lav chestadu", "love chestadu"), ("gaardugaa", "guard gaa"),
+        ("tatastha bhaavanto", "no expression tho"), ("eks preshanlato", "expressions tho"),
+        ("eevent", "event"), ("ayomaya", "confused"),
     ):
         res = re.sub(rf"(?<!\w){re.escape(raw_t)}(?!\w)", clean_t, res, flags=re.IGNORECASE) if len(raw_t) <= 5 else re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
     res = re.sub(r",\s*,+", ", ", res)
@@ -2987,7 +3033,8 @@ def generate_recap_beat_plan_from_cues(
             bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
             bad_geo = any(g in cand_hk.lower() and g not in raw_premise.lower() for g in ("village", "small village", "rural", "town"))
             bad_save = ("save" in cand_hk.lower() and "money" in raw_premise.lower() and "money" not in cand_hk.lower())
-            if not bad_inv and not bad_geo and not bad_save and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
+            bad_flip = any(w in raw_premise.lower() for w in ("never", "respect", "loves", "dotes")) and any(w in cand_hk.lower() for w in ("disrespect", "betray", "disappoint", "ignores", "hates"))
+            if not bad_inv and not bad_geo and not bad_save and not bad_flip and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
             premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=20)
@@ -3334,7 +3381,9 @@ def generate_recap_beat_plan_from_cues(
             prev_ctx = f"{prev_plot_ctx}ALREADY NARRATED (connect smoothly; NEVER repeat these facts or emotions):\n{prev_tail}\n" if prev_tail else prev_plot_ctx
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style (Viral Hook): Narrate aloud like a top YouTube movie recap creator keeping viewers hooked — spotlight why each character makes their move, connect cause-and-effect smoothly, and build curiosity in everyday conversational wording (NO dry encyclopedia phrasing)."
+                "Style (Viral Telugu YouTube Recap Skill): Tell an irresistible gripping story like top Telugu recap storytellers — "
+                "hook curiosity immediately, highlight WHY each move matters, connect cause-and-effect smoothly ('because of this twist...', 'meanwhile...'), "
+                "convert visual actions into dramatic story stakes (NEVER narrate neutral camera posture like 'stands looking serious'), and keep wording natural everyday spoken English ready for casual Telugu."
                 if tone_norm == "viral_hook"
                 else (
                     "Style (Fast Action Thriller): Crisp 12-17 word punchy active sentences connecting moves, betrayals, and fast turns seamlessly."
@@ -3345,10 +3394,10 @@ def generate_recap_beat_plan_from_cues(
             len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
             sys_p = (
                 f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
-                "STRICT STORYTELLING RULES (ZERO GENERIC FILLER & ZERO FAKE DATES):\n"
-                f"1. Every [index] sentence ({len_rule}) MUST explicitly describe: (a) WHO is acting (use character names from CHARACTER ROLES), (b) WHAT specific visible action or dialogue happens in this scene, and (c) WHY it advances the story.\n"
+                "STRICT STORYTELLING RULES (ZERO OFF-SCREEN ACTOR NEWS & ZERO FILLER):\n"
+                f"1. Every [index] sentence ({len_rule}) MUST explicitly describe: (a) WHO is acting (use character names ONLY when given in Plot/Said, never actor gossip), (b) WHAT specific tension/move happens, and (c) WHY it raises stakes.\n"
                 "2. Connect smoothly from ALREADY NARRATED, and NEVER repeat the opening synopsis or duplicate an emotion already told.\n"
-                "3. Stay 100% faithful to [index]'s Plot, Action, and Said cues — NEVER force main hero/villain names onto random unidentified visual crowds, NEVER invent dates/years/clock times, NEVER write camera/frame words, and NEVER write vague filler ('rivals clash', 'pressure builds').\n"
+                "3. Stay 100% inside the fictional movie — NEVER include off-screen actor career news, interviews, box office, debut trivia, dates/clock times, camera/frame words, or generic clichés.\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
@@ -3410,7 +3459,7 @@ def generate_recap_beat_plan_from_cues(
             return False
         if _BAD_DATE_RE.search(s) and not _BAD_DATE_RE.search(story_bible or ""):
             return False
-        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger|the film follows|the movie follows|directed by|box office|in this frame|the immediate setting|background is blurred)\b", low) or "dramatic story moment" in low or any(lbl in low for lbl in ("visual:", "dialogue:", "plot:", "screen:", "said:", "action:", "actioncue:")):
+        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger|the film follows|the movie follows|directed by|box office|makes his debut|makes her debut|after proving|teamed up with|reappears on screen|press meet|audio launch|in this frame|the immediate setting|background is blurred)\b", low) or "dramatic story moment" in low or any(lbl in low for lbl in ("visual:", "dialogue:", "plot:", "screen:", "said:", "action:", "actioncue:")):
             return False
         toks = re.findall(r"[a-z]{3,}", low)
         if len(s.split()) < 5:

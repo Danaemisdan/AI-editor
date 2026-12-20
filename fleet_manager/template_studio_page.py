@@ -426,34 +426,79 @@ def get_template_studio_html() -> str:
             <button type="button" class="btn btn-primary btn-sm" onclick="requestAllPermissions()">Grant Access</button>
           </div>
 
-          <div class="dropzone" id="dropzone" onclick="if(event.target.tagName!=='BUTTON') document.getElementById('fileInput').click()">
-            <div>
-              <strong style="font-size:13.5px;" id="uploadTitle">Drag &amp; Drop Clips or Upload from PC</strong>
-              <div style="font-size:12px; color:var(--muted);" id="uploadSub">MP4, MKV, MOV, WEBM, MP3, WAV</div>
+          <div id="recapSourceWrap">
+            <div class="dropzone" id="dropzone" onclick="if(event.target.tagName!=='BUTTON') document.getElementById('fileInput').click()">
+              <div>
+                <strong style="font-size:13.5px;" id="uploadTitle">Drag &amp; Drop Clips or Upload from PC</strong>
+                <div style="font-size:12px; color:var(--muted);" id="uploadSub">MP4, MKV, MOV, WEBM, MP3, WAV</div>
+              </div>
+              <input id="fileInput" type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.webm,.avi" multiple style="display:none;" onchange="uploadClips(this.files)" />
+              <button type="button" class="btn" onclick="document.getElementById('fileInput').click()">Choose Files</button>
             </div>
-            <input id="fileInput" type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.webm,.avi" multiple style="display:none;" onchange="uploadClips(this.files)" />
-            <button type="button" class="btn" onclick="document.getElementById('fileInput').click()">Choose Files</button>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <span style="font-size:12px; font-weight:500; color:var(--muted);" id="selCountLabel">0 clip(s) selected</span>
+              <button type="button" class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
+            </div>
+            <div class="clips-grid" id="clipsGrid" style="display:none;"></div>
+
+            <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg); margin-bottom:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12px; font-weight:600; color:var(--text);">
+                  Or Paste Video Link(s) (YouTube / Public Drive / Direct URL)
+                </label>
+                <span style="font-size:11px; color:var(--dim);">Auto-downloads via Chrome/Local on Render &bull; Private Drive rejected</span>
+              </div>
+              <textarea id="sourceLinkInput" class="input" rows="2" oninput="updatePastedLinksHint()" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/file/d/... (no extra Import click needed)"></textarea>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; align-items:center;">
+                <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste</button>
+                <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Browser Drive</button>
+                <button type="button" class="btn btn-sm" onclick="importLinksToClips()" title="Optional: pre-download into saved clips list right now">Pre-cache to Clips</button>
+                <span id="linkImportStatus" style="font-size:12px; color:var(--muted);"></span>
+              </div>
+            </div>
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <span style="font-size:12px; font-weight:500; color:var(--muted);" id="selCountLabel">0 clip(s) selected</span>
-            <button type="button" class="btn btn-sm" onclick="clearSelectedClips()">Clear</button>
-          </div>
-          <div class="clips-grid" id="clipsGrid" style="display:none;"></div>
-
-          <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg); margin-bottom:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-              <label for="sourceLinkInput" id="sourceLinkLabel" style="margin:0; font-size:12px; font-weight:600; color:var(--text);">
-                Or Paste Video Link(s) (YouTube / Public Drive / Direct URL)
-              </label>
-              <span style="font-size:11px; color:var(--dim);">Auto-downloads via Chrome/Local on Render &bull; Private Drive rejected</span>
+          <!-- DEDICATED 2-CLIP DUAL DECK FOR TROLL MOVIE REVIEW -->
+          <div id="trollDualDeck" class="grid-2" style="display:none; gap:12px; margin-bottom:14px;">
+            <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                <strong style="font-size:13px;">Clip 1: Announcer / Reviewer Clip</strong>
+                <span class="badge" id="trollAnnouncerStatusBadge">Facecam / Voice</span>
+              </div>
+              <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px;">Your talking review clip (auto background cutout) — or pick AI/Natural Voice below.</div>
+              <input id="trollAnnouncerFileInput" type="file" accept="video/*,audio/*,.mkv,.mov,.mp4,.webm,.avi" style="display:none;" onchange="uploadTrollSlotClip('announcer', this.files)" />
+              <div style="display:flex; gap:6px; margin-bottom:8px;">
+                <button type="button" class="btn btn-sm" onclick="document.getElementById('trollAnnouncerFileInput').click()">Upload Announcer</button>
+                <select id="trollAnnouncerClipSel" onchange="refreshStep2Gate(false); scheduleAutoPreview(true)" style="flex:1; min-width:110px;">
+                  <option value="">None / Use Link or AI Voice</option>
+                </select>
+                <button type="button" class="btn btn-sm" onclick="clearTrollSlot('announcer')">&times;</button>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="trollAnnouncerUrlInput" class="input" type="text" oninput="refreshStep2Gate(false)" placeholder="Or paste Announcer YouTube / Drive URL..." style="flex:1; font-size:12px; padding:7px 9px;" />
+                <button type="button" class="btn btn-sm" onclick="pasteIntoField('trollAnnouncerUrlInput')">Paste</button>
+              </div>
             </div>
-            <textarea id="sourceLinkInput" class="input" rows="2" oninput="updatePastedLinksHint()" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/file/d/... (no extra Import click needed)"></textarea>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; align-items:center;">
-              <button type="button" class="btn btn-sm" onclick="pasteLinksFromClipboard()">Paste</button>
-              <button type="button" class="btn btn-sm" onclick="downloadPublicDriveInBrowser()">Browser Drive</button>
-              <button type="button" class="btn btn-sm" onclick="importLinksToClips()" title="Optional: pre-download into saved clips list right now">Pre-cache to Clips</button>
-              <span id="linkImportStatus" style="font-size:12px; color:var(--muted);"></span>
+
+            <div style="padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                <strong style="font-size:13px;">Clip 2: Movie / Trailer Clip</strong>
+                <span class="badge">Cutaway Footage</span>
+              </div>
+              <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px;">Movie or trailer footage cut behind your review &amp; meme drops. Leave blank to auto-find online.</div>
+              <input id="trollMovieFileInput" type="file" accept="video/*,.mkv,.mov,.mp4,.webm,.avi" style="display:none;" onchange="uploadTrollSlotClip('movie', this.files)" />
+              <div style="display:flex; gap:6px; margin-bottom:8px;">
+                <button type="button" class="btn btn-sm" onclick="document.getElementById('trollMovieFileInput').click()">Upload Movie Clip</button>
+                <select id="trollMovieClipSel" onchange="refreshStep2Gate(false); scheduleAutoPreview(true)" style="flex:1; min-width:110px;">
+                  <option value="">Auto-search Trailer (or choose clip)</option>
+                </select>
+                <button type="button" class="btn btn-sm" onclick="clearTrollSlot('movie')">&times;</button>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="trailerLinkInput" class="input" type="text" oninput="refreshStep2Gate(false)" placeholder="Or paste Movie / Trailer YouTube URL..." style="flex:1; font-size:12px; padding:7px 9px;" />
+                <button type="button" class="btn btn-sm" onclick="pasteIntoField('trailerLinkInput')">Paste</button>
+              </div>
             </div>
           </div>
 
@@ -655,10 +700,6 @@ def get_template_studio_html() -> str:
                 </select>
               </div>
               <div class="field">
-                <label for="trailerLinkInput">Background Movie / Trailer Link (Optional)</label>
-                <input id="trailerLinkInput" class="input" type="text" placeholder="Leave blank for automatic search" />
-              </div>
-              <div class="field">
                 <label for="cfgBgMode">Background Removal</label>
                 <select id="cfgBgMode">
                   <option value="face_cutout">AI Face / Bust Cutout</option>
@@ -790,6 +831,14 @@ def get_template_studio_html() -> str:
                   <button type="button" class="btn btn-sm" onclick="addCustomTrollCue()">+ Add Troll Cue</button>
                 </div>
                 <div id="customTrollCuesList"></div>
+              </div>
+              <div style="margin-top:10px; padding-top:9px; border-top:1px dashed var(--border);">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                  <span style="font-size:11.5px; font-weight:600; color:var(--text);">Cached &amp; Keyword-Ready Meme Library Preview</span>
+                  <button type="button" class="btn btn-sm" onclick="refreshTrollVaultShelf()">Refresh Memes</button>
+                </div>
+                <div id="trollVaultShelf" style="display:flex; gap:6px; flex-wrap:wrap; max-height:92px; overflow-y:auto;"></div>
+                <video id="trollMemePreviewPlayer" controls style="display:none; width:100%; max-height:170px; margin-top:8px; border-radius:8px; background:#000;"></video>
               </div>
             </div>
           </div>
@@ -1293,11 +1342,15 @@ def get_template_studio_html() -> str:
       }
 
       const revMode = ((document.getElementById('reviewNarratorMode') || {}).value || 'uploaded_announcer');
-      if (revMode === 'uploaded_announcer' && !clips.length && !links.length) {
-        return 'Upload your reviewer/announcer clip or paste a video link first.';
+      const trollAnnClip = ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim();
+      const trollAnnUrl = ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim();
+      const trollMovClip = ((document.getElementById('trollMovieClipSel') || {}).value || '').trim();
+      const trollMovUrl = ((document.getElementById('trailerLinkInput') || {}).value || '').trim();
+      if (revMode === 'uploaded_announcer' && !trollAnnClip && !trollAnnUrl) {
+        return 'Upload your Announcer / Reviewer video in Clip 1, paste a link, or switch Voice Source to AI/Natural.';
       }
-      if (revMode !== 'uploaded_announcer' && !clips.length && !links.length && !movieNm) {
-        return 'Upload a clip, paste a video link, or enter Movie Name first.';
+      if (revMode !== 'uploaded_announcer' && !trollMovClip && !trollMovUrl && !movieNm) {
+        return 'Upload your Movie / Trailer video in Clip 2, paste a link, or enter Movie Name first.';
       }
       return '';
     }
@@ -2029,6 +2082,16 @@ def get_template_studio_html() -> str:
           allClips.map(f => `<option value="${f.name.replace(/"/g, '&quot;')}">${f.name} (${Math.round(f.duration || 0)}s)</option>`).join('');
         if (prevAnn && allClips.some(f => f.name === prevAnn)) annSel.value = prevAnn;
       }
+      ['trollAnnouncerClipSel', 'trollMovieClipSel'].forEach(selId => {
+        const sEl = document.getElementById(selId);
+        if (!sEl) return;
+        const prev = sEl.value;
+        const baseOpt = selId === 'trollAnnouncerClipSel'
+          ? '<option value="">None / Use Link or AI Voice</option>'
+          : '<option value="">Auto-search Trailer (or choose clip)</option>';
+        sEl.innerHTML = baseOpt + allClips.map(f => `<option value="${f.name.replace(/"/g, '&quot;')}">${f.name} (${Math.round(f.duration || 0)}s)</option>`).join('');
+        if (prev && allClips.some(f => f.name === prev)) sEl.value = prev;
+      });
       document.getElementById('selCountLabel').textContent = `${selectedClips.size} clip(s) selected`;
       if (!allClips.length) {
         box.style.display = 'none';
@@ -2089,6 +2152,52 @@ def get_template_studio_html() -> str:
       showToast('Clips cleared.');
     }
 
+    async function uploadTrollSlotClip(slotKind, fileList) {
+      if (!fileList || !fileList.length) return;
+      const fd = new FormData();
+      fd.append('files', fileList[0]);
+      showToast(`Uploading ${slotKind === 'announcer' ? 'Announcer' : 'Movie'} clip...`);
+      const res = await fetch('/api/editor/upload-multiple', { method: 'POST', body: fd });
+      if (res.ok) {
+        const data = await res.json();
+        const item = (data.uploaded || [])[0];
+        const fname = item ? (typeof item === 'string' ? item : item.name) : '';
+        await loadClips();
+        const selId = (slotKind === 'announcer') ? 'trollAnnouncerClipSel' : 'trollMovieClipSel';
+        const sel = document.getElementById(selId);
+        if (sel && fname) sel.value = fname;
+        refreshStep2Gate(false);
+        scheduleAutoPreview(true);
+        showToast(`${slotKind === 'announcer' ? 'Announcer' : 'Movie'} clip ready!`);
+      } else {
+        showToast('Upload failed.');
+      }
+    }
+
+    function clearTrollSlot(slotKind) {
+      const sel = document.getElementById(slotKind === 'announcer' ? 'trollAnnouncerClipSel' : 'trollMovieClipSel');
+      const urlEl = document.getElementById(slotKind === 'announcer' ? 'trollAnnouncerUrlInput' : 'trailerLinkInput');
+      if (sel) sel.value = '';
+      if (urlEl) urlEl.value = '';
+      refreshStep2Gate(false);
+      scheduleAutoPreview(true);
+    }
+
+    async function pasteIntoField(inputId) {
+      try {
+        const txt = await navigator.clipboard.readText();
+        const el = document.getElementById(inputId);
+        if (el && txt && txt.trim()) {
+          el.value = txt.trim();
+          refreshStep2Gate(false);
+          scheduleAutoPreview(true);
+          showToast('Pasted link!');
+        }
+      } catch (_) {
+        showToast('Allow clipboard access or paste with Cmd/Ctrl+V.');
+      }
+    }
+
     async function uploadClips(fileList) {
       if (!fileList || !fileList.length) return;
       const fd = new FormData();
@@ -2145,18 +2254,25 @@ def get_template_studio_html() -> str:
       document.getElementById('tplExplainText').textContent = t.explanation || t.description || '';
 
       // Dynamically transform Step 2 based on template type!
+      if (document.getElementById('recapSourceWrap')) {
+        document.getElementById('recapSourceWrap').style.display = isRecap ? 'block' : 'none';
+      }
+      if (document.getElementById('trollDualDeck')) {
+        document.getElementById('trollDualDeck').style.display = isRecap ? 'none' : 'grid';
+      }
       document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
       document.getElementById('reviewOptionsPanel').style.display = isRecap ? 'none' : 'block';
       toggleRecapAnnouncerBox();
       document.getElementById('step2Heading').textContent = isRecap
         ? 'Movie Source & Recap Engine Options'
-        : 'Reviewer / Announcer Clip & Troll Options';
+        : 'Two-Clip Troll Studio (Announcer + Movie Clip)';
       document.getElementById('step2Sub').textContent = isRecap
         ? 'Movie Recap does not require an announcer clip — pick AI Narrator or supply your own voiceover.'
-        : 'Troll Movie Review pairs an announcer video (or AI voice) with cutaway trailer scenes & reactions.';
-      document.getElementById('uploadTitle').textContent = isRecap
-        ? 'Upload Full Movie File (or Optional Announcer Track)'
-        : 'Upload Announcer Review Clip & Optional Clips';
+        : 'Upload or link Clip 1 (Announcer/Facecam) + Clip 2 (Movie/Trailer) with keyword & timestamp meme drops.';
+      if (!isRecap) {
+        onReviewNarratorChanged();
+        refreshTrollVaultShelf();
+      }
 
       // Sync Step 3 defaults from selected template
       const defLang = t.language || 'te';
@@ -2327,6 +2443,7 @@ def get_template_studio_html() -> str:
         const data = await res.json();
         if (res.ok && data.troll) {
           showToast('Cached meme ready: ' + (data.troll.title || 'Meme clip'));
+          await refreshTrollVaultShelf(data.troll.url);
         } else {
           showToast(data.detail || 'No matching meme clip found right now.');
         }
@@ -2337,11 +2454,45 @@ def get_template_studio_html() -> str:
       }
     }
 
+    async function refreshTrollVaultShelf(autoplayUrl) {
+      const shelf = document.getElementById('trollVaultShelf');
+      const player = document.getElementById('trollMemePreviewPlayer');
+      if (!shelf) return;
+      try {
+        const lang = (document.getElementById('trollLanguage') || {}).value || 'auto';
+        const qLang = lang === 'auto' ? ((document.getElementById('reviewScriptLang') || {}).value || 'all') : lang;
+        const r = await fetch('/api/studio/trolls?language=' + encodeURIComponent(qLang));
+        const d = await r.json();
+        const items = (d.trolls || []).slice(0, 14);
+        shelf.innerHTML = items.map(it => {
+          const titleEsc = (it.title || 'Meme').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+          const urlEsc = (it.url || '').replace(/"/g, '&quot;');
+          return `<button type="button" class="btn btn-sm" style="font-size:11px; padding:4px 8px;" onclick="previewTrollMeme('${urlEsc}', '${titleEsc}')">${titleEsc}</button>`;
+        }).join('') || '<span style="font-size:11.5px; color:var(--muted);">No cached memes yet — enter a celeb/dialogue above and click Find &amp; Cache Meme Clip.</span>';
+        if (autoplayUrl && player) {
+          player.src = autoplayUrl;
+          player.style.display = 'block';
+        }
+      } catch (_) {}
+    }
+
+    function previewTrollMeme(url, title) {
+      const player = document.getElementById('trollMemePreviewPlayer');
+      if (player && url) {
+        player.src = url;
+        player.style.display = 'block';
+        player.play().catch(() => {});
+        showToast('Previewing meme: ' + (title || 'Clip'));
+      }
+    }
+
     function onReviewNarratorChanged() {
       const sel = document.getElementById('reviewNarratorMode');
       const vRow = document.getElementById('reviewVoiceRow');
+      const annBadge = document.getElementById('trollAnnouncerStatusBadge');
       const m = sel ? sel.value : 'uploaded_announcer';
       if (vRow) vRow.style.display = (m === 'natural' || m === 'ai_voiceover') ? 'block' : 'none';
+      if (annBadge) annBadge.textContent = (m === 'uploaded_announcer') ? 'Required (or switch to AI Voice)' : 'AI Voice Active (Optional)';
       populateVoiceDropdown();
       refreshStep2Gate(false);
     }
@@ -2934,9 +3085,13 @@ def get_template_studio_html() -> str:
       const reqSeq = ++previewReqSeq;
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
-      const fgClip = Array.from(selectedClips)[0] || '';
+      const fgClip = isRecap
+        ? (Array.from(selectedClips)[0] || '')
+        : (((document.getElementById('trollMovieClipSel') || {}).value || '').trim() || ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim());
       const links = _parseInputLinks();
-      const revUrl = links[0] || '';
+      const revUrl = isRecap
+        ? (links[0] || '')
+        : (((document.getElementById('trailerLinkInput') || {}).value || '').trim() || ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim());
       const imgEl = document.getElementById('previewBgImg');
       const subEl = document.getElementById('previewStatusSub');
       if (!fgClip && !revUrl) {
@@ -2981,12 +3136,16 @@ def get_template_studio_html() -> str:
         showToast(err || 'Complete required inputs in Step 2 before rendering.');
         return;
       }
-      const clips = Array.from(selectedClips);
-      const links = _parseInputLinks();
-      const revUrl = links[0] || '';
-      const movieNm = document.getElementById('movieTitleInput').value.trim();
       const t = templates.find(x => x.id === activeTplId);
       const isRecap = t && t.template_type === 'movie_recap';
+      const trollAnnClip = ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim();
+      const trollAnnUrl = ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim();
+      const trollMovClip = ((document.getElementById('trollMovieClipSel') || {}).value || '').trim();
+      const trollMovUrl = ((document.getElementById('trailerLinkInput') || {}).value || '').trim();
+      const clips = isRecap ? Array.from(selectedClips) : (trollAnnClip ? [trollAnnClip] : []);
+      const links = isRecap ? _parseInputLinks() : (trollAnnUrl ? [trollAnnUrl] : []);
+      const revUrl = isRecap ? (links[0] || '') : (trollAnnUrl || trollMovUrl);
+      const movieNm = document.getElementById('movieTitleInput').value.trim();
       invalidateStaleScriptIfChanged();
       const targetDurSec = _getTargetDurationSeconds();
 
@@ -3026,7 +3185,8 @@ def get_template_studio_html() -> str:
               enable_title_card: isRecap ? (document.getElementById('recapOcrTitle').value === 'on') : false,
               part_mode: isRecap ? document.getElementById('recapPartMode').value : 'full_movie',
               reframe_mode: isRecap ? document.getElementById('recapReframeMode').value : 'dynamic',
-              announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
+              announcer_clip: isRecap ? (document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '') : trollAnnClip,
+              local_trailer_file: isRecap ? '' : trollMovClip,
               troll_prefs: isRecap ? null : collectTrollPrefs(),
             },
             clips,
@@ -3035,8 +3195,9 @@ def get_template_studio_html() -> str:
             script_style: document.getElementById('cfgScript').value,
             review_url: revUrl,
             review_urls: links,
-            announcer_clip: isRecap && document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '',
-            announcer_url: isRecap && document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '',
+            announcer_clip: isRecap ? (document.getElementById('recapAnnouncerClip') ? document.getElementById('recapAnnouncerClip').value : '') : trollAnnClip,
+            announcer_url: isRecap ? (document.getElementById('recapAnnouncerUrl') ? document.getElementById('recapAnnouncerUrl').value.trim() : '') : trollAnnUrl,
+            local_trailer_file: isRecap ? '' : trollMovClip,
             narrator_mode: isRecap ? document.getElementById('recapNarratorMode').value : document.getElementById('reviewNarratorMode').value,
             voice_id: (document.getElementById(isRecap ? 'recapVoiceId' : 'reviewVoiceId') || {}).value || '',
             script_tone: isRecap && document.getElementById('recapScriptTone') ? document.getElementById('recapScriptTone').value : 'viral_hook',

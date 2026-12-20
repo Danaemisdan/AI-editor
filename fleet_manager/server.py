@@ -3224,7 +3224,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
 
     initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
     queued_links = [u.strip() for u in (req.review_urls or ([req.review_url] if req.review_url else [])) if u and u.strip()]
-    has_any_link = bool(queued_links or (req.announcer_url or "").strip() or (req.movie_name or "").strip())
+    has_any_link = bool(queued_links or (req.announcer_url or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip() or (req.movie_name or "").strip())
     if not initial_clips and not has_any_link:
         raise HTTPException(status_code=400, detail="Select a clip, paste a Video Link, or enter a Movie Name in Step 2.")
 
@@ -3326,7 +3326,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
             if _is_cancelled():
                 raise RuntimeError("Render cancelled by user.")
 
-            if not clips and not (is_synth_review and (req.movie_name or "").strip()):
+            if not clips and not (is_synth_review and ((req.movie_name or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip())):
                 raise RuntimeError("No usable video clip resolved. Check your uploaded clips or link.")
 
             for c in clips:
@@ -3351,7 +3351,10 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 if ap:
                     resolved_announcer_clip = os.path.basename(ap)
                     if resolved_announcer_clip not in clips:
-                        clips.append(resolved_announcer_clip)
+                        if base_tpl.get("template_type") == "movie_review":
+                            clips.insert(0, resolved_announcer_clip)
+                        else:
+                            clips.append(resolved_announcer_clip)
 
             if _is_cancelled():
                 raise RuntimeError("Render cancelled by user.")
