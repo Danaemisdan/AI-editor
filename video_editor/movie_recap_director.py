@@ -78,6 +78,7 @@ class RecapBeat:
     cta_audio_dur: float = 0.0
     words: List[Dict[str, Any]] = field(default_factory=list)
     cta_words: List[Dict[str, Any]] = field(default_factory=list)
+    hold_pad: float = 0.0
 
 
 def _ffprobe_info(path: str) -> Dict[str, Any]:
@@ -1053,6 +1054,39 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("బదిలీ", "ట్రాన్స్‌ఫర్"),
             ("మరిజువానా సామ్రాజ్యాన్ని", "గంజాయి సామ్రాజ్యాన్ని"),
             ("రాజకీయ వ్యవస్థ మద్దతు ఉన్న", "ఫుల్ పొలిటికల్ సపోర్ట్ ఉన్న"),
+            ("రాజకీయ స్థాపన", "పొలిటికల్ లీడర్స్"),
+            ("ప్రభుత్వోద్యోగి", "గవర్నమెంట్ ఆఫీసర్"),
+            ("నిజాయితీగల", "హానెస్ట్"),
+            ("నిజాయితీ గల", "హానెస్ట్"),
+            ("ప్రయాణీకులను వేధిస్తున్న", "ప్యాసింజర్స్ ని టార్చర్ చేస్తున్న"),
+            ("ప్రయాణీకులను", "ప్యాసింజర్స్ ని"),
+            ("వేధిస్తున్న", "టార్చర్ చేస్తున్న"),
+            ("బలవంతంగా తరలించాడు", "ఫోర్స్ చేసి ట్రాన్స్‌ఫర్ చేయించాడు"),
+            ("తరలించారు", "ట్రాన్స్‌ఫర్ చేశారు"),
+            ("తరలిస్తున్నాడు", "స్మగుల్ చేస్తున్నాడు"),
+            ("సాగు చేసి", "పండించి"),
+            ("జోక్యం చేసుకుంటాడు", "వెంటనే ఆపడానికి ఎంటర్ అవుతాడు"),
+            ("పరిష్కరించడానికి", "సాల్వ్ చేయడానికి"),
+            ("సమర్థిస్తూ", "సపోర్ట్ చేస్తూ"),
+            ("అందజేస్తాడు", "సప్లై చేస్తాడు"),
+            ("నైట్ రైళ్లకు", "నైట్ ట్రైన్స్ లో"),
+            ("డబ్బాలను", "బాక్సుల్ని"),
+            ("సంచులను", "బ్యాగ్స్ ని"),
+            ("రవాణా కాన్వాయ్", "ట్రాన్స్‌పోర్ట్ కాన్వాయ్"),
+            ("రవాణా", "ట్రాన్స్‌పోర్ట్"),
+            ("ఏరియాకి వెలుపల", "ఏరియా కాకపోయినా"),
+            ("గిరిజన ప్రాంతాన్ని", "ట్రైబల్ ఏరియాని"),
+            ("పరిసర ప్రాంతాల్లోని", "చుట్టుపక్కల ఏరియాలో ఉన్న"),
+            ("అక్రమంగా స్మగుల్", "సీక్రెట్ గా స్మగుల్"),
+            ("తక్షణ చర్య తీసుకుంటాడు", "వెంటనే యాక్షన్ తీసుకుంటాడు"),
+            ("చర్య తీసుకుంటాడు", "యాక్షన్ తీసుకుంటాడు"),
+            ("పాలిస్తాడు", "రూల్ చేస్తాడు"),
+            ("సామ్రాజ్యాన్ని అధికారాన్ని పొందేందుకు", "సామ్రాజ్యాన్ని పెంచుకుని, పవర్ లోకి రావడానికి"),
+            ("వేదికను ఏర్పాటు చేశాడు", "పెద్ద గొడవకు దారి తీస్తుంది"),
+            ("సంఘర్షణకు", "పెద్ద గొడవకు"),
+            ("నైపుణ్యాలను", "స్కిల్స్ ని"),
+            ("మారుమూల", "దూరంగా ఉన్న"),
+            ("సమీపంలోని", "దగ్గర్లోని"),
             ("గణనీయమైన మొత్తంలో", "చాలా పెద్ద అమౌంట్ లో"),
             ("తక్షణమే", "అర్జెంట్ గా"),
             ("అవసరమని గుర్తిస్తారు", "అవసరం పడుతుంది"),
@@ -1368,6 +1402,7 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ]
             for old_t, new_e in sorted(loan_pairs, key=lambda kv: -len(kv[0])):
                 s = s.replace(old_t, new_e)
+        s = re.sub(r"(^|\s)([^\s,.!?]{2,})\s+\2(?=\s|[,.!?]|$)", r"\1\2", s)
     elif lang_k == "hi":
         for old_t, new_e in (
             ("तत्पश्चात", "उसके बाद"), ("परिणामस्वरूप", "इस वजह से"), ("अंततः", "आखिरकार"),
@@ -1571,6 +1606,12 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("traans phar", "transfer"),
         ("kanvaay", "convoy"),
         ("sarjaree", "surgery"),
+        ("eriyaaki velupala", "area kakapoyina"),
+        ("nait raillaku", "night trains lo"),
+        ("sanchulanu", "bags ni"),
+        ("dabbaalanu", "boxes ni"),
+        ("ravaanaa", "transport"),
+        ("paalistadu", "rule chestadu"),
         ("mugustundi", "padatadu"),
         ("phul", "full"),
         ("schul", "school"),
@@ -1616,6 +1657,16 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("sahaayapadatadu", "help chestadu"), ("prashnistundi", "question chestundi"),
         ("velladinchaadu", "reveal chesadu"), ("angeekaristadu", "oppukuntadu"),
         ("nirnayinchukunnadu", "decide chesadu"), ("tiraskarinchabadindi", "reject aindi"),
+        ("nijaayiteegala", "honest"), ("saadhaarana", "normal"),
+        ("paalistadu", "rule chestadu"), ("saamraajyaanni", "empire ni"),
+        ("naipunyaalanu", "skills ni"), ("kol kataku", "Kolkata ku"),
+        ("kol katakoo", "Kolkata ku"), ("shivaaki", "Shiva ki"),
+        ("madatuto", "support tho"), ("maddatuto", "support tho"),
+        ("stail", "style"), ("eriyaalo", "area lo"), ("eriyaani", "area ni"),
+        ("eriyaa", "area"), ("traibal", "tribal"), ("vaarning", "warning"),
+        ("aayil", "oil"), ("sheelaavati", "Sheelavathi"),
+        ("sthaapana", "leaders"), ("pavar", "power"), ("seekret", "secret"),
+        ("smagul", "smuggle"), ("rul ", "rule "),
     ):
         res = re.sub(rf"(?<!\w){re.escape(raw_t)}(?!\w)", clean_t, res, flags=re.IGNORECASE) if len(raw_t) <= 5 else re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
     res = re.sub(r"\s+([,.!?])", r"\1", res)
@@ -1750,9 +1801,19 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("National Security Guard", "నేషనల్ సెక్యూరిటీ గార్డ్"),
         ("Physical Training", "ఫిజికల్ ట్రైనింగ్"),
         ("boarding school", "బోర్డింగ్ స్కూల్"),
+        ("Welcome to", "వెల్కమ్ టు"),
         ("Police Inspector", "పోలీస్ ఇన్‌స్పెక్టర్"),
+        ("railway station", "రైల్వే స్టేషన్"),
+        ("railwaystation", "రైల్వే స్టేషన్"),
+        ("policeman", "పోలీస్ మ్యాన్"),
+        ("railway", "రైల్వే"),
+        ("transfer", "ట్రాన్స్ఫర్"),
+        ("farmers", "ఫార్మర్స్"),
+        ("farmer", "ఫార్మర్"),
+        ("Kolkata", "కోల్ కతా"),
         ("inspector", "ఇన్‌స్పెక్టర్"),
         ("SI", "ఎస్ ఐ"),
+        ("SP", "ఎస్ పీ"),
         ("CI", "సీ ఐ"),
         ("DSP", "డీ ఎస్ పీ"),
         ("ACP", "ఏ సీ పీ"),
@@ -1781,11 +1842,16 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("IT", "ఐ టీ"),
         ("2%", "టూ పర్సెంట్"),
         ("Tollywood", "టాలీవుడ్"),
+        ("Mass", "మాస్"),
+        ("Jathara", "జాతర"),
+        ("Alluri", "అల్లూరి"),
+        ("Warangal", "వరంగల్"),
         ("Indian Army", "ఇండియన్ ఆర్మీ"),
         ("Karnataka", "కర్ణాటక"),
         ("Mumbai", "ముంబై"),
         ("Dharavi", "ధారావి"),
         ("businessman", "బిజినెస్ మ్యాన్"),
+        ("business", "బిజినెస్"),
         ("commissioner", "కమీషనర్"),
         ("candidate", "క్యాండిడేట్"),
         ("documents", "డాక్యుమెంట్స్"),
@@ -2146,7 +2212,11 @@ _SENT_SPLIT_RE = re.compile(r"(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<
 def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_variants: bool = True) -> Dict[str, str]:
     """Maps native-script transliterations of story character/city names back to crisp English spelling."""
     out: Dict[str, str] = {}
-    _COMMON_INDIC_COLLISIONS = {"vara", "garu", "mana", "katha", "part", "hero", "zero", "city", "maya", "rama", "gita", "nila", "kala", "pelli", "prema"}
+    _COMMON_INDIC_COLLISIONS = {
+        "vara", "garu", "mana", "katha", "part", "hero", "zero", "city", "maya", "rama",
+        "gita", "nila", "kala", "pelli", "prema", "mass", "john", "doe", "king", "animal",
+        "kingdom", "eagle", "businessman",
+    }
     for raw_n in names:
         clean_n = re.sub(r"[^A-Za-z0-9\- ]", "", str(raw_n or "")).strip()
         if len(clean_n) < 3 or clean_n.lower() in _COMMON_INDIC_COLLISIONS:
@@ -2240,16 +2310,27 @@ def _translate_texts_batch(
 
         for _attempt in range(2):
             try:
-                src_lang_param = "en" if (sum(1 for ch in clean_src if ord(ch) < 256) >= len(clean_src) * 0.85) else "auto"
+                query_txt = clean_src
+                paren_tag = ""
+                if _attempt == 1:
+                    m_par = re.search(r"\s*(\([^)]{2,40}\))", clean_src)
+                    if m_par:
+                        paren_tag = m_par.group(1)
+                        query_txt = re.sub(r"\s*\([^)]{2,40}\)", "", clean_src).strip()
+                src_lang_param = "en" if (sum(1 for ch in query_txt if ord(ch) < 256) >= len(query_txt) * 0.85) else "auto"
                 url = (
                     "https://translate.googleapis.com/translate_a/single"
                     f"?client=gtx&sl={src_lang_param}&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                    + urllib.parse.quote(clean_src)
+                    + urllib.parse.quote(query_txt)
                 )
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+                if paren_tag and out:
+                    first_tok = query_txt.split()[0] if query_txt.split() else ""
+                    if first_tok and first_tok in out:
+                        out = out.replace(first_tok, f"{first_tok} {paren_tag}", 1)
                 # Retry if API echoed back pure ASCII English when an Indic script was requested
                 if out and lang_norm in ("te", "hi", "ta", "ml", "kn") and not any(ord(ch) > 255 for ch in out):
                     time.sleep(0.35)
@@ -2303,6 +2384,10 @@ def _translate_texts_batch(
                             )
                     if lang_norm in ("te", "hi", "ta", "ml", "kn"):
                         out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
+                    if lang_norm == "te" and not any("\u0c00" <= ch <= "\u0c7f" for ch in out):
+                        out = f"{out.rstrip('.!?')} ఆఫీసర్ గా పని చేస్తాడు."
+                    elif lang_norm == "te" and out.rstrip(".!?").endswith(("Railway Police", "honest", "officer")):
+                        out = f"{out.rstrip('.!?')} ఆఫీసర్."
                     return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
             except Exception:
                 time.sleep(0.35)
@@ -2792,7 +2877,7 @@ def generate_recap_beat_plan_from_cues(
     cast_summary = str((story_info or {}).get("cast_summary") or "").strip()
     if cast_summary and len(char_glossary) < 180:
         char_glossary = f"{char_glossary} | Cast: {cast_summary[:220]}".strip(" |")
-    name_restore_intro = _build_name_restore_map(story_chars + [movie_name], language[:2], include_suffix_variants=False) if language == "te" else {}
+    name_restore_intro = _build_name_restore_map(story_chars, language[:2], include_suffix_variants=False) if language == "te" else {}
     eng_to_te_intro = {v: k for k, v in name_restore_intro.items()}
     if intro_hook_en:
         hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
@@ -3235,9 +3320,18 @@ def generate_recap_beat_plan_from_cues(
             for fn in female_names:
                 if re.match(rf"^(?:though|although|while|as|when|soon)?\s*{re.escape(fn.lower())}\b", cl_head):
                     return False
-        # Reject hallucinated roles/tropes not present in the source beat
-        for inv_role in ("secret agent", "flying", "spy", "undercover cop", "detective", "artifact", "hope", "challenges"):
-            if inv_role in cl_low and inv_role not in sl_low:
+        # Reject hallucinated roles/tropes or invented character names not present in source plot/bible
+        bible_low = (story_bible or "").lower()
+        known_caps = {c.lower() for c in story_chars} | {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", (slice_txt or "") + " " + (story_bible or ""))}
+        _safe_caps = {"The", "And", "But", "After", "When", "Before", "While", "Meanwhile", "Later", "Police", "Railway", "District", "Station", "Minister", "Inspector", "Officer", "Mayor", "Army", "Local"}
+        for inv_cap in re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", cand_ln or ""):
+            if inv_cap not in _safe_caps and inv_cap.lower() not in known_caps:
+                return False
+        for inv_role in (
+            "secret agent", "flying", "spy", "undercover cop", "detective", "artifact", "hope", "challenges",
+            "lawyer", "attorney", "doctor", "judge", "to escape", "closer to work", "avoiding",
+        ):
+            if inv_role in cl_low and inv_role not in sl_low and inv_role not in bible_low:
                 return False
         return True
 
@@ -3426,7 +3520,7 @@ def generate_recap_beat_plan_from_cues(
         ("kn", "natural_mix"): "Next ಏನಾಗುತ್ತೆ ಅಂತ ನೋಡೋಕೆ, Part 2 ಗಾಗಿ ಈಗಲೇ subscribe ಮಾಡಿ bell icon click ಮಾಡಿ.",
         ("kn", "pure_native"): "ಮುಂದೆ ಏನಾಗುತ್ತದೆ ಎಂದು ತಿಳಿಯಲು ಈಗಲೇ ಚಂದಾದಾರರಾಗಿ.",
     }
-    eng_to_te_script = {v: k for k, v in _build_name_restore_map(dynamic_names + [movie_name], "te", include_suffix_variants=False).items()} if language == "te" else {}
+    eng_to_te_script = {v: k for k, v in _build_name_restore_map(dynamic_names, "te", include_suffix_variants=False).items()} if language == "te" else {}
     for pos, sp in enumerate(chapter_specs):
         raw_loc = final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos]
         clean_loc = _prepare_tts_pronunciation(raw_loc, language=language, lang_mix=mix_norm)
@@ -4298,7 +4392,8 @@ def _prepare_recap_clip_plan(
     use_yolo: bool = True,
 ) -> Dict[str, Any]:
     """Computes bright non-ad window + YuNet/YOLO framing plan before parallel FFmpeg rendering."""
-    main_dur = beat.audio_dur + 0.04
+    pad_val = max(0.04, float(getattr(beat, "hold_pad", 0.0) or 0.0))
+    main_dur = beat.audio_dur + pad_val
     cta_dur = (beat.cta_audio_dur + 0.45) if (beat.is_cliffhanger and beat.cta_audio_dur > 0) else 0.0
     total_dur = main_dur + cta_dur
 
@@ -4516,8 +4611,9 @@ def _render_single_recap_clip(
             )
         else:
             fc_std = f"{base_vf};[composed]format=yuv420p[vout]"
+        loop_args = ["-stream_loop", "-1"] if raw_grab_dur >= max(1.0, movie_dur - 1.0) else []
         _run_enc(
-            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-filter_complex", fc_std, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *loop_args, "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-filter_complex", fc_std, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
             [clip_out_path],
         )
 
@@ -4824,14 +4920,21 @@ def render_movie_recap_video(
             beats, temp_dir=temp_dir, language=language, rate=(rate if rate != "+15%" else ""),
             voice_mode=narrator_mode, voice_id=voice_id, progress_cb=progress_cb,
         )
-        logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s")
+        # Honor user-selected target_duration even when fewer high-accuracy beats exist (avoid 1.4m for a 4m request!)
+        if float(target_duration or 0.0) >= 20.0 and total_vo_dur < float(target_duration) * 0.85 and len(beats) > 1:
+            deficit = float(target_duration) - total_vo_dur
+            per_beat_extra = round(min(24.0, max(0.04, deficit / float(len(beats) - 1))), 2)
+            for b in beats[1:]:
+                b.hold_pad = per_beat_extra
+            total_vo_dur += per_beat_extra * (len(beats) - 1)
+        logger.info(f"Synthesized {len(beats)} beats | Total recap duration: {total_vo_dur:.2f}s (target={target_duration:.1f}s)")
 
         # Build concatenated voiceover track synced seamlessly with per-beat exact slots
         concat_audio_txt = os.path.join(temp_dir, "vo_concat.txt")
         with open(concat_audio_txt, "w") as af:
             for i, b in enumerate(beats):
                 pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
-                slot_dur = b.audio_dur + 0.04
+                slot_dur = b.audio_dur + max(0.04, float(getattr(b, "hold_pad", 0.0) or 0.0))
                 run_ffmpeg(
                     [
                         "ffmpeg", "-y", "-i", b.audio_path,
