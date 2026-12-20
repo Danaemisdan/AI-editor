@@ -1016,6 +1016,53 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("సోంత", "సొంత"),
             ("ప్రాణాంతకమైన", "చాలా డేంజరస్"),
             ("ప్రతి ఉపాయాన్ని", "ఏ పనైనా"),
+            ("చిన్న చిన్న నేరాలకు పాల్పడి", "చిన్న చిన్న క్రైమ్స్ చేసి"),
+            ("నేరాలకు పాల్పడి", "క్రైమ్స్ చేసి"),
+            ("నేరాలకు", "క్రైమ్స్ కి"),
+            ("జైలుకు వెళ్తాడు", "జైలుకు వెళ్ళిపోతాడు"),
+            ("విడుదలైన తర్వాత", "జైలు నుండి రిలీజ్ అయ్యాక"),
+            ("నిజాయితీగా జీవించాలని నిర్ణయించుకుని", "హానెస్ట్ గా బతకాలని డిసైడ్ అయి"),
+            ("నిజాయితీగా జీవించాలని", "హానెస్ట్ గా బతకాలని"),
+            ("నిజాయితీగా", "హానెస్ట్ గా"),
+            ("సన్నిహిత సోదరభావాన్ని ఏర్పరుస్తారు", "సొంత బ్రదర్స్ లాగా క్లోజ్ ఫ్రెండ్స్ అవుతారు"),
+            ("సోదరభావాన్ని ఏర్పరుస్తారు", "బ్రదర్స్ లాగా ఫ్రెండ్స్ అవుతారు"),
+            ("లోతైన సోదరభావాన్ని పంచుకుంటారు", "చాలా స్ట్రాంగ్ బ్రదర్‌హుడ్ తో ఉంటారు"),
+            ("సోదరభావాన్ని పంచుకుంటారు", "స్ట్రాంగ్ బాండింగ్ తో ఉంటారు"),
+            ("సోదర భావాన్ని పంచుకుంటారు", "స్ట్రాంగ్ బాండింగ్ తో ఉంటారు"),
+            ("సోదరభావాన్ని", "బ్రదర్ హుడ్ ని"),
+            ("సోదర భావాన్ని", "బ్రదర్ హుడ్ ని"),
+            ("రక్తసంబంధం లేనప్పటికీ", "బ్లడ్ రిలేషన్ లేకపోయినా"),
+            ("అనాథ బాలలు", "ఆర్ఫన్ కుర్రాళ్ళు"),
+            ("అనాథ బాలురు", "ఆర్ఫన్ కుర్రాళ్ళు"),
+            ("ప్రింటింగ్ వ్యాపారాన్ని", "ప్రింటింగ్ బిజినెస్ ని"),
+            ("వ్యాపారాన్ని", "బిజినెస్ ని"),
+            ("వ్యాపారం", "బిజినెస్"),
+            ("సుపరిచితమైన జీవనశైలి నుండి తప్పించుకోలేక", "పాత లైఫ్ స్టైల్ వదలలేక"),
+            ("సుపరిచితమైన జీవనశైలి", "అలవాటైన లైఫ్ స్టైల్"),
+            ("జీవనశైలి", "లైఫ్ స్టైల్"),
+            ("తక్షణమే గణనీయమైన మొత్తంలో", "చాలా అర్జెంట్ గా పెద్ద అమౌంట్ లో"),
+            ("గణనీయమైన మొత్తంలో", "చాలా పెద్ద అమౌంట్ లో"),
+            ("తక్షణమే", "అర్జెంట్ గా"),
+            ("అవసరమని గుర్తిస్తారు", "అవసరం పడుతుంది"),
+            ("క్రిమినల్ యాక్టివిటీస్ ని కొనసాగిస్తున్నారు", "పాత దందా కంటిన్యూ చేస్తున్నారు"),
+            ("పేద గ్రామంలో", "ఓ ఏరియాలో"),
+            ("అసహనం వ్యక్తం చేస్తారు", "ఫుల్ ఇరిటేట్ అవుతారు"),
+            ("సోదరులయ్యారు", "బ్రదర్స్ లాగా క్లోజ్ ఫ్రెండ్స్ అయ్యారు"),
+            ("తమ జీవితాలను కొనసాగిస్తున్నారు", "లైఫ్ సాగిస్తున్నారు"),
+            ("రక్త సంబంధీకులు", "బ్లడ్ రిలేషన్"),
+            ("సన్నిహిత సోదర బంధాన్ని", "స్ట్రాంగ్ బ్రదర్‌హుడ్ ని"),
+            ("చిన్న నేర కార్యకలాపాలకు", "చిన్న చిన్న క్రైమ్స్ కి"),
+            ("గుండె శస్త్రచికిత్స నిధులు", "హార్ట్ సర్జరీ మనీ"),
+            ("శస్త్రచికిత్స నిధులు", "సర్జరీ మనీ"),
+            ("శస్త్రచికిత్స", "సర్జరీ"),
+            ("ప్రమాదకరమైన", "రిస్కీ"),
+            ("ఆశ్చర్యకరమైన", "సర్ప్రైజింగ్"),
+            ("సాహసోపేతమైన చర్య", "బోల్డ్ స్టెప్"),
+            ("భూభాగంలోకి", "ఏరియాలోకి"),
+            ("ధరను", "ప్రైస్ ని"),
+            ("ముగుస్తుంది", "ముగుస్తాడు"),
+            ("ఈ తరుణంలో", "ఇంతలో"),
+            ("సమాచారం అందించారు", "లీక్ చేశారు"),
             ("అనుమానించాడు", "డౌట్ పడ్డాడు"),
             ("భయపడి", "టెన్షన్ పడి"),
         ]
@@ -1127,6 +1174,29 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("స్కూల్లో", "school లో"),
                 ("స్కూల్ లో", "school లో"),
                 ("స్కూల్", "school"),
+                ("బ్రిడ్జి", "bridge"),
+                ("సైరన్లు", "sirens"),
+                ("రెడ్ హ్యాండెడ్", "red-handed"),
+                ("క్యాష్ బ్యాగ్", "cash bag"),
+                ("షాప్", "shop"),
+                ("ప్రెస్", "press"),
+                ("హైవే", "highway"),
+                ("గోదాం", "warehouse"),
+                ("లొకేషన్", "location"),
+                ("సర్కిల్", "circle"),
+                ("బ్రదర్‌హుడ్", "brotherhood"),
+                ("బ్రదర్ హుడ్", "brotherhood"),
+                ("బ్రదర్స్", "brothers"),
+                ("ఫ్రెండ్స్", "friends"),
+                ("బాండింగ్", "bonding"),
+                ("క్రైమ్స్", "crimes"),
+                ("రిలీజ్", "release"),
+                ("హానెస్ట్", "honest"),
+                ("బిజినెస్", "business"),
+                ("లైఫ్ స్టైల్", "lifestyle"),
+                ("అర్జెంట్", "urgent"),
+                ("అమౌంట్", "amount"),
+                ("ఆర్ఫన్", "orphan"),
                 ("ఫ్యామిలీకి", "family కి"),
                 ("ఫ్యామిలీ", "family"),
                 ("క్లోజ్ గా", "close గా"),
@@ -1279,18 +1349,38 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ]
             for old_t, new_e in sorted(loan_pairs, key=lambda kv: -len(kv[0])):
                 s = s.replace(old_t, new_e)
-    elif lang_k == "hi" and lang_mix in ("natural_mix", "tinglish"):
-        for old_t, new_e in (("आपातकालीन", "emergency"), ("गुप्त", "secret"), ("अस्पताल", "hospital"), ("प्रयोगशाला", "lab"), ("खतरा", "danger"), ("पुलिस", "police"), ("शहर", "city")):
+    elif lang_k == "hi":
+        for old_t, new_e in (
+            ("तत्पश्चात", "उसके बाद"), ("परिणामस्वरूप", "इस वजह से"), ("अंततः", "आखिरकार"),
+            ("प्रारंभ करता है", "शुरू करता है"), ("प्रारंभ किया", "शुरू किया"),
+            ("प्रयास करता है", "कोशिश करता है"), ("प्रयास किया", "कोशिश की"),
+            ("संदेह", "शक"), ("षड्यंत्र", "साजिश"), ("विश्वासघात", "धोखा"),
+            ("स्वीकार करता है", "मान लेता है"), ("अस्वीकार", "मना"),
+            ("निर्दयी", "खतरनाक"), ("अत्यधिक", "काफी ज्यादा"), ("सहायता", "मदद"),
+            ("मृत्यु", "मौत"), ("हत्या", "मर्डर"), ("प्रतिक्रिया", "रिऐक्ट"),
+        ):
             s = s.replace(old_t, new_e)
-    elif lang_k == "ta" and lang_mix in ("natural_mix", "tinglish"):
-        for old_t, new_e in (("அவசர", "emergency"), ("ரகசிய", "secret"), ("மருத்துவமனை", "hospital"), ("திட்டம்", "plan")):
+        if lang_mix in ("natural_mix", "tinglish"):
+            for old_t, new_e in (("आपातकालीन", "emergency"), ("गुप्त", "secret"), ("अस्पताल", "hospital"), ("प्रयोगशाला", "lab"), ("खतरा", "danger"), ("पुलिस", "police"), ("शहर", "city"), ("योजना", "plan"), ("अचानक", "suddenly"), ("दोस्त", "friend")):
+                s = s.replace(old_t, new_e)
+    elif lang_k == "ta":
+        for old_t, new_e in (("இதனால்", "அதனால"), ("பின்னர்", "அப்புறம்"), ("தொடங்குகிறார்", "ஆரம்பிக்கிறான்"), ("முயற்சிக்கிறார்", "ட்ரை பண்றான்"), ("அதிர்ச்சியடைகிறார்", "ஷாக் ஆகுறான்"), ("மிகவும்", "ரொம்ப"), ("தவிர்க்க முடியாத", "பெரிய")):
             s = s.replace(old_t, new_e)
-    elif lang_k == "ml" and lang_mix in ("natural_mix", "tinglish"):
-        for old_t, new_e in (("അടിയന്തര", "emergency"), ("രഹസ്യ", "secret"), ("ആശുപത്രി", "hospital"), ("പദ്ധതി", "plan")):
+        if lang_mix in ("natural_mix", "tinglish"):
+            for old_t, new_e in (("அவசர", "urgent"), ("ரகசிய", "secret"), ("மருத்துவமனை", "hospital"), ("திட்டம்", "plan"), ("சந்தேகம்", "doubt"), ("நெருக்கடி", "tension"), ("காவல்துறை", "police")):
+                s = s.replace(old_t, new_e)
+    elif lang_k == "ml":
+        for old_t, new_e in (("അതിനുശേഷം", "പിന്നെ"), ("തൽഫലമായി", "അതുകൊണ്ട്"), ("ആരംഭിക്കുന്നു", "സ്റ്റാർട്ട് ചെയ്യുന്നു"), ("ശ്രമിക്കുന്നു", "ട്രൈ ചെയ്യുന്നു"), ("അപ്രതീക്ഷിതമായി", "പെട്ടെന്ന്")):
             s = s.replace(old_t, new_e)
-    elif lang_k == "kn" and lang_mix in ("natural_mix", "tinglish"):
-        for old_t, new_e in (("ತುರ್ತು", "emergency"), ("ರಹಸ್ಯ", "secret"), ("ಆಸ್ಪತ್ರೆ", "hospital"), ("ಯೋಜನೆ", "plan")):
+        if lang_mix in ("natural_mix", "tinglish"):
+            for old_t, new_e in (("അടിയന്തര", "urgent"), ("രഹസ്യ", "secret"), ("ആശുപത്രി", "hospital"), ("പദ്ധതി", "plan"), ("സംശയം", "doubt"), ("പോലീസ്", "police")):
+                s = s.replace(old_t, new_e)
+    elif lang_k == "kn":
+        for old_t, new_e in (("ತದನಂತರ", "ಆಮೇಲೆ"), ("ಪರಿಣಾಮವಾಗಿ", "ಅದಕ್ಕೆ"), ("ಪ್ರಾರಂಭಿಸುತ್ತಾನೆ", "ಸ್ಟಾರ್ಟ್ ಮಾಡ್ತಾನೆ"), ("ಪ್ರಯತ್ನಿಸುತ್ತಾನೆ", "ಟ್ರೈ ಮಾಡ್ತಾನೆ"), ("ಅನಿರೀಕ್ಷಿತವಾಗಿ", "ಸಡನ್ ಆಗಿ")):
             s = s.replace(old_t, new_e)
+        if lang_mix in ("natural_mix", "tinglish"):
+            for old_t, new_e in (("ತುರ್ತು", "urgent"), ("ರಹಸ್ಯ", "secret"), ("ಆಸ್ಪತ್ರೆ", "hospital"), ("ಯೋಜನೆ", "plan"), ("ಸಂಶಯ", "doubt"), ("ಪೊಲೀಸ್", "police")):
+                s = s.replace(old_t, new_e)
     if lang_mix in ("natural_mix", "tinglish"):
         s = re.sub(r"([\u0900-\u0d7f])([A-Za-z])", r"\1 \2", s)
         s = re.sub(r"([A-Za-z])([\u0900-\u0d7f])", r"\1 \2", s)
@@ -1426,6 +1516,14 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("draiving", "driving"),
         ("chikaakupadataru", "irritate avutaru"),
         ("chikakupadataru", "irritate avutaru"),
+        ("vyaapaaraanni", "business ni"),
+        ("vyaapaaram", "business"),
+        ("jeevanashaili", "lifestyle"),
+        ("anathalaina", "orphans aina"),
+        ("sodarabhaavaanni", "brotherhood ni"),
+        ("takshaname", "urgent gaa"),
+        ("gananeeyamaina mottanlo", "pedda amount lo"),
+        ("vidudalaina", "release ayina"),
         ("insurens ejent", "insurance agent"),
         ("blad donet", "blood donate"),
         ("blud", "blood"),
@@ -1433,6 +1531,20 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("setap", "setup"),
         ("simpul", "simple"),
         ("tarchar", "torture"),
+        ("laiph", "life"),
+        ("shaap", "shop"),
+        ("pres", "press"),
+        ("hyaanded", "handed"),
+        ("kyaash byaag", "cash bag"),
+        ("bridji", "bridge"),
+        ("haive", "highway"),
+        ("sairanlu", "sirens"),
+        ("godaam", "warehouse"),
+        ("lokeshan", "location"),
+        ("sarkil", "circle"),
+        ("shodaun", "showdown"),
+        ("rileshan", "relation"),
+        ("mugustundi", "padatadu"),
         ("phul", "full"),
         ("schul", "school"),
         ("kloj", "close"),
@@ -1786,6 +1898,27 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("donate", "డోనేట్"),
         ("chain", "చైన్"),
         ("gold", "గోల్డ్"),
+        ("brotherhood", "బ్రదర్హుడ్"),
+        ("location", "లొకేషన్"),
+        ("warehouse", "వేర్హౌస్"),
+        ("highway", "హైవే"),
+        ("handed", "హ్యాండెడ్"),
+        ("bridge", "బ్రిడ్జి"),
+        ("sirens", "సైరన్స్"),
+        ("circle", "సర్కిల్"),
+        ("press", "ప్రెస్"),
+        ("shop", "షాప్"),
+        ("cash", "క్యాష్"),
+        ("bag", "బ్యాగ్"),
+        ("red", "రెడ్"),
+        ("brothers", "బ్రదర్స్"),
+        ("bonding", "బాండింగ్"),
+        ("friends", "ఫ్రెండ్స్"),
+        ("crimes", "క్రైమ్స్"),
+        ("urgent", "అర్జెంట్"),
+        ("amount", "అమౌంట్"),
+        ("honest", "హానెస్ట్"),
+        ("release", "రిలీజ్"),
         ("subscribe", "సబ్స్క్రైబ్"),
         ("bell icon", "బెల్ ఐకాన్"),
         ("press", "ప్రెస్"),
@@ -1927,6 +2060,12 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bbiological\s+parents\b", "real own parents"),
         (r"\brebuffs?\b", "harshly rejects"),
         (r"\bwithout\s+a\s+second\s+thought\b", "without thinking twice"),
+        (r'"?[A-Z][A-Za-z0-9\s\']{2,32}"?\s+follows\s+the\s+lives\s+of\s+', "The story follows the lives of "),
+        (r"\bin\s+the\s+streets\s+of\s+([A-Z][A-Za-z\s]{2,40})", r"in \1"),
+        (r"\bthe\s+story\s+takes\s+a\s+turn\s+when\b", "Big trouble begins when"),
+        (r"\bin\s+urgent\s+need\s+of\s+(?:a\s+)?large\s+sum\s+of\s+money\b", "desperately needing big money urgently"),
+        (r"\bundertake\s+one\s+last\s+operation,?\s*which\s+goes\s+wrong\b", "take on one risky final job that goes badly wrong"),
+        (r"\bthis\s+event\s+triggers\s+a\s+series\s+of\s+unforeseen\s+challenges\b", "Because of that mistake, nonstop problems hit them"),
         (r"\bin\s+the\s+respective\s+areas\b", "everywhere"),
         (r"\bbends?\s+up\s+([a-z]+ing)\b", r"finally resorts to \1"),
         (r"\bfor\s+the\s+laying\s+down\s+of\s+([^.,;]+)", r"to build \1"),
@@ -2514,10 +2653,19 @@ def generate_recap_beat_plan_from_cues(
         seg_w = safe_dur / seg_n
         cues = [(round(k * seg_w, 2), round((k + 1) * seg_w, 2), f"Opening confrontation and key turning point #{k + 1} in {movie_name}") for k in range(seg_n)]
 
+    if cues:
+        cues = sorted(cues, key=lambda c: float(c[0]))
     end_guard = max(duration_sec * 0.92, duration_sec - 60.0) if duration_sec > 120.0 else duration_sec
     part1_end = min(end_guard, duration_sec * (0.66 if num_parts >= 2 else 0.96))
-    start_t = max(cues[0][0], 10.0 if duration_sec > 180.0 else 0.0)
-    end_t = part1_end if part == 1 else end_guard
+    # Always start chronologically near 0:00 (NEVER let late subtitle cues push start_t past end_t and walk backwards!)
+    early_cue_t = float(cues[0][0]) if cues else 0.0
+    if part == 1 or num_parts <= 1:
+        base_start = 10.0 if duration_sec > 180.0 else 0.0
+        start_t = max(base_start, early_cue_t) if early_cue_t <= max(30.0, duration_sec * 0.08) else base_start
+        end_t = max(start_t + max(30.0, duration_sec * 0.12), part1_end)
+    else:
+        start_t = max(duration_sec * 0.48, min(end_guard - 60.0, part1_end))
+        end_t = max(start_t + max(30.0, duration_sec * 0.12), end_guard)
 
     # Look for highest-tension twist cue around 58%-70% of full movie for Part 1 ending
     twist_kws = ("alien", "spaceship", "trap", "baby", "secret", "monster", "dead", "kill", "truth", "run")
@@ -2525,7 +2673,7 @@ def generate_recap_beat_plan_from_cues(
         cand_cues = [c for c in cues if duration_sec * 0.56 <= c[0] <= duration_sec * 0.70]
         if cand_cues:
             best_c = max(cand_cues, key=lambda c: sum(2 for k in twist_kws if k in c[2].lower()) + len(c[2]) * 0.02)
-            end_t = min(end_guard, best_c[1] + 25.0)
+            end_t = max(start_t + max(30.0, duration_sec * 0.15), min(end_guard, best_c[1] + 25.0))
 
     min_beats = 4 if target_duration < 45 else 12
     num_beats = max(min_beats, min(180, int(target_duration / 8.5)))
@@ -2540,19 +2688,24 @@ def generate_recap_beat_plan_from_cues(
     yunet = _get_yunet_detector() if cap is not None else None
     yolo = _get_yolo_person_detector() if (cap is not None and use_yolo) else None
 
-    if title_hit:
+    if title_hit and float(title_hit.get("start", 0.0)) <= min(duration_sec * 0.20, 900.0):
         title_s, title_e = float(title_hit["start"]), float(title_hit["end"])
     else:
-        # Skip upfront ads/censor slates to locate first real bright cinema shot for the opening announcement
-        title_s, title_e = start_t + 2.0, start_t + 7.0
+        # Locate clean opening shot at very start of movie (0:02 - 0:45) strictly BEFORE Beat 2!
+        t_open = 2.0 if duration_sec > 30.0 else 0.0
+        title_s, title_e = t_open, min(duration_sec, t_open + 5.0)
         if cap is not None and cap.isOpened():
-            for probe_off in range(0, 60, 4):
-                p_t = min(max(0.0, duration_sec - 5.0), start_t + probe_off)
+            for probe_off in range(0, 44, 4):
+                p_t = min(max(0.0, duration_sec - 5.0), t_open + probe_off)
                 cap.set(cv2.CAP_PROP_POS_MSEC, p_t * 1000.0)
                 ok_p, fr_p = cap.read()
                 if ok_p and fr_p is not None and not is_ad_or_bumper_frame(fr_p):
                     title_s, title_e = p_t, min(duration_sec, p_t + 5.5)
                     break
+    # Ensure chapter scanning starts strictly AFTER title card so Scene 2 >= Scene 1
+    if duration_sec > 120.0:
+        start_t = max(start_t, min(duration_sec * 0.25, title_e + 1.0))
+        end_t = max(start_t + max(30.0, duration_sec * 0.12), end_t)
 
     mix_norm = "pure_native" if str(lang_mix or "").strip().lower() in ("pure", "pure_native", "pure_telugu") else "natural_mix"
     use_romanized = (str(script_style or "").strip().lower() == "romanized") or (str(lang_mix or "").strip().lower() == "tinglish")
@@ -2609,8 +2762,9 @@ def generate_recap_beat_plan_from_cues(
             prem_toks = {w for w in re.findall(r"[a-z]{3,}", raw_premise.lower()) if w not in ("the", "and", "his", "her", "with")}
             hk_toks = {w for w in re.findall(r"[a-z]{3,}", cand_hk.lower()) if w not in ("the", "and", "his", "her", "with")}
             bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
+            bad_geo = any(g in cand_hk.lower() and g not in raw_premise.lower() for g in ("village", "small village", "rural", "town"))
             bad_save = ("save" in cand_hk.lower() and "money" in raw_premise.lower() and "money" not in cand_hk.lower())
-            if not bad_inv and not bad_save and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
+            if not bad_inv and not bad_geo and not bad_save and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
             premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=20)
@@ -2654,11 +2808,16 @@ def generate_recap_beat_plan_from_cues(
     has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
     pre_non_empty: Optional[List[Dict[str, str]]] = None
     if has_story_beats:
+        # Respect requested `target_duration`! Never collapse a 4.4 min (264s) video down to 47s
+        # just because Wikipedia only has 6-8 summary bullets; keep enough chronological beats (~9.5s each)
+        # so intermediate chapters cover the actual movie footage & dialogue in between!
+        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 10.5)))
+        if total_chaps < min_needed_chaps and duration_sec > 180.0:
+            total_chaps = min_needed_chaps
         pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
         non_empty = [a for a in pre_alloc if a.get("plot")]
         real_plot_cnt = len(non_empty)
-        if real_plot_cnt >= 6 and total_chaps > real_plot_cnt:
-            # Never pad verified story beats with fake invented filler scenes unless extra chapters have rich dialogue
+        if real_plot_cnt >= min_needed_chaps and total_chaps > real_plot_cnt:
             extra_cues_cnt = sum(1 for c in cues if "crucial visual confrontation" not in c[2].lower() and len(c[2].strip()) >= 16)
             if target_duration <= max(480.0, real_plot_cnt * 24.0) or extra_cues_cnt < real_plot_cnt:
                 total_chaps = real_plot_cnt
@@ -2681,6 +2840,12 @@ def generate_recap_beat_plan_from_cues(
             pts = np.linspace(min(duration_sec - 8.0, w0 + 1.0), min(duration_sec - 4.0, max(w0 + 2.0, w1 - 4.0)), 4)
             sub_cues = [(float(pt), min(duration_sec, float(pt) + 7.5), "") for pt in pts]
         scene_s, scene_e, auto_mode = _auto_pick_visual_shot(cap, yunet, yolo, sub_cues, duration_sec, use_yolo=use_yolo)
+        # Keep every candidate window monotonically non-decreasing inside [w0, duration_sec] and after title card
+        min_floor = max(title_e + 1.0, (cand_specs[-1]["scene_s"] + 2.0) if cand_specs else w0)
+        if scene_s < min_floor:
+            span_old = max(4.0, scene_e - scene_s)
+            scene_s = min(max(0.0, duration_sec - 5.0), max(w0, min_floor))
+            scene_e = min(duration_sec, scene_s + span_old)
         mid_ts = (scene_s + scene_e) * 0.5
         vis_ctx, vis_px_fallback = _describe_chapter_visual(cap, mid_ts, auto_mode, yunet=yunet, yolo=yolo, use_yolo=use_yolo)
         kf_img = extract_clean_chapter_frame(cap, mid_ts, duration_sec)
@@ -2803,6 +2968,13 @@ def generate_recap_beat_plan_from_cues(
         "not here",
         "trying to escape",
         "already inside",
+        "stolen artifact",
+        "missing artifact",
+        "demands the location",
+        "detective confronts",
+        "detective questions",
+        "refusing to answer",
+        "face challenges and live with hope",
     )
 
     _CHAR_WORDS = {tok for ch in story_chars for tok in re.findall(r"[a-z]+", ch.lower()) if len(tok) > 2}
@@ -3021,8 +3193,8 @@ def generate_recap_beat_plan_from_cues(
             for fn in female_names:
                 if re.match(rf"^(?:though|although|while|as|when|soon)?\s*{re.escape(fn.lower())}\b", cl_head):
                     return False
-        # Reject hallucinated roles/tropes not present in the source beat (e.g. 'secret agent', 'flying')
-        for inv_role in ("secret agent", "flying", "spy", "undercover cop"):
+        # Reject hallucinated roles/tropes not present in the source beat
+        for inv_role in ("secret agent", "flying", "spy", "undercover cop", "detective", "artifact", "hope", "challenges"):
             if inv_role in cl_low and inv_role not in sl_low:
                 return False
         return True
@@ -3030,18 +3202,20 @@ def generate_recap_beat_plan_from_cues(
     # Anti-repetition & visual+speech verification across ALL beats (grounded & non-invented!)
     seen_en: List[str] = []
     raw_en_lines: List[str] = []
+    kept_specs: List[Dict[str, Any]] = []
     for pos, sp in enumerate(chapter_specs):
         cand = ""
-        # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot!)
+        has_real_cue = bool(sp.get("spoken_clues") or (sp.get("vlm_desc") and sp.get("vlm_desc") != "dramatic story moment"))
+        # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot or real Scene Audio/Video!)
         llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=28)
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             if sp.get("story_slice"):
                 if _is_faithful_to_slice(llm_c, sp["story_slice"]):
                     cand = llm_c
-            else:
+            elif has_real_cue and not any(hw in llm_c.lower() for hw in ("detective", "artifact", "museum", "suspect")):
                 cand = llm_c
         # 2. Secondary: Retry single-scene grounded rewrite directly from THIS scene's Plot/Action only
-        if not cand and has_ready_llm and sp.get("snippet"):
+        if not cand and has_ready_llm and (sp.get("story_slice") or has_real_cue) and sp.get("snippet"):
             alt_out = _llm_chat_generate(
                 llm_director,
                 "Rewrite ONLY this single scene as ONE accurate active-voice sentence (14-24 words). Preserve all character names, roles, and motives—never invent facts or mix roles.",
@@ -3056,7 +3230,7 @@ def generate_recap_beat_plan_from_cues(
                     if sp.get("story_slice"):
                         if _is_faithful_to_slice(alt_ln, sp["story_slice"]):
                             cand = alt_ln
-                    else:
+                    elif not any(hw in alt_ln.lower() for hw in ("detective", "artifact", "museum", "suspect")):
                         cand = alt_ln
         # 3. Direct simplified chronological story slice (NEVER discard a grounded Plot beat into generic bridges!)
         if not cand and sp.get("story_slice"):
@@ -3105,9 +3279,14 @@ def generate_recap_beat_plan_from_cues(
                 elif vis_raw and len(vis_raw.split()) >= 5 and not _is_repetitive(vis_raw, seen_en):
                     cand = f"{lead_c} moves ahead while {vis_raw[0].lower() + vis_raw[1:]}"
                 else:
-                    cand = next((sb for sb in safe_bridges if not _is_repetitive(sb, seen_en)), safe_bridges[pos % len(safe_bridges)])
+                    # Only use a unique non-repeating bridge when needed; NEVER duplicate old filler lines
+                    cand = next((sb for sb in safe_bridges if not _is_repetitive(sb, seen_en)), "")
+        if not cand:
+            continue
         seen_en.append(cand)
         raw_en_lines.append(cand)
+        kept_specs.append(sp)
+    chapter_specs = kept_specs
 
     if progress_cb:
         progress_cb(95, f"Translating {len(raw_en_lines)} story scenes to {language.upper()}...")

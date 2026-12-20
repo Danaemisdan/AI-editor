@@ -278,7 +278,12 @@ def _extract_wiki_cast(raw_ext: str) -> List[str]:
         m_st = re.search(r"\b(?:stars|starring|features)\s+([^.]{10,220})\.", lead, re.IGNORECASE)
         if m_st:
             for item in re.split(r",\s*(?:and\s+)?|\band\b|\bwhile\b", m_st.group(1)):
-                it = re.sub(r"\bplaying supporting roles?\b|\bplay supporting roles?\b|\bin supporting roles?\b|\bin pivotal roles?\b", "", item, flags=re.IGNORECASE).strip(" ,.")
+                it = re.sub(
+                    r"\b(?:in\s+the\s+lead\s+roles?|playing\s+supporting\s+roles?|play\s+supporting\s+roles?|in\s+supporting\s+roles?|in\s+pivotal\s+roles?|in\s+cameo\s+roles?)\b",
+                    "",
+                    item,
+                    flags=re.IGNORECASE,
+                ).strip(" ,.")
                 if 3 <= len(it) <= 45 and not re.search(r"\b(?:film|movie|comedy|drama|thriller|released|20\d\d|19\d\d)\b", it, re.IGNORECASE):
                     cast_out.append(it)
                     if len(cast_out) >= 12:
@@ -510,10 +515,10 @@ def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) ->
         preferred_hosts = tuple(
             h for vals in STORY_SOURCE_LIBRARY.values() for h in vals
         )
-        with DDGS() as ddgs:
+        with DDGS(timeout=4) as ddgs:
             for q in queries[:1]:
                 items = []
-                for bk in ("duckduckgo", "auto"):
+                for bk in ("lite", "duckduckgo", "auto"):
                     try:
                         items = list(ddgs.text(q, max_results=6, backend=bk) or [])
                         if items:
@@ -594,6 +599,45 @@ def _fetch_itunes_story(movie_name: str) -> Dict[str, Any]:
     return {}
 
 
+def _fetch_regional_wiki_story(movie_name: str, release_year: str = "", industry: str = "") -> Dict[str, Any]:
+    """Queries regional Indian Wikipedia wikis (`te`, `hi`, `ta`) for Plot sections when English Wikipedia lacks full coverage."""
+    clean_name, yr_hint = clean_movie_title(movie_name)
+    release_year = (str(release_year or "").strip() or yr_hint)
+    if not clean_name:
+        return {}
+    wiki_hosts = ["te.wikipedia.org", "hi.wikipedia.org", "ta.wikipedia.org"]
+    for wh in wiki_hosts:
+        try:
+            su = f"https://{wh}/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=" + urllib.parse.quote(f"{clean_name} {release_year}".strip())
+            hits = ((json.loads(_http_get_text(su, timeout=3.0, wiki=True)).get("query") or {}).get("search") or [])
+            for h in hits[:2]:
+                title = str(h.get("title") or "").strip()
+                if not title:
+                    continue
+                eu = f"https://{wh}/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles=" + urllib.parse.quote(title)
+                pages = ((json.loads(_http_get_text(eu, timeout=3.5, wiki=True)).get("query") or {}).get("pages") or {})
+                for p in pages.values():
+                    raw_ext = str(p.get("extract") or "").strip()
+                    m_plot = re.search(
+                        r"==+\s*(?:కథ|కథాంశం|కథనం|कहानी|कथानक|கதை|Plot|Synopsis)\s*==+\s*(.*?)(?:\n==[^=]|\Z)",
+                        raw_ext,
+                        re.DOTALL | re.IGNORECASE,
+                    )
+                    if m_plot:
+                        body = re.sub(r"==+[^=]+==+", "\n", m_plot.group(1))
+                        lines = [ln.strip() for ln in body.splitlines() if len(ln.strip()) >= 28]
+                        if len(lines) >= 2:
+                            return {
+                                "source": wh,
+                                "title_resolved": title,
+                                "media_type": "movie",
+                                "story_beats": lines[:18],
+                            }
+        except Exception:
+            continue
+    return {}
+
+
 def browse_story_knowledge(
     movie_name: str,
     release_year: str = "",
@@ -625,9 +669,10 @@ def browse_story_knowledge(
         return dict(_STORY_CACHE[cache_k])
 
     results: List[Dict[str, Any]] = []
-    pool = ThreadPoolExecutor(max_workers=5)
+    pool = ThreadPoolExecutor(max_workers=6)
     futs = [
         pool.submit(_fetch_wikipedia_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
+        pool.submit(_fetch_regional_wiki_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
         pool.submit(_fetch_imdb_story, clean_name, str(release_year or "").strip()),
         pool.submit(_fetch_tvmaze_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
         pool.submit(_fetch_web_recap_story, clean_name, str(release_year or "").strip(), str(industry or "").strip()),
