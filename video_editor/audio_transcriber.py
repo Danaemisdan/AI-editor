@@ -132,6 +132,7 @@ class AudioTranscriber:
         fast_scan: bool = False,
         max_duration_sec: Optional[float] = None,
         task: str = "transcribe",
+        vad_filter: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Transcribes speech with sub-second word timestamps in English, Telugu, Hindi, Tamil, or Auto-Detect.
@@ -154,19 +155,20 @@ class AudioTranscriber:
 
         whisper_lang = self._normalize_language(language)
         try:
-            def _run_decode(lang_arg: Optional[str]) -> tuple[list, list, Any]:
+            def _run_decode(lang_arg: Optional[str], use_vad: bool = True) -> tuple[list, list, Any]:
                 transcribe_kwargs: Dict[str, Any] = {
                     "word_timestamps": not fast_scan,
                     "beam_size": 1,
                     "condition_on_previous_text": False,
-                    "no_speech_threshold": 0.65,
+                    "no_speech_threshold": 0.72,
                     "temperature": 0.0,
                     "repetition_penalty": 1.22,
                     "no_repeat_ngram_size": 3,
                     "task": ("translate" if str(task or "").lower() == "translate" else "transcribe"),
-                    "vad_filter": True,
-                    "vad_parameters": dict(min_silence_duration_ms=300, threshold=0.35),
+                    "vad_filter": bool(use_vad),
                 }
+                if use_vad:
+                    transcribe_kwargs["vad_parameters"] = dict(min_silence_duration_ms=350, threshold=0.25)
                 if lang_arg:
                     transcribe_kwargs["language"] = lang_arg
 
@@ -176,7 +178,7 @@ class AudioTranscriber:
 
                 hallucination_tokens = [
                     "♪", "[music]", "(music)", "thank you for watching",
-                    "thanks for watching", "(cheering)", "[applause]",
+                    "thanks for watching", "see you in the next video", "(cheering)", "[applause]",
                     "subscribe to my channel", "subtitles by", "translated by",
                     "you", "thank you.", "music"
                 ]
@@ -185,11 +187,11 @@ class AudioTranscriber:
                     text_clean = seg.text.strip()
                     if not text_clean:
                         continue
-                    if hasattr(seg, "no_speech_prob") and seg.no_speech_prob > 0.50:
+                    if hasattr(seg, "no_speech_prob") and seg.no_speech_prob > 0.72:
                         continue
-                    if hasattr(seg, "avg_logprob") and seg.avg_logprob < -1.35:
+                    if hasattr(seg, "avg_logprob") and seg.avg_logprob < -1.80:
                         continue
-                    if hasattr(seg, "compression_ratio") and seg.compression_ratio > 2.8:
+                    if hasattr(seg, "compression_ratio") and seg.compression_ratio > 2.6:
                         continue
 
                     lower_text = text_clean.lower()
@@ -228,11 +230,15 @@ class AudioTranscriber:
                             })
                 return segs_out, words_out, dec_info
 
-            full_text_segments, all_words, info = _run_decode(whisper_lang)
+            init_vad = True if vad_filter is None else bool(vad_filter)
+            full_text_segments, all_words, info = _run_decode(whisper_lang, use_vad=init_vad)
+            # Retry without strict Silero VAD when background music masks regional speech (e.g. Telugu/Tamil movies)
+            if not full_text_segments and init_vad:
+                full_text_segments, all_words, info = _run_decode(whisper_lang, use_vad=False)
             # Fallback to auto-detect if speaker actually spoke a different language (e.g. English on TE template)
             if whisper_lang and not full_text_segments:
                 logger.info("No segments matched forced lang '%s'; retrying with auto-detect...", whisper_lang)
-                full_text_segments, all_words, info = _run_decode(None)
+                full_text_segments, all_words, info = _run_decode(None, use_vad=False)
 
             full_text = " ".join([s["text"] for s in full_text_segments])
             has_speech = len(all_words) > 0 and len(full_text.strip()) > 0

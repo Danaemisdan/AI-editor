@@ -24,8 +24,8 @@ _VLM_LOCK = threading.Lock()
 _VLM_CACHE: dict[str, Any] = {"proc": None, "model": None, "failed": False}
 
 _SCENE_PROMPT = (
-    "Describe what the people are doing, key objects, and physical setting in one clear active sentence. "
-    "Never mention a movie title."
+    "In one short clear sentence, describe only what the people visible in this frame are physically doing, "
+    "their expression, and the immediate setting. Never mention a movie title, date, or anything not directly seen."
 )
 
 
@@ -135,16 +135,30 @@ def _get_vlm(progress_cb: Optional[Any] = None) -> Tuple[Optional[Any], Optional
 
 def _clean_vlm_caption(raw: str) -> str:
     txt = re.sub(r"\s+", " ", str(raw or "")).strip()
+    # Keep only the primary action sentence (drop generic "The background is blurred / The immediate setting is dark.")
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt) if s.strip()]
+    if sents:
+        txt = sents[0]
     txt = re.sub(
-        r"^(?:Picture of|Image of|This image shows|The image shows|The frame shows|A photo of|Scene with)\s+",
+        r"^(?:Picture of|Image of|This image shows|The image shows|The frame shows|A photo of|Scene with|In this frame,?|Inside this frame,?)\s+",
         "",
         txt,
         flags=re.IGNORECASE,
     ).strip()
-    # Reject accidental movie/song title hallucinations if any slip through
-    if re.search(r"\b(?:titled|movie titled|film titled|album|soundtrack)\b", txt.lower()):
+    txt = re.sub(r",?\s*(?:and\s+)?(?:the\s+)?immediate setting\s+(?:is|appears to be)\b.*$", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r",?\s*(?:and\s+)?their expressions are [a-z ,]+\b", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\b(?:visible|seen)?\s*in this frame\b", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r",?\s*(?:away from|at|towards?) the camera\b", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\bphysically\s+doing what they are doing,\s*which is\s+", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\bphysically\s+", "", txt, flags=re.IGNORECASE).strip()
+    txt = re.sub(r"\s+,", ",", txt)
+    txt = re.sub(r"\s+", " ", txt).strip(" ,;-")
+    if txt and not txt.endswith((".", "!", "?")):
+        txt += "."
+    # Reject accidental movie/song title hallucinations or camera-only filler
+    if re.search(r"\b(?:titled|movie titled|film titled|album|soundtrack|blurred background|out of focus)\b", txt.lower()):
         return ""
-    if len(txt.split()) < 2:
+    if len(txt.split()) < 3:
         return ""
     return txt[0].upper() + txt[1:]
 

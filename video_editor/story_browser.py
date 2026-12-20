@@ -115,7 +115,50 @@ _BOILERPLATE_PATTERNS = (
     "find out how and where to watch", "watch ", "on netflix", "on prime video",
     "on disney+", "remake of", "remade in", "dubbed in", "budget of",
     "highest-grossing", "film festival", "nominated for", "arka media works",
-    "bilingual ", "initially titled ", "main actor",
+    "bilingual ", "initially titled ", "main actor", "looks natural in the role",
+    "delivers a fairly", "character role", "screen presence", "lives up to",
+    "first half", "second half", "background score", "music director",
+    "artistes' performances", "technical aspects", "free shipping", "crux of the story",
+    "forms the crux", "hot summer", "gain traction", "gained traction",
+    "the promotions", "teaser", "trailer", "box-office", "rating:", "verdict:",
+    "debutant", "debut film", "pre-release", "hit the screens", "this friday",
+    "explored many times", "telugu cinema", "hindi cinema", "tamil cinema",
+    "classics like", "sets high benchmarks", "set high benchmarks", "coming to the",
+    "overall,", "predictable", "screenplay", "weak writing", "poorly executed",
+    "lacks depth", "emotional foundation", "short films", "inexperience",
+    "audience", "manages to", "accent", "promising debut", "breezy rural",
+    "preachy", "narrates it", "mem famous", "film falters", "stretched and ineffective",
+    "fresh treatment", "what follows is", "familiar backdrop", "same old narrative",
+    "article by", "published on:", "cast -", "did their roles", "restrained performance",
+    "in the lead role", "effortless in", "predictable narration", "dragged out",
+    "comedy quotient", "plus points", "minus points", "music scored by", "pleasant background",
+    "emoted through", "heart-felt emotional", "cliched family", "characterisation",
+    "played the role", "portrayed the role", "played a very crucial role", "produced the film",
+    "under the banner", "let's figure it out", "detailed analysis", "forms the rest",
+    "good script selection", "dependable lead", "girl next door", "confident performance",
+    "chemistry between", "worked out well", "show stealer", "dialogue delivery",
+    "comedy timing", "commendable", "generate quite a few laughs", "generating a few laughs",
+    "passive role", "presence felt", "special mention", "utilised it well", "déjà vu",
+    "deja vu", "more care in editing", "latter half", "capture the beauty", "production values",
+    "production team", "good look and feel", "name alone evokes", "steeped in emotion",
+    "releasing on", "releases on", "likable energy", "quietly powerful", "emotional scenes",
+    "impresses in", "film's heart lies", "breezy entertainer", "crucial roles",
+    "also read:", "comic timing", "while drawing inspiration", "surface-level scenes",
+    "lights up the screen", "growing as an actor", "equally impressive", "his energy is infectious",
+    "in quieter moments", "sincerity that keeps", "more experienced cast", "layer of warmth",
+    "central to the story", "portrayed more convincingly", "without fresh perspective",
+    "holds her own", "in her best moments",
+)
+
+_PUBLISH_DATE_PREFIX_RE = re.compile(
+    r"^(?:(?:updated|published)\s+(?:on\s+)?)?"
+    r"(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}|\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))"
+    r",?\s+(?:19|20)\d{2}(?:[,\s·\-|]+(?:\d{1,2}:\d{2}\s*(?:am|pm|ist|est|utc)?))?\s*[-–·|:]+\s*",
+    re.IGNORECASE,
+)
+_INLINE_DATE_RE = re.compile(
+    r"\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2},?\s+(?:19|20)\d{2}|\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:19|20)\d{2})(?:,?\s+\d{1,2}:\d{2}\s*(?:am|pm|ist|est|utc))?\b",
+    re.IGNORECASE,
 )
 
 
@@ -163,9 +206,12 @@ def _http_get_text(url: str, timeout: float = 4.5, headers: Optional[Dict[str, s
 def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> List[str]:
     out: List[str] = []
     seen: set[str] = set()
-    _abbr_re = re.compile(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr|St|No|SI|DSP|ASP|CI|ACP|DCP|[A-Z])\.\s+", re.IGNORECASE)
+    seen_toks: List[set[str]] = []
+    _stop_dedup = {"the", "a", "an", "and", "or", "but", "in", "on", "at", "of", "to", "for", "with", "his", "her", "their", "film", "movie", "story"}
     for raw_p in paragraphs:
         p = re.sub(r"\[[^\]]{1,16}\]", "", str(raw_p or ""))
+        p = _PUBLISH_DATE_PREFIX_RE.sub("", p).strip()
+        p = re.sub(r"^(?:Story|Plot|Synopsis|Premise|Review|Film|Rating)\s*:\s*", "", p, flags=re.IGNORECASE).strip()
         p = re.sub(r"\s+", " ", p).strip()
         if not p or len(p) < 28:
             continue
@@ -176,6 +222,9 @@ def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> Li
         expanded: List[str] = []
         for s in raw_sents:
             sc = s.replace("<DOT>", ".").strip()
+            sc = _PUBLISH_DATE_PREFIX_RE.sub("", sc).strip()
+            sc = _INLINE_DATE_RE.sub("", sc).strip(" ,;-·|")
+            sc = re.sub(r"^(?:Story|Plot|Synopsis|Premise)\s*:\s*", "", sc, flags=re.IGNORECASE).strip()
             sc = re.sub(r"\s*[\u2014\u2013]\s*", ", ", sc)
             sc = sc.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
             sc = re.sub(r",\s*,+", ", ", sc)
@@ -194,13 +243,23 @@ def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> Li
             sl = s.lower()
             if not (28 <= len(s) <= 230):
                 continue
+            if s.rstrip().endswith("?"):
+                continue
+            if any(ord(c) > 255 for c in s):
+                continue
             if any(bp in sl for bp in _BOILERPLATE_PATTERNS):
                 continue
             if s.count("http") or "@" in s:
                 continue
+            # Deduplicate semantically overlapping web synopsis blurbs (e.g. same auto-driver blurb across 4 articles)
+            toks = {w for w in re.findall(r"[a-z]{4,}", sl) if w not in _stop_dedup}
+            if toks and any((len(toks & prev) / float(max(1, len(toks | prev)))) >= 0.45 for prev in seen_toks):
+                continue
             sig = re.sub(r"[^a-z0-9]+", "", sl)[:48]
             if sig and sig not in seen:
                 seen.add(sig)
+                if toks:
+                    seen_toks.append(toks)
                 out.append(s)
             if len(out) >= max_sentences:
                 return out
@@ -224,12 +283,14 @@ def _extract_story_characters(sentences: List[str], movie_name: str = "") -> Lis
         "covid", "lockdown", "pandemic", "deepavali", "diwali", "holi", "english", "telugu",
         "hindi", "malayalam", "kannada", "dubai", "antics", "over", "across", "throughout",
         "hotel", "hotels", "ambulance", "bank", "nadu", "lucky", "john", "doe",
+        "christian", "hindu", "muslim", "sheelavathi", "marijuana", "ganja",
     }
     _acronyms_skip = {"USA", "UK", "CIA", "FBI", "CBI", "NIA", "NSG", "IAS", "IPS", "IFS", "PT", "MLA", "MP", "CM", "PM", "CEO", "VIP", "TV"}
     title_low = re.sub(r"\s+", " ", (movie_name or "").strip()).lower()
 
     counts: Dict[str, int] = {}
-    joined = " ".join(sentences)
+    # Strip parenthesized real-life actor credits like "Sam Babu (Jagapathi Babu)" so actors stay in `cast`, not `characters`
+    joined = re.sub(r"\s*\([^)]{2,40}\)", "", " ".join(sentences))
     for m in re.finditer(r"(?<![.!?]\s)\b([A-Z][a-z]{2,15}(?:\s+[A-Z][a-z]{2,15})?)\b", joined):
         cand = m.group(1).strip()
         if cand.lower() == title_low:
@@ -499,32 +560,24 @@ def _fetch_imdb_story(movie_name: str, release_year: str) -> Dict[str, Any]:
 
 
 def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
-    """Browses movie/TV plot & recap resource websites via DuckDuckGo (`ddgs`) + clean HTML Plot extractor."""
+    """Browses movie/TV plot & recap resource websites via fast DuckDuckGo (`lite`) + direct film-site Story search."""
     clean_name, yr_hint = clean_movie_title(movie_name)
     release_year = (str(release_year or "").strip() or yr_hint)
     if not clean_name:
         return {}
     try:
-        from ddgs import DDGS
-        queries = [
-            f"{clean_name} {release_year} plot synopsis ending explained story",
-            f"{clean_name} {industry} film plot summary",
-        ]
         urls: List[str] = []
         snippets: List[str] = []
         preferred_hosts = tuple(
             h for vals in STORY_SOURCE_LIBRARY.values() for h in vals
         )
-        with DDGS(timeout=4) as ddgs:
-            for q in queries[:1]:
-                items = []
-                for bk in ("lite", "duckduckgo", "auto"):
-                    try:
-                        items = list(ddgs.text(q, max_results=6, backend=bk) or [])
-                        if items:
-                            break
-                    except Exception:
-                        continue
+        # Fast fail-safe DuckDuckGo lite query + direct regional review search in parallel (never block 30s on DDG timeouts!)
+        def _ddg_lite() -> None:
+            try:
+                from ddgs import DDGS
+                q = f"{clean_name} {release_year} movie story review OR plot synopsis".strip()
+                with DDGS(timeout=3.5) as ddgs:
+                    items = list(ddgs.text(q, max_results=6, backend="lite") or [])
                 for item in items:
                     href = str(item.get("href") or "").strip()
                     body = str(item.get("body") or "").strip()
@@ -532,14 +585,34 @@ def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) ->
                         snippets.append(body)
                     if href.startswith("http") and "youtube.com" not in href and href not in urls:
                         urls.append(href)
+            except Exception:
+                pass
+
+        def _direct_gulte() -> None:
+            try:
+                slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-")
+                s_html = _http_get_text("https://www.gulte.com/?s=" + urllib.parse.quote(clean_name), timeout=3.5)
+                for h_u in re.findall(r'https?://www\.gulte\.com/moviereviews/\d+/[^\s"\'<>]+', s_html, re.I):
+                    if slug.split("-")[0] in h_u.lower() and h_u not in urls:
+                        urls.append(h_u)
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=2) as sub_p:
+            f1 = sub_p.submit(_ddg_lite)
+            f2 = sub_p.submit(_direct_gulte)
+            for f in (f1, f2):
+                try:
+                    f.result(timeout=4.5)
+                except Exception:
+                    pass
+
         urls.sort(key=lambda u: 0 if any(h in u.lower() for h in preferred_hosts) else 1)
 
         collected_paras: List[str] = []
         sources_hit: List[str] = []
-        for u in urls[:3]:
+        for u in urls[:4]:
             try:
-                # Never scrape raw HTML <p> tags of Wikipedia articles (that mixes Lead/Production/Casting/Release);
-                # _fetch_wikipedia_story already extracts ONLY the clean Plot section via Wikipedia API!
                 if "wikipedia.org" in u.lower():
                     continue
                 html_txt = _http_get_text(u, timeout=3.5)
@@ -547,20 +620,34 @@ def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) ->
                 parser.feed(html_txt)
                 good_p = [
                     p for p in parser.paragraphs
-                    if len(p) >= 60 and clean_name.split()[0].lower() in (html_txt[:8000].lower())
+                    if len(p) >= 60 and sum(1 for c in p if ord(c) < 256) >= len(p) * 0.90
+                    and clean_name.split()[0].lower() in (html_txt[:8000].lower())
+                    and not any(bp in p.lower() for bp in ("rating:", "artistes'", "performances:", "verdict:", "cast:", "article by", "published on:"))
                 ]
-                if len(good_p) >= 2:
-                    collected_paras.extend(good_p[:18])
+                # Prefer paragraphs starting at explicit Story:/Plot: marker when reviewing entertainment articles
+                story_idx = next((idx for idx, p in enumerate(good_p) if re.match(r"^(?:Story|Plot|Synopsis|The story)\b", p.strip(), re.IGNORECASE)), None)
+                if story_idx is not None:
+                    # Keep up to the performance/review breakdown section (max 6 story paragraphs)
+                    slice_p: List[str] = []
+                    for p in good_p[story_idx:story_idx + 6]:
+                        if re.match(r"^(?:Artistes|Performances|Analysis|Highlights|Technical|Plus Points|Minus Points|Verdict)\s*:", p.strip(), re.IGNORECASE):
+                            break
+                        slice_p.append(p)
+                    good_p = slice_p
+                if len(good_p) >= 1:
+                    collected_paras.extend(good_p[:8])
                     host = urllib.parse.urlparse(u).netloc.replace("www.", "")
                     if host and host not in sources_hit:
                         sources_hit.append(host)
             except Exception:
                 continue
+        using_snippets_only = False
         if not collected_paras and snippets:
             collected_paras = snippets
             sources_hit.append("Web Synopsis")
-        sents = _clean_story_sentences(collected_paras, max_sentences=35)
-        if len(sents) >= 2:
+            using_snippets_only = True
+        sents = _clean_story_sentences(collected_paras, max_sentences=(3 if using_snippets_only else 35))
+        if sents:
             return {
                 "source": ", ".join(sources_hit) or "Film Web",
                 "title_resolved": clean_name,

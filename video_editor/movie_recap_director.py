@@ -134,12 +134,12 @@ def extract_subtitles_from_movie(
             if vid_dur > 240.0:
                 # Sample evenly spaced 9s dialogue windows across 2%-92% (14 on low-spec CPU, 20 on standard)
                 hw_p = HardwareOptimizer.get_hardware_profile()
-                n_slices = 14 if str(hw_p.get("hardware_tier")) in ("ultra_low_spec", "low_spec") else 20
-                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.92 - 10.0), n_slices))
+                n_slices = 18 if str(hw_p.get("hardware_tier")) in ("ultra_low_spec", "low_spec") else 26
+                sample_starts = list(np.linspace(max(6.0, vid_dur * 0.02), max(20.0, vid_dur * 0.93 - 12.0), n_slices))
                 tmp_slice_dir = os.path.join(os.path.dirname(os.path.abspath(out_srt_path)), "asr_slices")
                 os.makedirs(tmp_slice_dir, exist_ok=True)
                 _halluc_re = re.compile(
-                    r"^(?:thank\s*you(?:\s+for\s+watching)?|thanks(?:\s+for\s+watching)?|subscribe|amara\.org|subtitles\s+by|captions\s+by|you|the|mbc|applause|music)[.!?\s]*$",
+                    r"^(?:thank\s*you(?:\s+for\s+watching)?|thanks(?:\s+for\s+watching)?|see\s+you\s+in\s+the\s+next\s+video|subscribe|amara\.org|subtitles\s+by|captions\s+by|you|the|mbc|applause|music)[.!?\s]*$",
                     re.IGNORECASE,
                 )
 
@@ -149,7 +149,7 @@ def extract_subtitles_from_movie(
                     run_ffmpeg(
                         [
                             "ffmpeg", "-y", "-ss", f"{float(s_t):.2f}", "-i", video_path,
-                            "-t", "9.0", "-vn", "-ac", "1", "-ar", "16000",
+                            "-t", "11.0", "-vn", "-ac", "1", "-ar", "16000",
                             "-af", "highpass=f=80,lowpass=f=7500,volume=1.35",
                             "-c:a", "pcm_s16le", slice_wav,
                         ],
@@ -167,9 +167,11 @@ def extract_subtitles_from_movie(
                         txt_s = re.sub(r"\s+", " ", str(sg.get("text") or "")).strip()
                         if not txt_s or len(txt_s) < 6 or _halluc_re.match(txt_s):
                             continue
-                        # Drop degenerate Whisper loops like "no no no no" or "go go go"
-                        words_s = txt_s.lower().split()
+                        # Drop degenerate Whisper loops like "no no no no" or "looking at the mirror looking at the mirror"
+                        words_s = re.findall(r"[a-z0-9]+", txt_s.lower())
                         if len(words_s) >= 3 and len(set(words_s)) <= 2:
+                            continue
+                        if len(words_s) >= 6 and len(set(words_s)) <= max(3, int(len(words_s) * 0.45)):
                             continue
                         out_s.append((round(float(s_t) + float(sg.get("start") or 0.0), 2), round(float(s_t) + float(sg.get("end") or 2.0), 2), txt_s))
                     return out_s
@@ -1056,6 +1058,20 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("రాజకీయ వ్యవస్థ మద్దతు ఉన్న", "ఫుల్ పొలిటికల్ సపోర్ట్ ఉన్న"),
             ("రాజకీయ స్థాపన", "పొలిటికల్ లీడర్స్"),
             ("ప్రభుత్వోద్యోగి", "గవర్నమెంట్ ఆఫీసర్"),
+            ("కళాశాల విద్యార్థి", "కాలేజ్ స్టూడెంట్"),
+            ("ఇంజనీరింగ్ విద్యార్థి", "ఇంజనీరింగ్ స్టూడెంట్"),
+            ("విద్యార్థి", "స్టూడెంట్"),
+            ("కళాశాల", "కాలేజ్"),
+            ("ఆటో డ్రైవర్", "ఆటో డ్రైవర్"),
+            ("సుందరమైన", "అందమైన"),
+            ("ఉత్సాహవంతులైన", "యాక్టివ్ గా ఉండే"),
+            ("అంచనాలకు సవాలుగా", "పెద్ద ఛాలెంజ్ గా"),
+            ("సవాలుగా", "ఛాలెంజ్ గా"),
+            ("గ్రామాలలో", "విలేజెస్ లో"),
+            ("పల్లెటూరి నేపథ్యంలో", "విలేజ్ లో"),
+            ("ప్రశాంతమైన", "పీస్ ఫుల్"),
+            ("ఉల్లాసమైన", "సరదాగా సాగే"),
+            ("జీవితాన్ని అనుసరిస్తుంది", "లైఫ్ ని చూపిస్తుంది"),
             ("నిజాయితీగల", "హానెస్ట్"),
             ("నిజాయితీ గల", "హానెస్ట్"),
             ("ప్రయాణీకులను వేధిస్తున్న", "ప్యాసింజర్స్ ని టార్చర్ చేస్తున్న"),
@@ -1667,8 +1683,16 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("aayil", "oil"), ("sheelaavati", "Sheelavathi"),
         ("sthaapana", "leaders"), ("pavar", "power"), ("seekret", "secret"),
         ("smagul", "smuggle"), ("rul ", "rule "),
+        ("aato draivar", "auto driver"), ("aatodraivar", "auto driver"),
+        ("kalaashaala", "college"), ("kalejee", "college"),
+        ("vidyaarthi", "student"), ("injineering", "engineering"),
+        ("graamalalo", "villages lo"), ("palleturi", "village"),
+        ("paikappupai", "roof meeda"), ("leedars", "leaders"),
+        ("politikal", "political"), ("es aito", "SI tho"), ("espee", "SP"),
+        ("phrem", "frame"), ("seeriyas", "serious"), ("yuniphaam", "uniform"),
     ):
         res = re.sub(rf"(?<!\w){re.escape(raw_t)}(?!\w)", clean_t, res, flags=re.IGNORECASE) if len(raw_t) <= 5 else re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
+    res = re.sub(r",\s*,+", ", ", res)
     res = re.sub(r"\s+([,.!?])", r"\1", res)
     res = re.sub(r"\s+", " ", res).strip()
     if res and res[0].islower():
@@ -1852,6 +1876,11 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("Dharavi", "ధారావి"),
         ("businessman", "బిజినెస్ మ్యాన్"),
         ("business", "బిజినెస్"),
+        ("auto driver", "ఆటో డ్రైవర్"),
+        ("college", "కాలేజ్"),
+        ("student", "స్టూడెంట్"),
+        ("engineering", "ఇంజనీరింగ్"),
+        ("villages", "విలేజెస్"),
         ("commissioner", "కమీషనర్"),
         ("candidate", "క్యాండిడేట్"),
         ("documents", "డాక్యుమెంట్స్"),
@@ -2217,32 +2246,113 @@ def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_var
         "gita", "nila", "kala", "pelli", "prema", "mass", "john", "doe", "king", "animal",
         "kingdom", "eagle", "businessman",
     }
+def _translate_google_resilient(lines: List[str], target_lang: str) -> List[str]:
+    """Batch-translates lines in compact chunks across clients5 -> gtx -> mymemory with cache & zero 429 overload."""
+    out = list(lines)
+    if not lines or target_lang in ("", "en", "au"):
+        return out
+    uncached_idx: List[int] = []
+    for i, ln in enumerate(lines):
+        ck = (target_lang, ln)
+        if ck in _CHAR_TRANSLIT_CACHE:
+            out[i] = _CHAR_TRANSLIT_CACHE[ck]
+        elif ln.strip():
+            uncached_idx.append(i)
+    if not uncached_idx:
+        return out
+
+    def _call_clients5(chunk: List[str]) -> Optional[List[str]]:
+        joined = "\n".join(chunk)
+        u = (
+            "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl="
+            + urllib.parse.quote(target_lang) + "&q=" + urllib.parse.quote(joined)
+        )
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=7) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        if isinstance(d, list) and d and isinstance(d[0], str):
+            parts = d[0].split("\n")
+            if len(parts) == len(chunk):
+                return [p.strip() for p in parts]
+        return None
+
+    def _call_gtx(chunk: List[str]) -> Optional[List[str]]:
+        joined = "\n".join(chunk)
+        u = (
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl="
+            + urllib.parse.quote(target_lang) + "&dt=t&q=" + urllib.parse.quote(joined)
+        )
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=7) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        joined_out = "".join(seg[0] for seg in (d[0] or []) if seg and seg[0]).strip()
+        parts = joined_out.split("\n")
+        if len(parts) == len(chunk):
+            return [p.strip() for p in parts]
+        return None
+
+    def _call_mymemory(single_txt: str) -> str:
+        u = (
+            f"https://api.mymemory.translated.net/get?langpair=en|{urllib.parse.quote(target_lang)}&q="
+            + urllib.parse.quote(single_txt[:450])
+        )
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=6) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        return str(((d.get("responseData") or {}).get("translatedText")) or "").strip()
+
+    for b0 in range(0, len(uncached_idx), 7):
+        idxs = uncached_idx[b0:b0 + 7]
+        chunk = [lines[i].replace("\n", " ").strip() for i in idxs]
+        translated_chunk: Optional[List[str]] = None
+        for caller in (_call_clients5, _call_gtx):
+            try:
+                cand_c = caller(chunk)
+                if cand_c and all(any(ord(c) > 255 for c in x) for x in cand_c if x):
+                    translated_chunk = cand_c
+                    break
+            except Exception:
+                continue
+        if not translated_chunk:
+            translated_chunk = []
+            for s_item in chunk:
+                res_one = ""
+                for single_fn in (lambda x: (_call_clients5([x]) or [""])[0], lambda x: (_call_gtx([x]) or [""])[0], _call_mymemory):
+                    try:
+                        cand_s = single_fn(s_item)
+                        if cand_s and any(ord(c) > 255 for c in cand_s):
+                            res_one = cand_s
+                            break
+                    except Exception:
+                        continue
+                translated_chunk.append(res_one)
+        for i_orig, tr_val in zip(idxs, translated_chunk):
+            if tr_val:
+                out[i_orig] = tr_val
+                _CHAR_TRANSLIT_CACHE[(target_lang, lines[i_orig])] = tr_val
+    return out
+
+
+def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_variants: bool = True) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    if lang_norm not in ("te", "hi", "ta", "ml", "kn"):
+        return out
+    _COMMON_INDIC_COLLISIONS = {
+        "the", "and", "his", "her", "police", "city", "mayor", "gang", "baby", "wife", "son",
+        "king", "queen", "mass", "john", "doe", "animal", "kingdom", "eagle", "businessman",
+        "god", "auto", "driver", "village", "maya", "raju",
+    }
+    clean_list: List[str] = []
     for raw_n in names:
         clean_n = re.sub(r"[^A-Za-z0-9\- ]", "", str(raw_n or "")).strip()
-        if len(clean_n) < 3 or clean_n.lower() in _COMMON_INDIC_COLLISIONS:
-            continue
-        ck = (lang_norm, clean_n.lower())
-        tr_n = _CHAR_TRANSLIT_CACHE.get(ck)
-        if tr_n is None:
-            try:
-                u = (
-                    "https://translate.googleapis.com/translate_a/single"
-                    f"?client=gtx&sl=en&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                    + urllib.parse.quote(clean_n)
-                )
-                with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=4) as resp:
-                    d = json.loads(resp.read().decode("utf-8"))
-                tr_n = "".join(seg[0] for seg in (d[0] or []) if seg and seg[0]).strip()
-            except Exception:
-                tr_n = ""
-            _CHAR_TRANSLIT_CACHE[ck] = tr_n
-        if tr_n and any(ord(c) > 255 for c in tr_n):
-            out[tr_n] = clean_n
-            # Handle Telugu nominative inflections of names ending in -u (e.g. 'Chandru' -> 'చంద్రు' / 'చంద్రుడు')
-            if include_suffix_variants and lang_norm == "te" and clean_n.lower().endswith("u") and len(clean_n) >= 4:
-                stem_u = tr_n[:-1] if tr_n.endswith("డు") else tr_n
-                for suf_v in ("డు", "ని", "డిని", "డికి", "డితో", "ను"):
-                    out.setdefault(stem_u + suf_v, clean_n)
+        if len(clean_n) >= 3 and clean_n.lower() not in _COMMON_INDIC_COLLISIONS and clean_n not in clean_list:
+            clean_list.append(clean_n)
+    if clean_list:
+        tr_list = _translate_google_resilient(clean_list, lang_norm)
+        for clean_n, tr_n in zip(clean_list, tr_list):
+            if tr_n and tr_n != clean_n and any(ord(c) > 255 for c in tr_n):
+                out[tr_n] = clean_n
+                if include_suffix_variants and lang_norm == "te" and clean_n.lower().endswith("u") and len(clean_n) >= 4:
+                    stem_u = tr_n[:-1] if tr_n.endswith("డు") else tr_n
+                    for suf_v in ("డు", "ని", "డిని", "డికి", "డితో", "ను"):
+                        out.setdefault(stem_u + suf_v, clean_n)
     return out
 
 
@@ -2277,6 +2387,21 @@ def _translate_texts_batch(
     male_set = {m.lower() for m in (male_names or []) if len(m) >= 3}
     female_set = {f.lower() for f in (female_names or []) if len(f) >= 3}
 
+    # Pre-translate all English inputs cleanly in 1-3 resilient batches (avoids HTTP 429 overload)
+    tr_pre_cache: Dict[int, str] = {}
+    need_tr_idxs: List[int] = []
+    need_tr_queries: List[str] = []
+    for idx_k, raw_src in enumerate(cleaned_inputs):
+        c_src = _simplify_plot_for_narration(raw_src, max_words=32) if sum(1 for c in str(raw_src or "") if ord(c) < 256) >= len(str(raw_src or "")) * 0.8 else re.sub(r"\s+", " ", str(raw_src or "")).strip()
+        if c_src and not (lang_norm in ("te", "hi", "ta", "ml", "kn") and sum(1 for c in c_src if ord(c) > 255) >= 4):
+            need_tr_idxs.append(idx_k)
+            need_tr_queries.append(c_src)
+    if need_tr_queries:
+        batch_outs = _translate_google_resilient(need_tr_queries, lang_norm)
+        for i_k, q_in, b_out in zip(need_tr_idxs, need_tr_queries, batch_outs):
+            if b_out and b_out != q_in and any(ord(ch) > 255 for ch in b_out):
+                tr_pre_cache[i_k] = b_out
+
     def _tr_one(idx_txt: Tuple[int, str]) -> Tuple[int, str]:
         i, src = idx_txt
         clean_src = _simplify_plot_for_narration(src, max_words=32) if sum(1 for c in str(src or "") if ord(c) < 256) >= len(str(src or "")) * 0.8 else re.sub(r"\s+", " ", str(src or "")).strip()
@@ -2310,30 +2435,25 @@ def _translate_texts_batch(
 
         for _attempt in range(2):
             try:
-                query_txt = clean_src
+                out = ""
                 paren_tag = ""
-                if _attempt == 1:
-                    m_par = re.search(r"\s*(\([^)]{2,40}\))", clean_src)
-                    if m_par:
-                        paren_tag = m_par.group(1)
-                        query_txt = re.sub(r"\s*\([^)]{2,40}\)", "", clean_src).strip()
-                src_lang_param = "en" if (sum(1 for ch in query_txt if ord(ch) < 256) >= len(query_txt) * 0.85) else "auto"
-                url = (
-                    "https://translate.googleapis.com/translate_a/single"
-                    f"?client=gtx&sl={src_lang_param}&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
-                    + urllib.parse.quote(query_txt)
-                )
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=8) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+                if _attempt == 0 and i in tr_pre_cache:
+                    out = tr_pre_cache[i]
+                else:
+                    query_txt = clean_src
+                    if _attempt == 1:
+                        m_par = re.search(r"\s*(\([^)]{2,40}\))", clean_src)
+                        if m_par:
+                            paren_tag = m_par.group(1)
+                            query_txt = re.sub(r"\s*\([^)]{2,40}\)", "", clean_src).strip()
+                    cand_b = _translate_google_resilient([query_txt], lang_norm)
+                    out = cand_b[0] if cand_b else ""
                 if paren_tag and out:
                     first_tok = query_txt.split()[0] if query_txt.split() else ""
                     if first_tok and first_tok in out:
                         out = out.replace(first_tok, f"{first_tok} {paren_tag}", 1)
-                # Retry if API echoed back pure ASCII English when an Indic script was requested
                 if out and lang_norm in ("te", "hi", "ta", "ml", "kn") and not any(ord(ch) > 255 for ch in out):
-                    time.sleep(0.35)
+                    time.sleep(0.25)
                     continue
                 if out:
                     if lang_norm == "te" and enforce_masc:
@@ -2779,7 +2899,7 @@ def generate_recap_beat_plan_from_cues(
             end_t = max(start_t + max(30.0, duration_sec * 0.15), min(end_guard, best_c[1] + 25.0))
 
     min_beats = 4 if target_duration < 45 else 12
-    num_beats = max(min_beats, min(180, int(target_duration / 8.5)))
+    num_beats = max(min_beats, min(180, int(round(float(target_duration or 240.0) / 5.5)) + 3))
     if duration_sec < 90.0:
         num_beats = min(num_beats, max(4, int(duration_sec / 3.5) + 2))
     step = (end_t - start_t) / float(max(1, num_beats - 2))
@@ -2911,10 +3031,10 @@ def generate_recap_beat_plan_from_cues(
     has_story_beats = bool(story_info and story_info.get("found") and len(story_beats_list) >= 3)
     pre_non_empty: Optional[List[Dict[str, str]]] = None
     if has_story_beats:
-        # Respect requested `target_duration`! Never collapse a 4.4 min (264s) video down to 47s
-        # just because Wikipedia only has 6-8 summary bullets; keep enough chronological beats (~9.5s each)
-        # so intermediate chapters cover the actual movie footage & dialogue in between!
-        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 10.5)))
+        # Respect requested `target_duration`! Never collapse a 4 min (240s) video down to 45s-100s
+        # just because online plot info is short; keep enough chronological beats (~9.2s each)
+        # so intermediate scenes cover the actual movie footage & dialogue cleanly!
+        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 5.5)) + 3)
         if total_chaps < min_needed_chaps and duration_sec > 180.0:
             total_chaps = min_needed_chaps
         pre_alloc = allocate_story_slices_for_chapters(story_info or {}, total_chaps, part=part, num_parts=num_parts)
@@ -2925,7 +3045,11 @@ def generate_recap_beat_plan_from_cues(
             if target_duration <= max(480.0, real_plot_cnt * 24.0) or extra_cues_cnt < real_plot_cnt:
                 total_chaps = real_plot_cnt
                 pre_non_empty = non_empty
-    cand_count = max(total_chaps, min(40, int(round(total_chaps * 1.45)))) if has_story_beats else total_chaps
+    elif duration_sec > 180.0:
+        min_needed_chaps = max(6, int(round(max(45.0, float(target_duration or 240.0)) / 5.5)) + 3)
+        if total_chaps < min_needed_chaps:
+            total_chaps = min_needed_chaps
+    cand_count = max(total_chaps, min(60, int(round(total_chaps * 1.35)))) if has_story_beats else min(60, int(round(total_chaps * 1.25)))
     cand_step = (end_t - start_t) / float(max(1, cand_count))
 
     cand_specs: List[Dict[str, Any]] = []
@@ -3103,7 +3227,7 @@ def generate_recap_beat_plan_from_cues(
     _CHAR_WORDS = {tok for ch in story_chars for tok in re.findall(r"[a-z]+", ch.lower()) if len(tok) > 2}
     _NON_ACTION_WORDS = _STOP_WORDS | _CHAR_WORDS
 
-    def _is_repetitive(cand: str, prev_lines: List[str]) -> bool:
+    def _is_repetitive(cand: str, prev_lines: List[str], max_overlap: float = 0.56) -> bool:
         clow = (cand or "").lower().strip()
         c_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", clow)
         if len(c_all) < 3:
@@ -3117,16 +3241,17 @@ def generate_recap_beat_plan_from_cues(
         for trope in _BANNED_TROPE_PHRASES:
             if trope in clow:
                 return True
-        head3 = c_all[:3]
+        head3_c = [w for w in c_all if w not in _STOP_WORDS][:3]
         for p in prev_lines:
             p_low = (p or "").lower()
             p_all = re.findall(r"[a-z0-9\u0900-\u0d7f]+", p_low)
-            if head3 == p_all[:3]:
+            p_head3_c = [w for w in p_all if w not in _STOP_WORDS][:3]
+            if head3_c and len(head3_c) >= 2 and head3_c == p_head3_c:
                 return True
             p_set = {w for w in p_all if len(w) > 2 and w not in _NON_ACTION_WORDS}
             if len(p_set) < 2:
                 p_set = {w for w in p_all if len(w) > 2 and w not in _STOP_WORDS}
-            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= 0.48:
+            if c_set and p_set and (len(c_set & p_set) / float(max(1, len(c_set | p_set)))) >= max_overlap:
                 return True
         return False
 
@@ -3140,11 +3265,20 @@ def generate_recap_beat_plan_from_cues(
         if story_bible:
             role_sys = (
                 f"Read this synopsis of '{(story_info or {}).get('title_resolved') or movie_name}'. "
-                "List up to 10 main characters, their exact relationship/role, and he/she in ONE concise comma-separated line "
-                "(e.g. 'Gana (he, ex-army hero), Umapathi (he, Gana father), Jaanu (she, ex-IAS daughter), Hansitha (she, MLA), Dhanush (he, CM son villain), Veerendra (he, spoilt friend)')."
+                "List ONLY up to 8 human character names from the text with gender (he/she) and brief role in ONE line formatted as: "
+                "'Name1 (he, role), Name2 (she, role)'. Do NOT list places, objects, drugs, or invented names."
             )
             raw_role = _llm_chat_generate(llm_director, role_sys, story_bible[:3200], max_tokens=200) or ""
-            role_card = (raw_role.splitlines() or [""])[0].strip()[:480]
+            cand_role = (raw_role.splitlines() or [""])[0].strip()[:480]
+            # Drop any entry whose name isn't actually present in story_bible or story_chars
+            bible_check_l = (story_bible + " " + " ".join(story_chars)).lower()
+            kept_r = []
+            for part_r in cand_role.split("),"):
+                part_rc = part_r.strip()
+                nm_m = re.match(r"^([A-Za-z][A-Za-z\s.'-]{1,28})\s*\(", part_rc)
+                if nm_m and nm_m.group(1).strip().split()[0].lower() in bible_check_l:
+                    kept_r.append(part_rc if part_rc.endswith(")") else part_rc + ")")
+            role_card = ", ".join(kept_r[:8])[:480]
             if role_card:
                 for ch_n in story_chars:
                     m_rc = re.search(rf"\b{re.escape(ch_n)}\b\s*\(([^)]+)\)", role_card, re.IGNORECASE)
@@ -3211,16 +3345,16 @@ def generate_recap_beat_plan_from_cues(
             len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
             sys_p = (
                 f"You are an engaging YouTube movie recap storyteller narrating '{(story_info or {}).get('title_resolved') or movie_name}'. {tone_guide}\n"
-                "STRICT STORYTELLING RULES (ZERO GENERIC FILLER):\n"
-                f"1. Every [index] sentence ({len_rule}) MUST explicitly answer: (a) WHO is acting (use real names), (b) WHAT specific action happens, and (c) WHY it matters or what changes.\n"
-                "2. Connect smoothly from ALREADY NARRATED (why characters act), and NEVER repeat an emotion or reveal already stated.\n"
-                "3. Stay 100% faithful to [index]'s Plot or Dialogue cues — keep ALL specific names, places (cities/districts/stations), designations, and concrete objects (never write vague filler like 'rivals clash', 'pressure builds', 'risky move', 'multiple characters collect', or 'makes the rest of the story').\n"
+                "STRICT STORYTELLING RULES (ZERO GENERIC FILLER & ZERO FAKE DATES):\n"
+                f"1. Every [index] sentence ({len_rule}) MUST explicitly describe: (a) WHO is acting (use character names from CHARACTER ROLES), (b) WHAT specific visible action or dialogue happens in this scene, and (c) WHY it advances the story.\n"
+                "2. Connect smoothly from ALREADY NARRATED, and NEVER repeat the opening synopsis or duplicate an emotion already told.\n"
+                "3. Stay 100% faithful to [index]'s Plot, Action, and Said cues — NEVER force main hero/villain names onto random unidentified visual crowds, NEVER invent dates/years/clock times, NEVER write camera/frame words, and NEVER write vague filler ('rivals clash', 'pressure builds').\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
             has_any_plot_in_chunk = any(sp.get("story_slice") for sp in chunk)
-            # Pass ONLY character roles + recent lines (never dump full STORY ARC spoilers across chunks!)
-            role_note = glossary_hint if has_any_plot_in_chunk else (f"{glossary_hint}STORY ARC: {story_bible[:600]}\n" if story_bible else glossary_hint)
+            # Only pass CHARACTER ROLES when Plot anchors exist in this chunk so Qwen doesn't shoehorn hero/villain names onto random dancers/workers!
+            role_note = glossary_hint if has_any_plot_in_chunk else (f"STORY CONTEXT: {raw_premise[:220]}\n" if raw_premise else "")
             usr_p = f"{role_note}{prev_ctx}SCENES TO NARRATE NOW:\n{menu}"
             raw_out = _llm_chat_generate(llm_director, sys_p, usr_p, max_tokens=min(560, 120 * len(chunk)))
             accepted_recent: List[str] = []
@@ -3264,12 +3398,19 @@ def generate_recap_beat_plan_from_cues(
             if accepted_recent:
                 prev_tail = accepted_recent[-1][:130]
 
+    _BAD_DATE_RE = re.compile(
+        r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}\b|\b\d{1,2}:\d{2}\s*(?:am|pm)\b",
+        re.IGNORECASE,
+    )
+
     def _is_clean_story_narration(txt: str) -> bool:
         s = (txt or "").strip()
         low = s.lower()
         if not s or "|" in s or "–" in s or s.startswith("-") or s.endswith("?"):
             return False
-        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger)\b", low) or "dramatic story moment" in low or "visual:" in low or "dialogue:" in low or "plot:" in low or "screen:" in low or "said:" in low:
+        if _BAD_DATE_RE.search(s) and not _BAD_DATE_RE.search(story_bible or ""):
+            return False
+        if re.search(r"\b(?:scene\s+\d+|chronological scene|opening hook|part \d+ cliffhanger|the film follows|the movie follows|directed by|box office|in this frame|the immediate setting|background is blurred)\b", low) or "dramatic story moment" in low or any(lbl in low for lbl in ("visual:", "dialogue:", "plot:", "screen:", "said:", "action:", "actioncue:")):
             return False
         toks = re.findall(r"[a-z]{3,}", low)
         if len(s.split()) < 5:
@@ -3324,43 +3465,57 @@ def generate_recap_beat_plan_from_cues(
         bible_low = (story_bible or "").lower()
         known_caps = {c.lower() for c in story_chars} | {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", (slice_txt or "") + " " + (story_bible or ""))}
         _safe_caps = {"The", "And", "But", "After", "When", "Before", "While", "Meanwhile", "Later", "Police", "Railway", "District", "Station", "Minister", "Inspector", "Officer", "Mayor", "Army", "Local"}
-        for inv_cap in re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", cand_ln or ""):
+        cand_hon_norm = re.sub(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr)\.\s+", r"\1 ", cand_ln or "")
+        for inv_cap in re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", cand_hon_norm):
             if inv_cap not in _safe_caps and inv_cap.lower() not in known_caps:
                 return False
         for inv_role in (
             "secret agent", "flying", "spy", "undercover cop", "detective", "artifact", "hope", "challenges",
             "lawyer", "attorney", "doctor", "judge", "to escape", "closer to work", "avoiding",
+            "festival", "harvest", "wise old", "farmer", "government's promises",
         ):
             if inv_role in cl_low and inv_role not in sl_low and inv_role not in bible_low:
                 return False
         return True
 
     # Anti-repetition & visual+speech verification across ALL beats (grounded & non-invented!)
-    seen_en: List[str] = []
+    seen_en: List[str] = ([intro_hook_en] if intro_hook_en else [])
     raw_en_lines: List[str] = []
     kept_specs: List[Dict[str, Any]] = []
+    _weak_vlm_re = re.compile(
+        r"^(?:the frame|it shows|two people|a person|a man|a woman)?\s*(?:is|are)?\s*(?:looking at the camera|standing still|smiling)\.?$",
+        re.IGNORECASE,
+    )
     for pos, sp in enumerate(chapter_specs):
         cand = ""
-        # Require at least >= 40 chars of real non-music dialogue to narrate a non-Plot intermediate scene
-        has_real_cue = bool(len(str(sp.get("spoken_clues") or "").strip()) >= 40)
+        vlm_s = str(sp.get("vlm_desc") or "").strip()
+        cue_s = str(sp.get("spoken_clues") or "").strip()
+        # Accept either substantive movie dialogue OR specific multimodal visual action (so 4-min films never collapse to 5 beats!)
+        has_real_cue = bool(len(cue_s) >= 16)
+        has_real_visual = bool(len(vlm_s) >= 18 and vlm_s.lower() != "dramatic story moment." and not _weak_vlm_re.match(vlm_s))
+        has_scene_evidence = has_real_cue or has_real_visual
         # 1. Primary: Story + Video LLM continuous storyteller narration (strictly grounded to Plot or real Scene Audio/Video!)
         llm_c = _simplify_plot_for_narration(narrations.get(sp["idx"]) or "", max_words=32)
         if llm_c and _is_clean_story_narration(llm_c) and not _is_repetitive(llm_c, seen_en):
             if sp.get("story_slice"):
                 if _is_faithful_to_slice(llm_c, sp["story_slice"]):
                     cand = llm_c
-            elif has_real_cue and not any(hw in llm_c.lower() for hw in ("detective", "artifact", "museum", "suspect", "rivals clash", "pressure")):
+            elif has_scene_evidence and not any(hw in llm_c.lower() for hw in ("detective", "artifact", "museum", "suspect", "rivals clash", "pressure")):
                 # Avoid pre-repeating an exact upcoming Wikipedia plot anchor when the Plot beat already exists
                 _up_slices = [str(x.get("story_slice") or "").lower() for x in chapter_specs[pos + 1:] if x.get("story_slice")]
                 _c_kw = {w for w in re.findall(r"[a-z]{5,}", llm_c.lower()) if w not in _NON_ACTION_WORDS}
-                _already_in_later_plot = any(_c_kw and (len(_c_kw & set(re.findall(r"[a-z]{5,}", u))) >= 3) for u in _up_slices)
+                _already_in_later_plot = any(
+                    _c_kw and (u_kw := {w for w in re.findall(r"[a-z]{5,}", u) if w not in _NON_ACTION_WORDS})
+                    and (len(_c_kw & u_kw) / float(max(1, len(_c_kw | u_kw)))) >= 0.52
+                    for u in _up_slices
+                )
                 if not _already_in_later_plot:
                     cand = llm_c
         # 2. Secondary: Retry single-scene grounded rewrite directly from THIS scene's Plot/Action only
-        if not cand and has_ready_llm and (sp.get("story_slice") or has_real_cue) and sp.get("snippet"):
+        if not cand and has_ready_llm and (sp.get("story_slice") or has_scene_evidence) and sp.get("snippet"):
             alt_out = _llm_chat_generate(
                 llm_director,
-                "Rewrite ONLY this single scene answering WHO did WHAT specifically and WHY in ONE concrete active-voice sentence (14-26 words). Preserve every name, location, and event — ZERO generic filler.",
+                "Rewrite ONLY this single scene answering WHO did WHAT specifically and WHY in ONE concrete active-voice sentence (14-26 words). Preserve every name, location, and event — ZERO dates, ZERO synopsis repetition, ZERO generic filler.",
                 f"{sp['snippet']}",
                 max_tokens=70,
             )
@@ -3379,7 +3534,6 @@ def generate_recap_beat_plan_from_cues(
             for st_s in _SENT_SPLIT_RE.split(str(sp["story_slice"])):
                 ss_c = _simplify_plot_for_narration(st_s, max_words=32)
                 if ss_c and _is_clean_story_narration(ss_c):
-                    # Keep unique plot event even if characters overlap; skip only near-exact >78% copies
                     ss_toks = {w for w in re.findall(r"[a-z]{3,}", ss_c.lower()) if w not in _NON_ACTION_WORDS}
                     near_exact = any(
                         ss_toks and ({w for w in re.findall(r"[a-z]{3,}", p.lower()) if w not in _NON_ACTION_WORDS})
@@ -3389,13 +3543,21 @@ def generate_recap_beat_plan_from_cues(
                     if not near_exact:
                         cand = ss_c
                         break
-        # 4. Concrete dialogue fallback when story_slice is absent AND window has rich specific spoken cues
-        if not cand and has_real_cue and sp.get("scene_cues"):
-            cue_best = _simplify_plot_for_narration(_clean_english_plot_line((sp.get("scene_cues") or [""])[0]), max_words=28)
-            if cue_best and len(cue_best.split()) >= 6 and _is_clean_story_narration(cue_best) and not _is_repetitive(cue_best, seen_en):
-                cand = cue_best
-        # NEVER fall back to generic 'safe_bridges' or YOLO pixel guesses ('Multiple characters collect', 'Two rivals fight');
-        # skip empty slots cleanly so 100% of remaining beats are concrete and movie-specific!
+        # 4. Concrete visual+dialogue fallback directly from observed movie scene (`vlm_desc` + `spoken_clues`) — ZERO fake clichés!
+        if not cand and has_scene_evidence:
+            vis_part = re.sub(r"^(?:Action|ActionCue|Plot|Visual|Said|Dialogue)\s*:\s*", "", _clean_english_plot_line(vlm_s), flags=re.IGNORECASE).strip()
+            cue_part = re.sub(r"^(?:Action|ActionCue|Plot|Visual|Said|Dialogue)\s*:\s*", "", _clean_english_plot_line((sp.get("scene_cues") or [cue_s])[0]), flags=re.IGNORECASE).strip() if cue_s else ""
+            if vis_part and cue_part and len(cue_part.split()) >= 4:
+                combined = f"{vis_part.rstrip('.!?')}, where the conversation reveals {cue_part[0].lower() + cue_part[1:]}"
+            else:
+                combined = cue_part if (cue_part and len(cue_part.split()) >= 6) else vis_part
+            vis_best = _simplify_plot_for_narration(combined, max_words=28)
+            _min_need = max(12, int(round(float(target_duration or 240.0) / 9.0)))
+            _ov_tol = 0.68 if len(raw_en_lines) < _min_need else 0.56
+            if vis_best and len(vis_best.split()) >= 5 and _is_clean_story_narration(vis_best) and not _is_repetitive(vis_best, seen_en, max_overlap=_ov_tol):
+                cand = vis_best
+        # Still never fall back to vague generic 'safe_bridges' ('rivals clash', 'multiple characters collect');
+        # skip only genuinely empty/song/ungrounded slots!
         if not cand:
             continue
         seen_en.append(cand)
@@ -4920,10 +5082,12 @@ def render_movie_recap_video(
             beats, temp_dir=temp_dir, language=language, rate=(rate if rate != "+15%" else ""),
             voice_mode=narrator_mode, voice_id=voice_id, progress_cb=progress_cb,
         )
-        # Honor user-selected target_duration even when fewer high-accuracy beats exist (avoid 1.4m for a 4m request!)
-        if float(target_duration or 0.0) >= 20.0 and total_vo_dur < float(target_duration) * 0.85 and len(beats) > 1:
+        # Never pad beats with multi-second silent captionless holes! Keep only natural <=0.65s inter-beat breath.
+        for b in beats[1:]:
+            b.hold_pad = 0.25 if len(beats) >= 12 else 0.45
+        if float(target_duration or 0.0) >= 20.0 and total_vo_dur < float(target_duration) * 0.92 and len(beats) > 1:
             deficit = float(target_duration) - total_vo_dur
-            per_beat_extra = round(min(24.0, max(0.04, deficit / float(len(beats) - 1))), 2)
+            per_beat_extra = round(min(1.25, max(0.08, deficit / float(len(beats) - 1))), 2)
             for b in beats[1:]:
                 b.hold_pad = per_beat_extra
             total_vo_dur += per_beat_extra * (len(beats) - 1)
