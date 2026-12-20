@@ -794,20 +794,122 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("అంగీకరించకపోవడంతో", "ఒప్పుకోకపోవడంతో"),
             ("అవమానించడంతో", "ఇన్సల్ట్ చేయడంతో"),
             ("కుమార్తె", "కూతురు"),
+            ("కూతురు", "కూతురు"),
+            ("ఓ ఒక అమ్మాయిపై", "ఒక అమ్మాయిపై"),
             ("మహిళపై", "ఒక అమ్మాయిపై"),
-            ("తహతహలాడుతున్నాడు", "చాలా వెయిట్ చేస్తున్నాడు"),
+            ("నెలరోజుల క్రితం", "కొన్ని నెలల క్రితం"),
+            ("కొన్ని నెలల క్రితం", "కొన్ని నెలల క్రితం"),
+            ("తహతహలాడుతున్నాడు", "చాలా ఆశగా వెయిట్ చేస్తున్నాడు"),
+            ("తీవ్రంగా ఎదురుచూస్తున్నాడు", "చాలా ఆశగా వెయిట్ చేస్తున్నాడు"),
             ("బృందం సభ్యులు", "టీమ్ మెంబర్స్"),
             ("పర్యవసానంగా", "దాని వల్ల"),
             ("అనారోగ్యంతో", "ఒంట్లో బాలేక"),
             ("కనుగొంటుంది", "కనిపెట్టేస్తుంది"),
             ("కనుగొంటాడు", "కనిపెడతాడు"),
             ("నిర్ణయం తీసుకున్నాడు", "డిసైడ్ చేశాడు"),
+            ("ఇదిలా ఉంటే,", "ఇంతలో,"),
+            ("ఇదిలా ఉంటే", "ఇంతలో"),
+            ("అదే సమయంలో,", "అదే టైమ్ లో,"),
+            ("సంవత్సరాల తర్వాత,", "కొన్నేళ్ళ తర్వాత,"),
+            ("సైన్యాన్ని విడిచిపెట్టినందుకు, ఇంకా జీవితంలో లక్ష్యం లేనందుకు", "ఆర్మీ వదిలేసి, లైఫ్ లో ఏ గోల్ లేకుండా ఉన్నందుకు"),
+            ("ఊహాత్మక కథ", "కట్టుకథ"),
+            ("కేసును తిరస్కరించడంతో", "కేసుని రిజెక్ట్ చేయడంతో"),
+            ("పిటిషన్ దాఖలు చేసినప్పుడు", "పిటిషన్ వేసినప్పుడు"),
+            ("వివాహం చేసుకుంటాను", "పెళ్లి చేసుకుంటాను"),
+            ("వివాహం చేసుకోవాలనే", "పెళ్లి చేసుకోవాలనే"),
+            ("వివాహం చేసుకోవడానికి", "పెళ్లి చేసుకోవడానికి"),
+            ("వివాహ సన్నాహాలు", "పెళ్లి పనులు"),
+            ("వివాహం", "పెళ్లి"),
+            ("విడాకులకు", "divorce కి"),
+            ("విడాకులు", "divorce"),
+            ("తీసుకునేంత వరకు", "తీసుకునేంత దాకా"),
+            ("మరోవైపు,", "ఇంకోవైపు,"),
+            ("వేగంగా విచ్ఛిన్నమవుతుంది", "తొందరగా చెడిపోతుంది"),
+            ("చాలా దారుణంగా మారింది", "చాలా పెద్దదైపోయింది"),
+            ("చిక్కులు తలెత్తాయి", "పెద్ద టెన్షన్ మొదలైంది"),
+            ("ఆశ్చర్యపోయినప్పటికీ", "షాక్ అయినా సరే"),
+            ("ఎంచుకుంటుంది", "డిసైడ్ అవుతుంది"),
+            ("కొనసాగిస్తున్నప్పుడు", "కంటిన్యూ చేస్తుండగానే"),
+            ("అసలు లక్ష్యం", "అసలు target"),
+            ("కాపాడతాడు", "సేవ్ చేస్తాడు"),
+            ("నిరాకరించాడు", "నో చెప్పేశాడు"),
+            ("నిరాకరించడంతో", "ఒప్పుకోకపోవడంతో"),
+            ("ప్రారంభిస్తాడు", "స్టార్ట్ చేస్తాడు"),
+            ("ప్రారంభించాడు", "స్టార్ట్ చేశాడు"),
+            ("ప్రారంభించింది", "స్టార్ట్ చేసింది"),
+            ("ప్రయత్నిస్తాడు", "ట్రై చేస్తాడు"),
+            ("ప్రయత్నించాడు", "ట్రై చేశాడు"),
+            ("ప్రయత్నించింది", "ట్రై చేసింది"),
+            ("ప్రయత్నించారు", "ట్రై చేశారు"),
+            ("పాఠశాలలో", "స్కూల్లో"),
+            ("ప్రధానంగా", "మెయిన్ గా"),
+            ("నిజమైన గుర్తింపును", "అసలు identity ని"),
+            ("తప్పుకుంటాడు", "తప్పుకుని సైడ్ అవుతాడు"),
+            ("మద్దతు ఇస్తాడు", "సపోర్ట్ చేస్తాడు"),
+            ("విఫలం చేశారు", "ఆపేశారు"),
+            ("పన్నగాన్ని", "ప్లాన్ ని"),
+            ("పన్నాగం చేస్తాడు", "ప్లాన్ వేస్తాడు"),
+            ("జైలు పాలయ్యాడు", "జైలుకు వెళ్ళాడు"),
+            ("ఆకలితో తిరిగి వస్తాడు", "మళ్ళీ ఎంట్రీ ఇస్తాడు"),
+            ("జీవీఆర్", "GVR"),
+            ("జెవిఆర్", "GVR"),
         ]
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
         s = re.sub(r"\s+,", ",", s)
         if lang_mix in ("natural_mix", "tinglish"):
             loan_pairs = [
+                ("నేషనల్ సెక్యూరిటీ గార్డ్", "National Security Guard"),
+                ("సెక్యూరిటీ గార్డ్", "Security Guard"),
+                ("ఫిజికల్ ట్రైనింగ్", "Physical Training"),
+                ("బోర్డింగ్ స్కూల్ లో", "boarding school లో"),
+                ("బోర్డింగ్ స్కూల్లో", "boarding school లో"),
+                ("బోర్డింగ్ స్కూల్", "boarding school"),
+                ("పోలీస్ ఇన్స్పెక్టర్", "Police Inspector"),
+                ("పోలీస్ ఇన్‌స్పెక్టర్", "Police Inspector"),
+                ("ఇన్స్పెక్టర్", "Inspector"),
+                ("ఇన్‌స్పెక్టర్", "Inspector"),
+                ("ముఖ్యమంత్రి", "CM"),
+                ("ముఖ్య మంత్రి", "CM"),
+                ("న్యాయవాది", "lawyer"),
+                ("పవర్‌ఫుల్", "powerful"),
+                ("పవర్ ఫుల్", "powerful"),
+                ("బిజినెస్ మ్యాన్", "businessman"),
+                ("ప్రభావవంతమైన", "పెద్ద"),
+                ("ఈగో క్లాష్", "ego clash"),
+                ("ఐడెంటిటీని", "identity ని"),
+                ("ఐడెంటిటీ", "identity"),
+                ("టీమ్ మెంబర్స్", "team members"),
+                ("పీటీ", "PT"),
+                ("ఆఫీసర్", "officer"),
+                ("అడ్వైజర్", "advisor"),
+                ("మెంటర్", "mentor"),
+                ("మెంటార్", "mentor"),
+                ("ఎన్‌కౌంటర్", "encounter"),
+                ("బెయిల్ పై", "bail పైన"),
+                ("బెయిల్", "bail"),
+                ("బంగ్లాలో", "bungalow లో"),
+                ("బంగ్లా", "bungalow"),
+                ("పిటిషన్", "petition"),
+                ("ఫైట్ లలో", "fights లో"),
+                ("కర్ణాటకకు", "Karnataka కు"),
+                ("కర్ణాటక", "Karnataka"),
+                ("ముంబైలో", "Mumbai లో"),
+                ("ముంబై", "Mumbai"),
+                ("టాలీవుడ్", "Tollywood"),
+                ("ఇండియన్ ఆర్మీ", "Indian Army"),
+                ("సెక్యూరిటీని", "security ని"),
+                ("సెక్యూరిటీ", "security"),
+                ("ప్రమాదం", "danger"),
+                ("హత్యాయత్నాన్ని", "murder attempt ని"),
+                ("హత్యాయత్నం", "murder attempt"),
+                ("షాక్ కు", "shock కు"),
+                ("షాక్", "shock"),
+                ("ట్విస్ట్ని", "twist ని"),
+                ("ట్విస్ట్", "twist"),
+                ("ఫ్లాష్ బ్యాక్", "flashback"),
+                ("సీన్", "scene"),
+                ("సరైన సమాధానం", "సరైన ఆన్సర్"),
                 ("ధనవంతులైన", "rich"),
                 ("దయగల", "kind"),
                 ("క్రూరమైన వ్యక్తి", "ruthless person"),
@@ -1083,15 +1185,46 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
     # Polish natural spoken Hyderabad Tinglish spelling & clean English loanwords
     res = res.replace("oo", "u").replace("maa", "ma").replace("naa", "na").replace("kaa", "ka").replace("taa", "ta")
     for raw_t, clean_t in (
-        ("jiviaar", "GVR"), ("jeeveeaar", "GVR"), ("bording skullo", "boarding school lo"), ("bording skul", "boarding school"),
-        ("phijikal training", "Physical Training"), ("neshanal sekyuritee", "National Security"),
-        ("aapheesar", "officer"), ("advaijar", "advisor"), ("mentar", "mentor"),
-        ("en kauntar", "encounter"), ("in spektar", "Inspector"), ("beyil", "bail"),
+        # Protect English acronym/word tokens before phonetic tweaks
+        ("o oka", "oka"),
+        ("divorce teesukunenta Vara ku", "divorce teesukunenta varaku"),
+        ("teesukunenta Vara ku", "teesukunenta varaku"),
+        ("mardarr", "murder"),
+        ("bailpai", "bail paina"),
+        ("advisorgaa", "advisor ga"),
+        ("Prasadnu", "Prasad ni"),
+        ("shashirekhe", "Sasirekha ne"),
+        ("igo klaash", "ego clash"),
+        ("boarding schul", "boarding school"),
+        ("ade taim lo", "ade time lo"),
+        ("twistni", "twist ni"),
+        ("GVRni", "GVR ni"),
+        ("GVRku", "GVR ku"),
+        ("skullo", "school lo"),
+        ("mentorgaa", "mentor ga"),
+        ("aashagaa veyit", "aashaga wait"),
+        ("disaid", "decide"),
+        ("kantinyu", "continue"),
+        ("entar", "enter"),
+        ("chek", "check"),
+        ("trai", "try"),
+        ("Jaanu ni", "Jaanu ni"),
+        ("Sasirekha e", "Sasirekha ne"),
+        ("GVR", "GVR"), ("jiviaar", "GVR"), ("jeeveeaar", "GVR"),
+        ("boarding school lo", "boarding school lo"), ("bording skullo", "boarding school lo"), ("bording skul", "boarding school"),
+        ("Physical Training", "Physical Training"), ("phijikal training", "Physical Training"),
+        ("National Security Guard", "National Security Guard"), ("neshanal sekyuritee", "National Security"),
+        ("Karnataka", "Karnataka"), ("Mumbai", "Mumbai"), ("Dharavi", "Dharavi"),
+        ("officer", "officer"), ("aapheesar", "officer"), ("advaijar", "advisor"), ("mentar", "mentor"),
+        ("encounter", "encounter"), ("en kauntar", "encounter"), ("Inspector", "Inspector"), ("in spektar", "Inspector"),
+        ("bail", "bail"), ("beyil", "bail"), ("divorce", "divorce"), ("bungalow", "bungalow"),
         ("tollywud", "Tollywood"), ("indiyan aarmee", "Indian Army"),
         ("emmelye", "MLA"), ("myaach", "match"), ("phait", "fight"),
         ("drag ovar dos", "drug overdose"), ("blaak meyil", "blackmail"),
         ("aayil paip lain lu", "oil pipelines"), ("paip lain", "pipeline"), ("shaak", "shock"),
         ("cheshaadu", "chesadu"), ("vachchaadu", "vachadu"), ("adugutundi", "aduguthundi"),
+        ("chesukunnadu", "chesukuntadu"), ("chesukunnaadu", "chesukuntadu"),
+        ("chusthundaa", "chusthunda"), ("velthunnadu", "velthunnadu"),
         ("maphiyaa", "mafia"), ("byaank", "bank"), ("gyaang star", "gangster"), ("gyaang", "gang"),
         ("rikrut", "recruit"), ("shutaut", "shootout"), ("aapareshan", "operation"),
         ("daakyument", "document"), ("orijinal", "original"), ("kapeelanu", "copies ni"),
@@ -1101,7 +1234,7 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("velladinchaadu", "reveal chesadu"), ("angeekaristadu", "oppukuntadu"),
         ("nirnayinchukunnadu", "decide chesadu"), ("tiraskarinchabadindi", "reject aindi"),
     ):
-        res = re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
+        res = re.sub(rf"(?<!\w){re.escape(raw_t)}(?!\w)", clean_t, res, flags=re.IGNORECASE) if len(raw_t) <= 5 else re.sub(re.escape(raw_t), clean_t, res, flags=re.IGNORECASE)
     res = re.sub(r"\s+([,.!?])", r"\1", res)
     res = re.sub(r"\s+", " ", res).strip()
     if res and res[0].islower():
@@ -1221,7 +1354,22 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
         (r"\bin\s+the\s+presence\s+of\s+God\b", "inside the temple"),
         (r"\bprospective\s+bride\b", "arranged match"),
         (r"\bbadly\s+injured\b", "seriously wounded"),
-        (r"\bseeks?\s+revenge\s+(?:against|on)\b", "plots revenge against"),
+        (r"\bseeks?\s+revenge\s+(?:against|on)\b", "comes back to take revenge against"),
+        (r"\bcomes\s+back\s+hungry\s+for\s+revenge\s+(?:against|on)\b", "comes back to take revenge against"),
+        (r"\bbetween\s+Prasad\s+and\s+his\s+father-in-law,\s*GVR,\s*a\s+powerful\s+and\s+influential\s+businessman\b", "between Prasad and his powerful businessman father-in-law GVR"),
+        (r"\bhis\s+father-in-law,\s*([A-Z][A-Za-z]{2,15}),\s*a\s+([^.,;]{4,45})", r"his \2 father-in-law \1"),
+        (r"\bis\s+short-lived\s+due\s+to\s+(?:a|an)\s+severe\s+ideological\s+rift\b", "breaks down fast after a major ego clash"),
+        (r"\bthe\s+conflict\s+escalates\s+to\s+the\s+point\s+that\b", "the fight gets so ugly that"),
+        (r"\bare\s+forced\s+to\s+divorce\b", "end up getting a divorce"),
+        (r"\blongs\s+for\s+(?:an|a)\s+opportunity\s+to\s+reunite\s+with\b", "waits desperately for one chance to reunite with"),
+        (r"\bseizing\s+the\s+chance\s+to\s+reconnect\s+with\b", "grabbing that chance to get close to"),
+        (r"\badopts\s+a\s+new\s+identity\s+and\s+secures\s+a\s+position\b", "uses a fake identity and joins"),
+        (r"\bdespite\s+her\s+initial\s+shock,\s*", "even though she gets shocked at first, "),
+        (r"\bwith\s+the\s+dual\s+aim\s+of\b", "with two clear plans:"),
+        (r"\bcomplications\s+arise\s+when\b", "just then, big trouble starts when"),
+        (r"\bconcludes\s+that\s+the\s+real\s+target\s+was\b", "discovers the real twist that the actual target was"),
+        (r"\bsubsequently\s+attacks\b", "comes directly to attack"),
+        (r"\bultimately\s+earns\s+the\s+forgiveness\s+of\b", "finally wins back the trust and forgiveness of"),
     )
     for pat, rep in rewrites:
         s = re.sub(pat, rep, s, flags=re.IGNORECASE)
@@ -1243,8 +1391,31 @@ _CHAR_TRANSLIT_CACHE: Dict[Tuple[str, str], str] = {}
 
 
 def _build_name_restore_map(names: List[str], lang_norm: str) -> Dict[str, str]:
-    """Local-only mode keeps known names in their supplied spelling."""
-    return {}
+    """Maps native-script transliterations of story character/city names back to crisp English spelling."""
+    out: Dict[str, str] = {}
+    _COMMON_INDIC_COLLISIONS = {"vara", "garu", "mana", "katha", "part", "hero", "zero", "city", "maya", "rama", "gita", "nila", "kala", "pelli", "prema"}
+    for raw_n in names:
+        clean_n = re.sub(r"[^A-Za-z0-9\- ]", "", str(raw_n or "")).strip()
+        if len(clean_n) < 3 or clean_n.lower() in _COMMON_INDIC_COLLISIONS:
+            continue
+        ck = (lang_norm, clean_n.lower())
+        tr_n = _CHAR_TRANSLIT_CACHE.get(ck)
+        if tr_n is None:
+            try:
+                u = (
+                    "https://translate.googleapis.com/translate_a/single"
+                    f"?client=gtx&sl=en&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
+                    + urllib.parse.quote(clean_n)
+                )
+                with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=4) as resp:
+                    d = json.loads(resp.read().decode("utf-8"))
+                tr_n = "".join(seg[0] for seg in (d[0] or []) if seg and seg[0]).strip()
+            except Exception:
+                tr_n = ""
+            _CHAR_TRANSLIT_CACHE[ck] = tr_n
+        if tr_n and any(ord(c) > 255 for c in tr_n):
+            out[tr_n] = clean_n
+    return out
 
 
 def _translate_texts_batch(
@@ -1307,12 +1478,59 @@ def _translate_texts_batch(
         # Keep masculine verbs strictly when the main clause subject itself is clearly male
         enforce_masc = (src_starts_male or has_male_cue) and not has_fem_subj and not (subj_tok and subj_tok in female_set)
 
-        # Local-only policy: a configured local LLM is the only translator.
-        if lang_norm == "te" and llm_director is not None:
-            alt = _translate_or_clean_telugu_llm(llm_director, clean_src, movie_name)
-            if alt and any("\u0c00" <= c <= "\u0c7f" for c in alt):
-                alt = _naturalize_telugu_conversational(alt, lang_mix=mix_norm)
-                return i, _prepare_tts_pronunciation(alt, "te", lang_mix=mix_norm)
+        for _attempt in range(2):
+            try:
+                src_lang_param = "en" if (sum(1 for ch in clean_src if ord(ch) < 256) >= len(clean_src) * 0.85) else "auto"
+                url = (
+                    "https://translate.googleapis.com/translate_a/single"
+                    f"?client=gtx&sl={src_lang_param}&tl={urllib.parse.quote(lang_norm)}&dt=t&q="
+                    + urllib.parse.quote(clean_src)
+                )
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                out = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0]).strip()
+                # Retry if API echoed back pure ASCII English when an Indic script was requested
+                if out and lang_norm in ("te", "hi", "ta", "ml", "kn") and not any(ord(ch) > 255 for ch in out):
+                    time.sleep(0.35)
+                    continue
+                if out:
+                    if lang_norm == "te" and enforce_masc:
+                        for fem_v, masc_v in (
+                            ("చేస్తుంది", "చేస్తాడు"), ("చేసింది", "చేశాడు"),
+                            ("వస్తుంది", "వస్తాడు"), ("వచ్చింది", "వచ్చాడు"),
+                            ("వెళుతుంది", "వెళతాడు"), ("వెళ్తుంది", "వెళ్తాడు"), ("వెళ్ళింది", "వెళ్ళాడు"),
+                            ("ప్రారంభిస్తుంది", "ప్రారంభిస్తాడు"), ("ప్రారంభించింది", "ప్రారంభించాడు"),
+                            ("వెల్లడిస్తుంది", "వెల్లడిస్తాడు"), ("వెల్లడించింది", "వెల్లడించాడు"),
+                            ("బయటపెడుతుంది", "బయటపెడతాడు"), ("బయటపెట్టింది", "బయటపెట్టాడు"),
+                            ("నటిస్తుంది", "నటిస్తాడు"), ("నటించింది", "నటించాడు"),
+                            ("బెదిరిస్తుంది", "బెదిరిస్తాడు"), ("బెదిరించింది", "బెదిరించాడు"),
+                            ("తెలుసుకుంటుంది", "తెలుసుకుంటాడు"), ("తెలుసుకుంది", "తెలుసుకున్నాడు"),
+                            ("నియమిస్తుంది", "నియమిస్తాడు"), ("నియమించింది", "నియమించాడు"),
+                            ("అడుగుతుంది", "అడుగుతాడు"), ("అడిగింది", "అడిగాడు"),
+                            ("రక్షిస్తుంది", "రక్షిస్తాడు"), ("రక్షించింది", "రక్షించాడు"),
+                            ("ప్రయత్నిస్తుంది", "ప్రయత్నిస్తాడు"), ("ప్రయత్నించింది", "ప్రయత్నించాడు"),
+                            ("అంగీకరిస్తుంది", "అంగీకరిస్తాడు"), ("అంగీకరించింది", "అంగీకరించాడు"),
+                            ("నిర్ణయిస్తుంది", "నిర్ణయిస్తాడు"), ("నిర్ణయించింది", "నిర్ణయించాడు"),
+                        ):
+                            out = out.replace(fem_v, masc_v)
+                    if lang_norm == "te" and not re.search(r"\b(?:kill|killed|murder|murdered|dead|death|die|died|slay)\b", src_low):
+                        out = out.replace("చంపేశాడు", "గాయపరిచాడు").replace("చంపాడు", "గాయపరిచాడు")
+                    if name_restore:
+                        for nat_k, eng_v in name_restore.items():
+                            # Match whole native name (optionally followed by Telugu vowel/case suffix), never inside unrelated native words like 'వరకు'
+                            out = re.sub(
+                                rf"(?<![\u0900-\u0d7f]){re.escape(nat_k)}(?=(?:\u0c3e|\u0c28\u0c3f|\u0c28\u0c41|\u0c15\u0c3f|\u0c15\u0c41|\u0c24\u0c4b|\u0c32\u0c4b|\u0c2a\u0c48)?(?:[^A-Za-z\u0900-\u0d7f]|$))",
+                                eng_v,
+                                out,
+                            )
+                    if lang_norm in ("te", "hi", "ta", "ml", "kn"):
+                        out = _naturalize_indic_conversational(out, language=lang_norm, lang_mix=mix_norm)
+                    return i, _prepare_tts_pronunciation(out, lang_norm, lang_mix=mix_norm)
+            except Exception:
+                time.sleep(0.35)
+        # Never use Qwen2.5-1.5B for raw Telugu script generation (it hallucinates unreadable syllables);
+        # fall back cleanly to the grounded conversational English line if offline.
         return i, _prepare_tts_pronunciation(clean_src, lang_norm, lang_mix=mix_norm)
 
     out_list = list(cleaned_inputs)
@@ -1755,16 +1973,19 @@ def generate_recap_beat_plan_from_cues(
     else:
         intro_base = f"Today we dive into the story of {en_prefix}{movie_name}."
 
-    # Build a curiosity-gap cold-open hook from external story premise when available
+    # Build a curiosity-gap cold-open hook from external story premise (or opening beats) when available
     intro_hook_en = ""
-    if story_info and story_info.get("opening_premise") and has_ready_llm:
+    raw_premise = str((story_info or {}).get("opening_premise") or "").strip()
+    if not raw_premise and story_info and story_info.get("story_beats"):
+        raw_premise = " ".join(str(b) for b in (story_info.get("story_beats") or [])[:2]).strip()
+    if raw_premise and has_ready_llm:
         raw_hk = _llm_chat_generate(
             llm_director,
             (
-                f"Write ONE short dramatic YouTube recap hook teaser (10-15 words) for '{story_info.get('title_resolved') or movie_name}' "
-                "teasing the central conflict without spoiling details or listing full names. NO questions, NO quotes."
+                f"Write ONE gripping YouTube movie recap hook teaser (10-16 words) for '{story_info.get('title_resolved') or movie_name}' "
+                "teasing the central conflict and raising curiosity without spoiling the ending. NO questions, NO quotes."
             ),
-            str(story_info["opening_premise"])[:320],
+            raw_premise[:360],
             max_tokens=55,
         )
         if raw_hk:
@@ -1773,7 +1994,7 @@ def generate_recap_beat_plan_from_cues(
                 intro_hook_en = cand_hk
         if not intro_hook_en:
             premise_first = _clean_english_plot_line(
-                re.split(r"(?<=[.!?])\s+", str(story_info["opening_premise"]))[0]
+                re.split(r"(?<=[.!?])\s+", raw_premise)[0]
             )
             if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
                 intro_hook_en = premise_first
@@ -1781,7 +2002,12 @@ def generate_recap_beat_plan_from_cues(
     char_glossary = ", ".join(story_chars[:6])
     if intro_hook_en:
         hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
-        intro_raw = f"{hook_loc} — ఇదే {movie_name} story!" if language == "te" else f"{hook_loc} ({movie_name})"
+        if language == "te" and mix_norm == "natural_mix":
+            intro_raw = f"{hook_loc} — ఇదే {movie_name} అసలు కథ, రండి చూద్దాం!"
+        elif language == "te":
+            intro_raw = f"{hook_loc} — ఇదే {movie_name} కథ!"
+        else:
+            intro_raw = f"{hook_loc} ({movie_name})"
     else:
         intro_raw = intro_base
     intro_tts = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
@@ -2057,12 +2283,12 @@ def generate_recap_beat_plan_from_cues(
             prev_ctx = f"{prev_plot_ctx}ALREADY NARRATED (connect smoothly; NEVER repeat these facts or emotions):\n{prev_tail}\n" if prev_tail else prev_plot_ctx
             tone_norm = str(script_tone or "viral_hook").strip().lower()
             tone_guide = (
-                "Style (Viral Hook): Tell a gripping continuous story aloud — frame each turn around WHY the character acts and what curiosity/tension it sparks next."
+                "Style (Viral Hook): Narrate aloud like a top YouTube movie recap creator keeping viewers hooked — spotlight why each character makes their move, connect cause-and-effect smoothly, and build curiosity in everyday conversational wording (NO dry encyclopedia phrasing)."
                 if tone_norm == "viral_hook"
                 else (
-                    "Style (Fast Action Thriller): Crisp 10-14 word punchy active sentences connecting moves, betrayals, and fast turns seamlessly."
+                    "Style (Fast Action Thriller): Crisp 12-17 word punchy active sentences connecting moves, betrayals, and fast turns seamlessly."
                     if tone_norm == "fast_thriller"
-                    else "Style (Serious Storyteller): Crystal-clear 14-19 word connected narrative highlighting character motives and consequences."
+                    else "Style (Serious Storyteller): Natural, gripping conversational narrative highlighting character motives and consequences."
                 )
             )
             len_rule = "12-18 words" if tone_norm == "fast_thriller" else ("16-24 words" if tone_norm == "serious_story" else "14-23 words")
@@ -2264,10 +2490,11 @@ def generate_recap_beat_plan_from_cues(
         "India", "Andhra", "Telangana", "Wedding", "Amid", "Marriage", "During", "Against",
     }
     _acr_skip = {"USA", "UK", "CIA", "FBI", "CBI", "NIA", "NSG", "IAS", "IPS", "PT", "MLA", "MP", "CM", "PM"}
+    _title_skip = {t for t in re.findall(r"[A-Za-z]{2,}", movie_name or "") if len(t) <= 5}
     dynamic_names = list(story_chars)
     for ln in raw_en_lines:
         for cap_w in re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", ln):
-            if cap_w not in _common_caps and cap_w not in dynamic_names:
+            if cap_w not in _common_caps and cap_w not in _title_skip and cap_w not in dynamic_names:
                 dynamic_names.append(cap_w)
         for acr_w in re.findall(r"\b([A-Z]{2,5})\b", ln):
             if acr_w not in _acr_skip and acr_w not in dynamic_names:
@@ -2290,13 +2517,17 @@ def generate_recap_beat_plan_from_cues(
         raw = str(line or "").strip()
         if "\ufffd" in raw or "\x00" in raw:
             return "contains invalid text-decoding characters"
+        # Reject corrupted multi-syllable LLM decoding hallucinations (words >= 28 chars without hyphens/slashes)
+        for tok in re.findall(r"[^\s,.!?;:\"'()\-/]+", raw):
+            if len(tok) >= 28:
+                return "contains corrupted overlong decoded token"
         words = re.findall(r"[\w\u0c00-\u0c7f]+", raw.lower(), flags=re.UNICODE)
         if len(words) >= 6:
             for width in (1, 2, 3, 4):
                 if any(words[i:i + width] == words[i + width:i + width * 2] == words[i + width * 2:i + width * 3]
                        for i in range(max(0, len(words) - width * 3 + 1))):
                     return "contains a repeated decoding/generation fragment"
-        if language == "te" and not use_romanized and raw and not re.search(r"[\u0c00-\u0c7f]", raw):
+        if language == "te" and not use_romanized and raw and not re.search(r"[\u0c00-\u0c7f]", raw) and sum(c.isalpha() for c in raw) > 12:
             return "did not produce Telugu script"
         return ""
 
