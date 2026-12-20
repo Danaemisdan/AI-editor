@@ -763,6 +763,7 @@ def build_variation_configs(
             "svg_subtitle": str(mr_opts.get("svg_subtitle") or template.get("svg_subtitle") or ""),
             "svg_audio": bool(mr_opts.get("svg_audio", True)),
             "svg_research_web": bool(mr_opts.get("svg_research_web", True)),
+            "svg_mode": str(mr_opts.get("svg_mode") or "storyboard"),
         })
     return configs
 
@@ -1001,20 +1002,26 @@ async def run_batch_variation_job(
 
             elif vcfg.get("template_type") == "qwen_svg":
                 from video_editor.llm_director import LLMDirector
-                from video_editor.qwen_svg_engine import QwenSVGHarness, render_svg_to_mp4
+                from video_editor.qwen_svg_engine import QwenSVGHarness, render_svg_to_mp4, render_storyboard_to_mp4
 
                 dur = max(1.5, min(14400.0, float(vcfg.get("target_duration") or 5.0)))
                 ar = vcfg.get("aspect_ratio") or "9:16"
                 svg_code = (vcfg.get("svg_code") or "").strip()
+                svg_mode = str(vcfg.get("svg_mode") or "storyboard").strip().lower()
                 def _svg_prog(p: int, m: str) -> None:
                     job["progress_pct"] = max(job.get("progress_pct", 0), min(97, int(p)))
                     job["current_step"] = f"V{idx + 1}/{total}: {m}"
 
-                if "<svg" not in svg_code.lower():
-                    _svg_prog(22, "Researching visual references & synthesizing live SVG...")
+                out_name = f"qsvg_{job_id}_v{idx + 1}.mp4"
+                out_dir = os.path.abspath("output")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+
+                if svg_mode == "storyboard" and dur > 3.8 and bool(vcfg.get("svg_research_web", True)):
+                    _svg_prog(12, "Grounding scene in reality context & planning animated beats...")
                     harness = QwenSVGHarness(llm_director=LLMDirector())
-                    gen = await asyncio.to_thread(
-                        harness.generate_svg,
+                    sb = await asyncio.to_thread(
+                        harness.generate_video_storyboard,
                         vcfg.get("svg_prompt") or "Creative animated vector art",
                         vcfg.get("svg_style") or "realistic_vector",
                         ar,
@@ -1022,15 +1029,27 @@ async def run_batch_variation_job(
                         vcfg.get("svg_subtitle") or "",
                         dur,
                         bool(vcfg.get("svg_audio", True)),
-                        bool(vcfg.get("svg_research_web", True)),
+                        True,
+                        _svg_prog,
                     )
-                    svg_code = gen["svg"]
-
-                out_name = f"qsvg_{job_id}_v{idx + 1}.mp4"
-                out_dir = os.path.abspath("output")
-                os.makedirs(out_dir, exist_ok=True)
-                out_path = os.path.join(out_dir, out_name)
-                await asyncio.to_thread(render_svg_to_mp4, svg_code, out_path, dur, 24, ar, _svg_prog)
+                    await asyncio.to_thread(render_storyboard_to_mp4, sb["beats"], out_path, 24, ar, _svg_prog)
+                else:
+                    if "<svg" not in svg_code.lower():
+                        _svg_prog(22, "Researching visual references & synthesizing live SVG...")
+                        harness = QwenSVGHarness(llm_director=LLMDirector())
+                        gen = await asyncio.to_thread(
+                            harness.generate_svg,
+                            vcfg.get("svg_prompt") or "Creative animated vector art",
+                            vcfg.get("svg_style") or "realistic_vector",
+                            ar,
+                            vcfg.get("svg_title") or "",
+                            vcfg.get("svg_subtitle") or "",
+                            dur,
+                            bool(vcfg.get("svg_audio", True)),
+                            bool(vcfg.get("svg_research_web", True)),
+                        )
+                        svg_code = gen["svg"]
+                    await asyncio.to_thread(render_svg_to_mp4, svg_code, out_path, dur, 24, ar, _svg_prog)
                 saved_rec = export_and_register_saved_work(
                     out_path,
                     title=(vcfg.get("svg_title") or vcfg.get("svg_prompt") or "Qwen-SVG Motion Art")[:48],

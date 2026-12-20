@@ -1077,7 +1077,7 @@ def get_template_studio_html() -> str:
                 </div>
               </div>
 
-              <div class="grid-3">
+              <div class="grid-2" style="gap:10px;">
                 <div class="field">
                   <label for="qsvgTitle">Headline Text (Optional)</label>
                   <input id="qsvgTitle" class="input" type="text" placeholder="Leave blank for pure artwork..." />
@@ -1085,6 +1085,15 @@ def get_template_studio_html() -> str:
                 <div class="field">
                   <label for="qsvgSubtitle">Subtitle Note (Optional)</label>
                   <input id="qsvgSubtitle" class="input" type="text" placeholder="Optional caption line..." />
+                </div>
+              </div>
+              <div class="grid-2" style="gap:10px;">
+                <div class="field">
+                  <label for="qsvgAnimMode">Video Choreography Mode</label>
+                  <select id="qsvgAnimMode">
+                    <option value="storyboard" selected>Multi-Beat Storyboard (Reality-Grounded)</option>
+                    <option value="single">Single Scene Live Motion</option>
+                  </select>
                 </div>
                 <div class="field">
                   <label for="qsvgAudioEnable">CodeAudio (C-DCT Harmonics)</label>
@@ -3668,6 +3677,7 @@ def get_template_studio_html() -> str:
             svg_subtitle: (document.getElementById('qsvgSubtitle') || {}).value || '',
             svg_audio: ((document.getElementById('qsvgAudioEnable') || {}).value || '1') === '1',
             svg_research_web: ((document.getElementById('qsvgResearchWeb') || {}).value || '1') === '1',
+            svg_mode: ((document.getElementById('qsvgAnimMode') || {}).value || 'storyboard'),
             troll_prefs: isRecap ? null : collectTrollPrefs(),
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
@@ -4232,13 +4242,11 @@ def get_template_studio_html() -> str:
           if (b) b.disabled = false;
         });
         const srcs = data.research_sources || [];
+        const rigLbl = data.rig || 'breath_tilt';
+        const physLbl = data.physics || 'ambient_glow';
         if (srcBar) {
-          if (srcs.length) {
-            srcBar.style.display = 'block';
-            srcBar.textContent = 'Researched: ' + srcs.join(' • ');
-          } else {
-            srcBar.style.display = 'none';
-          }
+          srcBar.style.display = 'block';
+          srcBar.textContent = (srcs.length ? 'Researched: ' + srcs.join(' • ') + '  |  ' : '') + `Rig: ${rigLbl} · Physics: ${physLbl}`;
         }
         if (status) status.textContent = `Live drawing active (${Math.round(qsvgLastSvg.length / 1024)} KB SVG). Click "Render SVG Video (MP4)" for ${_getTargetDurationSeconds()}s export.`;
         refreshStep2Gate(false);

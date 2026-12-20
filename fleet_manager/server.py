@@ -2237,6 +2237,7 @@ class BatchGenerateRequest(BaseModel):
     svg_subtitle: Optional[str] = ""
     svg_audio: Optional[bool] = True
     svg_research_web: Optional[bool] = True
+    svg_mode: Optional[str] = "storyboard"
 
 
 class GenerateScriptRequest(BaseModel):
@@ -3415,6 +3416,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "svg_subtitle": req.svg_subtitle or (req.template_overrides or {}).get("svg_subtitle") or "",
                 "svg_audio": bool(req.svg_audio if req.svg_audio is not None else True),
                 "svg_research_web": bool(req.svg_research_web if req.svg_research_web is not None else (req.template_overrides or {}).get("svg_research_web", True)),
+                "svg_mode": str(req.svg_mode or (req.template_overrides or {}).get("svg_mode") or "storyboard"),
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3878,6 +3880,9 @@ async def api_qwen_svg_generate(req: QwenSVGRequest):
         "height": res["height"],
         "blueprint": res["blueprint"],
         "research_sources": res.get("research_sources") or [],
+        "reality_context": (res.get("blueprint") or {}).get("reality_context") or "",
+        "rig": (res.get("blueprint") or {}).get("rig") or "breath_tilt",
+        "physics": (res.get("blueprint") or {}).get("physics") or "ambient_glow",
         "moderation": res.get("moderation") or {},
     }
 
