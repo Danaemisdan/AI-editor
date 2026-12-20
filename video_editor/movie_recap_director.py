@@ -288,8 +288,16 @@ def find_movie_title_card_ocr(
     hw = HardwareOptimizer.get_hardware_profile()
     pct_base = 42 if quick_opening_only else 6
 
-    pure_bumper_tokens = {"censor", "certificate", "certification", "dolby", "dts", "cbbfc", "cbfc", "statutory", "smoking", "injurious"}
-    studio_credit_only = {"presents", "productions", "entertainment", "directedby", "producedby", "musicby", "starring", "screenplay", "cinematography"}
+    pure_bumper_tokens = {
+        "censor", "certificate", "certification", "dolby", "dts", "cbbfc", "cbfc", "statutory",
+        "smoking", "injurious", "tobacco", "cancer", "disclaimer", "copyright", "fictional",
+        "allrights", "presents", "banner",
+    }
+    studio_credit_only = {
+        "presents", "productions", "entertainment", "directedby", "producedby", "musicby",
+        "starring", "screenplay", "cinematography", "lyrics", "editor", "choreography",
+        "banners", "studios", "disclaimer", "smoking", "tobacco", "statutory",
+    }
 
     # Broad scan window covering cold open (1.5s+), delayed post-intro titles (up to 8m), and closing cards
     if duration_sec <= 120.0:
@@ -474,7 +482,8 @@ def find_movie_title_card_ocr(
         if best_hit is not None and best_score >= 1.9:
             break
 
-    # If English OCR missed (e.g. Telugu/Hindi/Tamil script or 3D graphical motion logo), verify top CRAFT/graphic plates via SmolVLM!
+    # If English OCR missed (e.g. Telugu/Hindi/Tamil script or 3D graphical motion logo), verify top CRAFT/graphic plates strictly via SmolVLM!
+    # Never blindly accept unverified disclaimers/credit plates offline as the movie's title screen.
     if best_hit is None and craft_cands:
         craft_cands.sort(key=lambda c: c["score"], reverse=True)
         top_cands = craft_cands[:4]
@@ -482,11 +491,6 @@ def find_movie_title_card_ocr(
         if vlm_yes:
             pick = top_cands[vlm_yes[0]]
             best_hit = {k: v for k, v in pick.items() if k != "pil"}
-        else:
-            # High-confidence centered graphic fallback (e.g. offline without SmolVLM cached yet)
-            top_g = top_cands[0]
-            if float(top_g["score"]) >= 1.85 and float(top_g["area_ratio"]) >= 0.03:
-                best_hit = {k: v for k, v in top_g.items() if k != "pil"}
 
     if best_hit is not None:
         peak = best_hit["peak"]
@@ -852,7 +856,103 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("జైలు పాలయ్యాడు", "జైలుకు వెళ్ళాడు"),
             ("ఆకలితో తిరిగి వస్తాడు", "మళ్ళీ ఎంట్రీ ఇస్తాడు"),
             ("జీవీఆర్", "GVR"),
+            ("జివిఆర్", "GVR"),
             ("జెవిఆర్", "GVR"),
+            # Additional everyday spoken Telugu (replacing Sanskritized/formal words)
+            ("వేగంగా విచ్ఛిన్నమైంది", "తొందరగా బ్రేక్ అయింది"),
+            ("విచ్ఛిన్నమైంది", "బ్రేక్ అయింది"),
+            ("కుప్పకూలింది", "బ్రేక్ అయింది"),
+            ("సైద్ధాంతిక వైరుధ్యం", "ఆలోచనల గొడవ"),
+            ("సైద్ధాంతిక", "ఆలోచనల"),
+            ("వైరుధ్యం", "గొడవ"),
+            ("తీవ్ర ఘర్షణ", "పెద్ద గొడవ"),
+            ("చెజిక్కించుకుంటాడు", "దక్కించుకుంటాడు"),
+            ("చేజిక్కించుకుంటాడు", "దక్కించుకుంటాడు"),
+            ("చెజిక్కించుకుంది", "దక్కించుకుంది"),
+            ("చేజిక్కించుకుంది", "దక్కించుకుంది"),
+            ("చేజిక్కించుకుని", "ఆ ఛాన్స్ వాడుకుని"),
+            ("సన్నిహితంగా ఉండే", "క్లోజ్ గా ఉండే"),
+            ("సన్నిహితంగా", "క్లోజ్ గా"),
+            ("నకిలీ గుర్తింపును", "ఫేక్ ఐడెంటిటీని"),
+            ("నకిలీ గుర్తింపు", "ఫేక్ ఐడెంటిటీ"),
+            ("నిజస్వరూపాన్ని", "అసలు నిజాన్ని"),
+            ("నిజస్వరూపం", "అసలు నిజం"),
+            ("కొనసాగిస్తున్నాడు", "కంటిన్యూ చేస్తున్నాడు"),
+            ("కొనసాగిస్తుంది", "కంటిన్యూ చేస్తుంది"),
+            ("కొనసాగించడానికి", "కంటిన్యూ చేయడానికి"),
+            ("కొనసాగించాడు", "కంటిన్యూ చేశాడు"),
+            ("సైన్యాన్ని విడిచిపెట్టినందుకు", "ఆర్మీని వదిలేసినందుకు"),
+            ("సైన్యాన్ని విడిచిపెడతాడు", "ఆర్మీని వదిలేస్తాడు"),
+            ("సైన్యాన్ని విడిచిపెట్టి", "ఆర్మీ వదిలేసి"),
+            ("భారతీయుడు సైన్యం", "ఇండియన్ ఆర్మీ"),
+            ("పొరుగు గ్రామంలో", "పక్క ఊర్లో"),
+            ("పొరుగు గ్రామానికి", "పక్క ఊరికి"),
+            ("పొరుగు గ్రామం", "పక్క ఊరు"),
+            ("వృత్తిని", "జాబ్ ని"),
+            ("కట్టుకథను", "అబద్ధం"),
+            ("ఏర్పాటు చేసిన మ్యాచ్ ని", "చూసిన పెళ్లి సంబంధాన్ని"),
+            ("ఆకతాయి పెద్దం", "పొగరుబోతు ఆకతాయి"),
+            ("కోపోద్రిక్తుడైన", "ఫుల్ కోపంతో ఉన్న"),
+            ("కోపోద్రిక్తుడై", "ఫుల్ కోపంతో"),
+            ("ప్రతీకారం తీర్చుకుంటాడు", "రివెంజ్ తీర్చుకుంటాడు"),
+            ("ప్రతీకారం తీర్చుకుంటుంది", "రివెంజ్ తీర్చుకుంటుంది"),
+            ("ప్రతీకారం తీర్చుకోవడానికి", "రివెంజ్ తీర్చుకోవడానికి"),
+            ("అనుచరులు", "మనుషులు"),
+            ("అనుచరుడు", "మనిషి"),
+            ("రుణ పత్రాలను", "లోన్ పేపర్లను"),
+            ("రుణ పత్రాలు", "లోన్ పేపర్లు"),
+            ("ధ్వంసం చేశారు", "కాల్చేశారు"),
+            ("ధ్వంసం చేశాడు", "నాశనం చేశాడు"),
+            ("ప్రశంసించారు", "మెచ్చుకున్నారు"),
+            ("ప్రశంసించాడు", "మెచ్చుకున్నాడు"),
+            ("తదుపరి", "నెక్స్ట్"),
+            ("చేత ఆమోదించబడ్డాడు", "సపోర్ట్ తో నిలబడ్డాడు"),
+            ("ఆమోదించబడ్డాడు", "సపోర్ట్ దక్కించుకున్నాడు"),
+            ("కుడిచేతి వాటం అయిన", "రైట్ హ్యాండ్ అయిన"),
+            ("కుడిచేతి వాటం", "రైట్ హ్యాండ్"),
+            ("మార్గదర్శిగా భావించి", "హెల్ప్ చేసేవాళ్ళు అనుకుని"),
+            ("మార్గదర్శిగా", "హెల్ప్ చేసేవాళ్ళులా"),
+            ("ఫలితంగా", "దాంతో"),
+            ("సూసైడ్ కు పాల్పడ్డారు", "సూసైడ్ చేసుకున్నారు"),
+            ("ఆత్మహత్యకు పాల్పడ్డారు", "సూసైడ్ చేసుకున్నారు"),
+            ("పాల్పడ్డారు", "చేశారు"),
+            ("తృటిలో చంపబడిన", "దాదాపు చనిపోయేంత పని అయిన"),
+            ("ఆ అవకాశాన్ని వాడుకుని", "ఆ ఛాన్స్ వాడుకుని"),
+            ("బంధం పెంచుకున్నప్పటికీ", "దగ్గరవుతున్న టైమ్ లో"),
+            ("బంధం పెంచుకుంటాడు", "దగ్గరవుతాడు"),
+            ("బంధం పెంచుకుంటుంది", "దగ్గరవుతుంది"),
+            ("మంచిగా మారడానికి తన ప్రయత్నాలను", "మళ్ళీ కలిసిపోవడానికి ట్రై"),
+            ("కేంద్ర ప్రభుత్వం", "Central Government"),
+            ("సలహాదారుగా", "advisor గా"),
+            ("ప్రధాన security అధికారిగా నియమించింది", "main security officer గా పెట్టింది"),
+            ("ప్రధాన సెక్యూరిటీ అధికారిగా నియమించింది", "main security officer గా పెట్టింది"),
+            ("బెదిరింపు తీవ్రతను గుర్తించిన", "మేటర్ సీరియస్ అవ్వడంతో"),
+            ("ఈ ముప్పును ఎదుర్కొనేందుకు", "మేటర్ సీరియస్ అవ్వడంతో"),
+            ("ఇబ్బందులకు గురిచేస్తాడు", "పెద్ద తలనొప్పి క్రియేట్ చేస్తాడు"),
+            ("కుటుంబ అపార్థాల మధ్య", "ఫ్యామిలీ గొడవల మధ్య"),
+            ("ప్రజల ఆగ్రహానికి గురైన", "జనాలు ఫుల్ కోపంతో ఉండడంతో"),
+            ("ప్రజల ఆగ్రహం కారణంగా", "జనాలు ఫుల్ కోపంతో ఉండడంతో"),
+            ("నిందితుడిని", "వాడిని"),
+            ("నిందితులను", "వాళ్ళని"),
+            ("దారుణంగా అత్యాచారం చేసి", "ఒక అమ్మాయిని పాడు చేసి"),
+            ("అత్యాచారం చేసి", "పాడు చేసి"),
+            ("ఖచ్చితమైన ప్రతీకారం తీర్చుకోవడానికి", "రివెంజ్ తీర్చుకోవడానికి"),
+            ("ప్రతీకారం తీర్చుకోవడానికి", "రివెంజ్ తీర్చుకోవడానికి"),
+            ("పోలీసులచే చంపబడ్డాడు", "పోలీసుల చేతిలో చనిపోయాడు"),
+            ("పోలీసులచే చంపబడతాడు", "పోలీసుల చేతిలో చనిపోతాడు"),
+            ("భార్యాపిల్లల నుండి విడిపోయిన", "భార్య, పిల్లలకు దూరమైన"),
+            ("తన కుటుంబం నుంచి విడిపోయిన", "ఫ్యామిలీకి దూరమైన"),
+            ("ఆరేళ్లపాటు", "ఆరేళ్ళుగా"),
+            ("చేర్పించారని", "చదువుతున్నారని"),
+            ("వారందరికీ", "వాళ్ళకి"),
+            ("స్పష్టమైన", "మెయిన్"),
+            ("ప్రముఖ", "పెద్ద"),
+            ("ఉద్దేశ్యంతో", "ప్లాన్ తో"),
+            ("ఒక ఒక", "ఒక"),
+            ("గతంలో", "ముందు"),
+            ("బయటపెట్టేశాడు", "బయటపెట్టాడు"),
+            ("నిర్ధారించి", "కన్ఫర్మ్ చేసి"),
+            ("నిర్ధారించాడు", "కన్ఫర్మ్ చేశాడు"),
         ]
         for old_w, new_w in smooth_pairs:
             s = s.replace(old_w, new_w)
@@ -929,6 +1029,40 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
                 ("నేరస్తులు", "gangsters"),
                 ("నేరాన్ని", "crime ని"),
                 ("నేరం", "crime"),
+                ("టైమ్ లో", "time లో"),
+                ("టైంలో", "time లో"),
+                ("బ్రేక్", "break"),
+                ("పోలీస్", "police"),
+                ("కేసుని", "case ని"),
+                ("కేసు", "case"),
+                ("రిజెక్ట్", "reject"),
+                ("ఇన్సల్ట్", "insult"),
+                ("షూటౌట్", "shootout"),
+                ("మేజర్", "Major"),
+                ("గ్యాంగ్ స్టర్", "gangster"),
+                ("సిటీ", "city"),
+                ("ఫేక్", "fake"),
+                ("బ్యాంక్", "bank"),
+                ("హీరోగా", "hero గా"),
+                ("సూసైడ్ కు", "suicide కి"),
+                ("సూసైడ్", "suicide"),
+                ("స్కూల్లో", "school లో"),
+                ("స్కూల్ లో", "school లో"),
+                ("స్కూల్", "school"),
+                ("ఫ్యామిలీకి", "family కి"),
+                ("ఫ్యామిలీ", "family"),
+                ("క్లోజ్ గా", "close గా"),
+                ("లోన్ పేపర్లను", "loan papers ని"),
+                ("లోన్ పేపర్లు", "loan papers"),
+                ("బ్యాంక్ ఆఫ్", "Bank of"),
+                ("కీర్తిస్తారు", "పొగుడుతారు"),
+                ("వధువును", "అమ్మాయిని"),
+                ("రైట్ హ్యాండ్", "right hand"),
+                ("సపోర్ట్", "support"),
+                ("నెక్స్ట్", "next"),
+                ("గైడ్", "guide"),
+                ("ఫుల్", "full"),
+                ("రివెంజ్", "revenge"),
                 ("వెల్లడించాడు", "reveal chesadu"),
                 ("వెల్లడించింది", "reveal chesindi"),
                 ("వెల్లడిస్తాడు", "reveal chestadu"),
@@ -1197,6 +1331,17 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("igo klaash", "ego clash"),
         ("boarding schul", "boarding school"),
         ("ade taim lo", "ade time lo"),
+        ("taim lo", "time lo"),
+        ("brek", "break"),
+        ("shutout", "shootout"),
+        ("phul", "full"),
+        ("schul", "school"),
+        ("kloj", "close"),
+        ("phyaamileeki", "family ki"),
+        ("phyaamilee", "family"),
+        ("aaph", "of"),
+        ("gaid", "guide"),
+        (",,", ","),
         ("twistni", "twist ni"),
         ("GVRni", "GVR ni"),
         ("GVRku", "GVR ku"),
@@ -1294,6 +1439,270 @@ def _prepare_tts_pronunciation(text: str, language: str = "te", lang_mix: str = 
         s = re.sub(r"[\u200c\u200d]", "", s)
         s = re.sub(r"\.\.\.", ", ", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def _ascii_word_to_telugu_phonetic(word: str) -> str:
+    """Converts any leftover ASCII English/Indian proper noun into pronounceable Telugu syllables."""
+    w = re.sub(r"[^A-Za-z]", "", str(word or ""))
+    if not w:
+        return word
+    wl = w.lower()
+    _vowel_init = {"a": "అ", "aa": "ఆ", "i": "ఇ", "ee": "ఈ", "u": "ఉ", "oo": "ఊ", "e": "ఎ", "ae": "ఏ", "ai": "ఐ", "o": "ఒ", "au": "ఔ", "ou": "ఔ"}
+    _cons = {
+        "bh": "భ", "ch": "చ", "dh": "ధ", "gh": "ఘ", "jh": "ఝ", "kh": "ఖ", "ng": "ంగ్",
+        "ph": "ఫ", "sh": "శ", "th": "థ", "zh": "జ", "wh": "వ", "qu": "క్వ",
+        "b": "బ", "c": "క", "d": "డ", "f": "ఫ", "g": "గ", "h": "హ", "j": "జ", "k": "క",
+        "l": "ల", "m": "మ", "n": "న", "p": "ప", "q": "క", "r": "ర", "s": "స", "t": "ట",
+        "v": "వ", "w": "వ", "x": "క్స్", "y": "య", "z": "జ",
+    }
+    _matra = {"aa": "ా", "a": "", "ee": "ీ", "ea": "ీ", "i": "ి", "y": "ి", "oo": "ూ", "u": "ు", "e": "ె", "ai": "ై", "ei": "ై", "o": "ో", "au": "ౌ", "ou": "ౌ"}
+    # Common trailing silent-e adjustment: make final 'e' silent if word >= 4 chars
+    if len(wl) >= 4 and wl.endswith("e") and not wl.endswith(("ee", "le", "he", "me")):
+        wl = wl[:-1]
+    out: List[str] = []
+    i = 0
+    n = len(wl)
+    while i < n:
+        # Vowel at current position
+        v_hit = next((v for v in ("aa", "ee", "oo", "ai", "au", "ou", "a", "i", "u", "e", "o") if wl.startswith(v, i)), None)
+        if v_hit:
+            out.append(_vowel_init.get(v_hit, "అ"))
+            i += len(v_hit)
+            continue
+        c_hit = next((c for c in ("bh", "ch", "dh", "gh", "jh", "kh", "ng", "ph", "sh", "th", "zh", "wh", "qu") if wl.startswith(c, i)), None)
+        if not c_hit:
+            c_hit = wl[i]
+        base_c = _cons.get(c_hit, "")
+        i += len(c_hit)
+        if not base_c:
+            continue
+        # Soft 'c' before e/i/y -> స, and 'th'/'dh' before r -> త
+        if c_hit == "c" and i < n and wl[i] in ("e", "i", "y"):
+            base_c = "స"
+        m_hit = next((m for m in ("aa", "ee", "ea", "oo", "ai", "ei", "au", "ou", "a", "i", "u", "e", "o", "y") if wl.startswith(m, i)), None)
+        if m_hit:
+            mat = _matra[m_hit]
+            out.append(base_c + mat)
+            i += len(m_hit)
+        else:
+            if base_c.endswith("్"):
+                out.append(base_c)
+            elif i < n:
+                out.append(base_c + "్")
+            else:
+                out.append(base_c + "్")
+    res_te = "".join(out).replace("్్", "్")
+    return res_te or word
+
+
+def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str]] = None) -> str:
+    """
+    Rewrites English acronyms, names, and ALL remaining ASCII English words into native Telugu
+    phonetic syllables STRICTLY for `tts_narration` so Hima / Mohan / Shruti pronounce every word
+    crisply without touching displayed `narration` captions/script.
+    """
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    # Separate ASCII words glued onto Telugu suffixes (e.g. 'schoolలో', 'mentorగా', 'Bhardwajని')
+    s = re.sub(r"([A-Za-z])([\u0c00-\u0c7f])", r"\1 \2", s)
+    s = re.sub(r"([\u0c00-\u0c7f])([A-Za-z])", r"\1 \2", s)
+    phonetic_pairs = (
+        ("Mana Shankara Vara Prasad Garu", "మన శంకర వర ప్రసాద్ గారు"),
+        ("National Security Guard", "నేషనల్ సెక్యూరిటీ గార్డ్"),
+        ("Physical Training", "ఫిజికల్ ట్రైనింగ్"),
+        ("boarding school", "బోర్డింగ్ స్కూల్"),
+        ("Police Inspector", "పోలీస్ ఇన్‌స్పెక్టర్"),
+        ("Central Government", "సెంట్రల్ గవర్నమెంట్"),
+        ("criminal activities", "క్రిమినల్ యాక్టివిటీస్"),
+        ("local people", "లోకల్ పీపుల్"),
+        ("local person", "లోకల్ పర్సన్"),
+        ("drug overdose", "డ్రగ్ ఓవర్ డోస్"),
+        ("oil pipelines", "ఆయిల్ పైప్ లైన్స్"),
+        ("ruthless person", "రూత్‌లెస్ పర్సన్"),
+        ("murder attempt", "మర్డర్ అటెంప్ట్"),
+        ("fake identity", "ఫేక్ ఐడెంటిటీ"),
+        ("team members", "టీమ్ మెంబర్స్"),
+        ("right hand", "రైట్ హ్యాండ్"),
+        ("ego clash", "ఈగో క్లాష్"),
+        ("security officer", "సెక్యూరిటీ ఆఫీసర్"),
+        ("GVR", "జీ వీ ఆర్"),
+        ("NSG", "ఎన్ ఎస్ జీ"),
+        ("IAS", "ఐ ఏ ఎస్"),
+        ("IPS", "ఐ పీ ఎస్"),
+        ("MLA", "ఎం ఎల్ ఏ"),
+        ("CM", "సీ ఎం"),
+        ("PM", "పీ ఎం"),
+        ("PT", "పీ టీ"),
+        ("IT", "ఐ టీ"),
+        ("2%", "టూ పర్సెంట్"),
+        ("Tollywood", "టాలీవుడ్"),
+        ("Indian Army", "ఇండియన్ ఆర్మీ"),
+        ("Karnataka", "కర్ణాటక"),
+        ("Mumbai", "ముంబై"),
+        ("Dharavi", "ధారావి"),
+        ("businessman", "బిజినెస్ మ్యాన్"),
+        ("commissioner", "కమీషనర్"),
+        ("candidate", "క్యాండిడేట్"),
+        ("documents", "డాక్యుమెంట్స్"),
+        ("document", "డాక్యుమెంట్"),
+        ("original", "ఒరిజినల్"),
+        ("political", "పొలిటికల్"),
+        ("encounter", "ఎన్‌కౌంటర్"),
+        ("assassins", "అసాసిన్స్"),
+        ("extortion", "ఎక్స్‌టార్షన్"),
+        ("bungalow", "బంగ్లా"),
+        ("shootout", "షూటౌట్"),
+        ("petition", "పిటిషన్"),
+        ("minister", "మినిస్టర్"),
+        ("boarding", "బోర్డింగ్"),
+        ("identity", "ఐడెంటిటీ"),
+        ("gangsters", "గ్యాంగ్‌స్టర్స్"),
+        ("gangster", "గ్యాంగ్‌స్టర్"),
+        ("continue", "కంటిన్యూ"),
+        ("powerful", "పవర్ ఫుల్"),
+        ("ruthless", "రూత్‌లెస్"),
+        ("evidence", "ఎవిడెన్స్"),
+        ("marriage", "మ్యారేజ్"),
+        ("hospital", "హాస్పిటల్"),
+        ("election", "ఎలక్షన్"),
+        ("daughter", "డాటర్"),
+        ("husband", "హస్బెండ్"),
+        ("parents", "పేరెంట్స్"),
+        ("records", "రికార్డ్స్"),
+        ("warning", "వార్నింగ్"),
+        ("request", "రిక్వెస్ట్"),
+        ("support", "సపోర్ట్"),
+        ("promise", "ప్రామిస్"),
+        ("protect", "ప్రొటెక్ట్"),
+        ("control", "కంట్రోల్"),
+        ("captain", "కెప్టెన్"),
+        ("advisor", "అడ్వైజర్"),
+        ("officer", "ఆఫీసర్"),
+        ("security", "సెక్యూరిటీ"),
+        ("mentor", "మెంటార్"),
+        ("divorce", "డివోర్స్"),
+        ("revenge", "రివెంజ్"),
+        ("problem", "ప్రాబ్లెమ్"),
+        ("family", "ఫ్యామిలీ"),
+        ("suicide", "సూసైడ్"),
+        ("station", "స్టేషన్"),
+        ("village", "విలేజ్"),
+        ("company", "కంపెనీ"),
+        ("members", "మెంబర్స్"),
+        ("mystery", "మిస్టరీ"),
+        ("climax", "క్లైమాక్స్"),
+        ("branch", "బ్రాంచ్"),
+        ("copies", "కాపీస్"),
+        ("copy", "కాపీ"),
+        ("guide", "గైడ్"),
+        ("loan", "లోన్"),
+        ("of", "ఆఫ్"),
+        ("arrest", "అరెస్ట్"),
+        ("attack", "అటాక్"),
+        ("escape", "ఎస్కేప్"),
+        ("insult", "ఇన్సల్ట్"),
+        ("reject", "రిజెక్ట్"),
+        ("murder", "మర్డర్"),
+        ("kidnap", "కిడ్నాప్"),
+        ("lawyer", "లాయర్"),
+        ("doctor", "డాక్టర్"),
+        ("police", "పోలీస్"),
+        ("person", "పర్సన్"),
+        ("people", "పీపుల్"),
+        ("school", "స్కూల్"),
+        ("secret", "సీక్రెట్"),
+        ("target", "టార్గెట్"),
+        ("decide", "డిసైడ్"),
+        ("member", "మెంబర్"),
+        ("leader", "లీడర్"),
+        ("father", "ఫాదర్"),
+        ("mother", "మదర్"),
+        ("friend", "ఫ్రెండ్"),
+        ("danger", "డేంజర్"),
+        ("office", "ఆఫీస్"),
+        ("fights", "ఫైట్స్"),
+        ("break", "బ్రేక్"),
+        ("bombs", "బాంబ్స్"),
+        ("bomb", "బాంబ్"),
+        ("mafia", "మాఫియా"),
+        ("mayor", "మేయర్"),
+        ("major", "మేజర్"),
+        ("court", "కోర్ట్"),
+        ("local", "లోకల్"),
+        ("rival", "రైవల్"),
+        ("proof", "ప్రూఫ్"),
+        ("power", "పవర్"),
+        ("party", "పార్టీ"),
+        ("media", "మీడియా"),
+        ("match", "మ్యాచ్"),
+        ("money", "మనీ"),
+        ("entry", "ఎంట్రీ"),
+        ("enter", "ఎంటర్"),
+        ("start", "స్టార్ట్"),
+        ("shock", "షాక్"),
+        ("twist", "ట్విస్ట్"),
+        ("check", "చెక్"),
+        ("movie", "మూవీ"),
+        ("story", "స్టోరీ"),
+        ("flashback", "ఫ్లాష్ బ్యాక్"),
+        ("subscribe", "సబ్ స్క్రైబ్"),
+        ("bell icon", "బెల్ ఐకాన్"),
+        ("witness", "విట్నెస్"),
+        ("villain", "విలన్"),
+        ("hero", "హీరో"),
+        ("army", "ఆర్మీ"),
+        ("bank", "బ్యాంక్"),
+        ("bail", "బెయిల్"),
+        ("case", "కేసు"),
+        ("city", "సిటీ"),
+        ("drug", "డ్రగ్"),
+        ("fake", "ఫేక్"),
+        ("gang", "గ్యాంగ్"),
+        ("girl", "గర్ల్"),
+        ("help", "హెల్ప్"),
+        ("jail", "జైల్"),
+        ("kill", "కిల్"),
+        ("life", "లైఫ్"),
+        ("main", "మెయిన్"),
+        ("plan", "ప్లాన్"),
+        ("rich", "రిచ్"),
+        ("save", "సేవ్"),
+        ("time", "టైమ్"),
+        ("trap", "ట్రాప్"),
+        ("wait", "వెయిట్"),
+        ("work", "వర్క్"),
+        ("wife", "వైఫ్"),
+        ("try", "ట్రై"),
+        ("ga", "గా"),
+        ("ni", "ని"),
+        ("nu", "ను"),
+        ("ki", "కి"),
+        ("ku", "కు"),
+        ("lo", "లో"),
+        ("to", "తో"),
+        ("click", "క్లిక్"),
+        ("Part 2", "పార్ట్ టూ"),
+        ("Part 1", "పార్ట్ వన్"),
+        ("Next", "నెక్స్ట్"),
+    )
+    _phonetic_keys = {k.lower() for k, _ in phonetic_pairs}
+    # Apply explicit English-to-Telugu loanwords/acronyms FIRST so dictionary nouns (e.g. Businessman) are never overwritten by literal translations
+    for eng_w, tel_w in sorted(phonetic_pairs, key=lambda kv: -len(kv[0])):
+        s = re.sub(rf"(?<![A-Za-z]){re.escape(eng_w)}(?![A-Za-z])", tel_w, s, flags=re.IGNORECASE)
+    if eng_to_native_map:
+        _lit_nouns = {"వ్యాపారవేత్త", "నాయకుడు", "రాజు", "నగరం", "బ్యాంకు", "నదీ", "బ్యాంక్"}
+        for eng_k, tel_v in sorted(eng_to_native_map.items(), key=lambda kv: -len(kv[0])):
+            if (
+                len(eng_k) >= 3
+                and eng_k.lower() not in _phonetic_keys
+                and tel_v not in _lit_nouns
+                and re.search(rf"(?<![A-Za-z]){re.escape(eng_k)}(?![A-Za-z])", s, re.IGNORECASE)
+            ):
+                s = re.sub(rf"(?<![A-Za-z]){re.escape(eng_k)}(?![A-Za-z])", tel_v, s, flags=re.IGNORECASE)
+    # Deterministically convert any leftover ASCII words/names so Hima SentencePiece sees ZERO raw ASCII letters
+    s = re.sub(r"(?<![A-Za-z])([A-Za-z]{2,})(?![A-Za-z])", lambda m: _ascii_word_to_telugu_phonetic(m.group(1)), s)
+    return _prepare_tts_pronunciation(s, "te", lang_mix="pure_native")
 
 
 def _clean_english_plot_line(text: str) -> str:
@@ -1512,6 +1921,10 @@ def _translate_texts_batch(
                             ("ప్రయత్నిస్తుంది", "ప్రయత్నిస్తాడు"), ("ప్రయత్నించింది", "ప్రయత్నించాడు"),
                             ("అంగీకరిస్తుంది", "అంగీకరిస్తాడు"), ("అంగీకరించింది", "అంగీకరించాడు"),
                             ("నిర్ణయిస్తుంది", "నిర్ణయిస్తాడు"), ("నిర్ణయించింది", "నిర్ణయించాడు"),
+                            ("నియంత్రిస్తుంది", "నియంత్రిస్తాడు"), ("నియంత్రించింది", "నియంత్రించాడు"),
+                            ("చూపుతుంది", "చూపుతాడు"), ("చూపింది", "చూపాడు"),
+                            ("చేరుతుంది", "చేరుతాడు"), ("పట్టుకుంటుంది", "పట్టుకుంటాడు"),
+                            ("వదులుతుంది", "వదులుతాడు"), ("మారుతుంది", "మారుతాడు"),
                         ):
                             out = out.replace(fem_v, masc_v)
                     if lang_norm == "te" and not re.search(r"\b(?:kill|killed|murder|murdered|dead|death|die|died|slay)\b", src_low):
@@ -1973,45 +2386,48 @@ def generate_recap_beat_plan_from_cues(
     else:
         intro_base = f"Today we dive into the story of {en_prefix}{movie_name}."
 
-    # Build a curiosity-gap cold-open hook from external story premise (or opening beats) when available
+    # Build a curiosity-gap cold-open hook strictly grounded to opening_premise (no Qwen inventions)
     intro_hook_en = ""
     raw_premise = str((story_info or {}).get("opening_premise") or "").strip()
     if not raw_premise and story_info and story_info.get("story_beats"):
         raw_premise = " ".join(str(b) for b in (story_info.get("story_beats") or [])[:2]).strip()
+    story_chars = list((story_info or {}).get("characters") or [])
     if raw_premise and has_ready_llm:
         raw_hk = _llm_chat_generate(
             llm_director,
             (
-                f"Write ONE gripping YouTube movie recap hook teaser (10-16 words) for '{story_info.get('title_resolved') or movie_name}' "
-                "teasing the central conflict and raising curiosity without spoiling the ending. NO questions, NO quotes."
+                f"Summarize ONLY the opening conflict of '{story_info.get('title_resolved') or movie_name}' in ONE simple spoken English sentence (10-15 words). "
+                "Stay 100% faithful to the input facts — NEVER invent words like empire, loyalty, or secret agent. NO questions."
             ),
-            raw_premise[:360],
-            max_tokens=55,
+            raw_premise[:340],
+            max_tokens=50,
         )
         if raw_hk:
             cand_hk = _clean_english_plot_line(re.split(r"(?<=[.!?])\s+", raw_hk)[0])
-            if len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?"):
+            prem_toks = {w for w in re.findall(r"[a-z]{3,}", raw_premise.lower()) if w not in ("the", "and", "his", "her", "with")}
+            hk_toks = {w for w in re.findall(r"[a-z]{3,}", cand_hk.lower()) if w not in ("the", "and", "his", "her", "with")}
+            bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
+            if not bad_inv and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
-            premise_first = _clean_english_plot_line(
-                re.split(r"(?<=[.!?])\s+", raw_premise)[0]
-            )
+            premise_first = _simplify_plot_for_narration(re.split(r"(?<=[.!?])\s+", raw_premise)[0], max_words=20)
             if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
                 intro_hook_en = premise_first
-    story_chars = list((story_info or {}).get("characters") or [])
     char_glossary = ", ".join(story_chars[:6])
+    name_restore_intro = _build_name_restore_map(story_chars + [movie_name], language[:2]) if language == "te" else {}
+    eng_to_te_intro = {v: k for k, v in name_restore_intro.items()}
     if intro_hook_en:
         hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
         if language == "te" and mix_norm == "natural_mix":
-            intro_raw = f"{hook_loc} — ఇదే {movie_name} అసలు కథ, రండి చూద్దాం!"
+            intro_raw = f"{hook_loc} — ఇదే {movie_name} కథ, స్టార్ట్ చేద్దాం!"
         elif language == "te":
             intro_raw = f"{hook_loc} — ఇదే {movie_name} కథ!"
         else:
             intro_raw = f"{hook_loc} ({movie_name})"
     else:
         intro_raw = intro_base
-    intro_tts = _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
-    intro_disp = _transliterate_indic_to_roman(intro_tts, language=language) if (use_romanized and language != "en") else intro_tts
+    intro_tts = _to_telugu_tts_phonetic(intro_raw, eng_to_te_intro) if language == "te" else _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
+    intro_disp = _transliterate_indic_to_roman(intro_raw, language=language) if (use_romanized and language != "en") else _prepare_tts_pronunciation(intro_raw, language=language, lang_mix=mix_norm)
     beats.append(RecapBeat(
         index=1,
         narration=intro_disp,
@@ -2297,7 +2713,7 @@ def generate_recap_beat_plan_from_cues(
                 "STRICT STORYTELLING RULES:\n"
                 f"1. Write ONE crisp, natural spoken sentence ({len_rule}) per [index] covering the full cause-and-effect turning point & character motive.\n"
                 "2. Connect smoothly from ALREADY NARRATED (why characters act), and NEVER repeat an emotion or reveal already stated.\n"
-                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, keeping every character name, job/designation, and relationship accurate (never invent roles or actions).\n"
+                "3. Stay 100% faithful ONLY to that [index]'s own Plot line, keeping every character name, job/designation, and relationship accurate (never invent roles or actions; if 'his/her daughter/son' refers to another character, name that parent explicitly).\n"
                 "4. Start directly with the sentence — NEVER write 'Sentence:', 'Hook:', 'Transition:', 'Past:', or timestamps.\n"
                 "Output strictly: [index] <your sentence>"
             )
@@ -2387,6 +2803,13 @@ def generate_recap_beat_plan_from_cues(
             return False
         if "parent" in sl_low and "parent" not in cl_low:
             return False
+        # Preserve primary subject gender when source clause starts with male hero ('he ...') vs female co-star
+        sl_head = sl_low.split(",")[0].strip()
+        cl_head = cl_low.split(",")[0].strip()
+        if re.search(r"\b(?:although\s+he|as\s+he|while\s+he|when\s+he|he)\b", sl_head):
+            for fn in female_names:
+                if re.match(rf"^(?:though|although|while|as|when|soon)?\s*{re.escape(fn.lower())}\b", cl_head):
+                    return False
         # Reject hallucinated roles/tropes not present in the source beat (e.g. 'secret agent', 'flying')
         for inv_role in ("secret agent", "flying", "spy", "undercover cop"):
             if inv_role in cl_low and inv_role not in sl_low:
@@ -2592,16 +3015,20 @@ def generate_recap_beat_plan_from_cues(
         ("kn", "natural_mix"): "Next ಏನಾಗುತ್ತೆ ಅಂತ ನೋಡೋಕೆ, Part 2 ಗಾಗಿ ಈಗಲೇ subscribe ಮಾಡಿ bell icon click ಮಾಡಿ.",
         ("kn", "pure_native"): "ಮುಂದೆ ಏನಾಗುತ್ತದೆ ಎಂದು ತಿಳಿಯಲು ಈಗಲೇ ಚಂದಾದಾರರಾಗಿ.",
     }
+    eng_to_te_script = {v: k for k, v in _build_name_restore_map(dynamic_names + [movie_name], "te").items()} if language == "te" else {}
     for pos, sp in enumerate(chapter_specs):
-        tts_txt = _prepare_tts_pronunciation(final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos], language=language, lang_mix=mix_norm)
-        disp_txt = _transliterate_indic_to_roman(tts_txt, language=language) if (use_romanized and language != "en") else tts_txt
+        raw_loc = final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos]
+        clean_loc = _prepare_tts_pronunciation(raw_loc, language=language, lang_mix=mix_norm)
+        tts_txt = _to_telugu_tts_phonetic(clean_loc, eng_to_te_script) if language == "te" else clean_loc
+        disp_txt = _transliterate_indic_to_roman(clean_loc, language=language) if (use_romanized and language != "en") else clean_loc
         is_last = (pos == len(chapter_specs) - 1)
-        cta_tts = cta_by_lang.get((language, mix_norm)) or cta_by_lang.get((language, "natural_mix")) or "Subscribe now with the bell icon to see what happens in Part 2!"
-        cta_disp = _transliterate_indic_to_roman(cta_tts, language=language) if (use_romanized and language != "en") else cta_tts
+        cta_base = cta_by_lang.get((language, mix_norm)) or cta_by_lang.get((language, "natural_mix")) or "Subscribe now with the bell icon to see what happens in Part 2!"
+        cta_tts_val = _to_telugu_tts_phonetic(cta_base, eng_to_te_script) if language == "te" else cta_base
+        cta_disp = _transliterate_indic_to_roman(cta_base, language=language) if (use_romanized and language != "en") else cta_base
         beats.append(RecapBeat(
             index=len(beats) + 1,
             narration=disp_txt,
-            tts_narration=(tts_txt if disp_txt != tts_txt else ""),
+            tts_narration=(tts_txt if tts_txt != disp_txt else ""),
             scene_start=sp["scene_s"],
             scene_end=sp["scene_e"],
             shot_mode=sp["auto_mode"],
@@ -2815,20 +3242,20 @@ def _trim_silence_and_measure(raw_mp3: str, clean_wav: str) -> float:
 
 VOICE_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "natural": [
-        {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-IN-PrabhatNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+0%", "pitch": "+0Hz"},
-        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+0%", "pitch": "+0Hz"},
+        {"id": "nat_srinivas", "label": "Srinivas (Real Human Male — Natural Spoken)", "voice_by_lang": {"te": "hima_te:Srinivas", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-IN-PrabhatNeural"}, "rate": "+13%", "pitch": "+0Hz"},
+        {"id": "nat_bhavana", "label": "Bhavana (Real Human Female — Warm Host)", "voice_by_lang": {"te": "hima_te:Bhavana", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+13%", "pitch": "+0Hz"},
+        {"id": "nat_karthik", "label": "Karthik (Real Human Male — Calm Storyteller)", "voice_by_lang": {"te": "hima_te:Karthik", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+12%", "pitch": "+0Hz"},
+        {"id": "nat_lakshmi", "label": "Lakshmi (Real Human Female — Clear Narration)", "voice_by_lang": {"te": "hima_te:Lakshmi", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AvaMultilingualNeural"}, "rate": "+13%", "pitch": "+0Hz"},
+        {"id": "nat_pranay", "label": "Pranay (Real Human Male — Deep Cinema)", "voice_by_lang": {"te": "hima_te:Pranay", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+12%", "pitch": "+0Hz"},
+        {"id": "nat_sravani", "label": "Sravani (Real Human Female — Expressive)", "voice_by_lang": {"te": "hima_te:Sravani", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaNeural"}, "rate": "+13%", "pitch": "+0Hz"},
     ],
     "ai_voiceover": [
-        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-BrianNeural"}, "rate": "+7%", "pitch": "+0Hz"},
-        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Shruti Studio)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AriaNeural"}, "rate": "+7%", "pitch": "+1Hz"},
-        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Google Native)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "ml": "gtts:ml", "kn": "gtts:kn", "en": "gtts:en"}, "rate": "+8%", "pitch": "+0Hz"},
-        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Mohan Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+5%", "pitch": "-3Hz"},
-        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Shruti Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+9%", "pitch": "+2Hz"},
-        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Mohan Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+10%", "pitch": "-1Hz"},
+        {"id": "ai_recap_male", "label": "CineCut AI Recap Male (Mohan Studio)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-BrianNeural"}, "rate": "+13%", "pitch": "+0Hz"},
+        {"id": "ai_recap_female", "label": "CineCut AI Story Female (Shruti Studio)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-US-AriaNeural"}, "rate": "+13%", "pitch": "+1Hz"},
+        {"id": "ai_google_brisk", "label": "CineCut AI Brisk (Google Native)", "voice_by_lang": {"te": "gtts:te", "hi": "gtts:hi", "ta": "gtts:ta", "ml": "gtts:ml", "kn": "gtts:kn", "en": "gtts:en"}, "rate": "+14%", "pitch": "+0Hz"},
+        {"id": "ai_thriller_male", "label": "CineCut AI Thriller (Deep Mohan Tone)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-US-AndrewMultilingualNeural"}, "rate": "+11%", "pitch": "-3Hz"},
+        {"id": "ai_bright_female", "label": "CineCut AI Spark (Upbeat Shruti Female)", "voice_by_lang": {"te": "te-IN-ShrutiNeural", "hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "ml": "ml-IN-SobhanaNeural", "kn": "kn-IN-SapnaNeural", "en": "en-IN-NeerjaExpressiveNeural"}, "rate": "+14%", "pitch": "+2Hz"},
+        {"id": "ai_express_male", "label": "CineCut AI Express (Fast Mohan Recap)", "voice_by_lang": {"te": "te-IN-MohanNeural", "hi": "hi-IN-MadhurNeural", "ta": "ta-IN-ValluvarNeural", "ml": "ml-IN-MidhunNeural", "kn": "kn-IN-GaganNeural", "en": "en-AU-WilliamMultilingualNeural"}, "rate": "+15%", "pitch": "-1Hz"},
     ],
 }
 
@@ -3138,7 +3565,7 @@ def synthesize_beats_voiceover(
 
     timeline_cursor = 0.0
     for beat in beats:
-        gap = 0.14
+        gap = 0.04
         slot_dur = beat.audio_dur + gap
         beat.words = _build_word_timings(beat.narration, beat.audio_dur, start_offset=timeline_cursor)
         timeline_cursor += slot_dur
@@ -3448,7 +3875,7 @@ def _prepare_recap_clip_plan(
     use_yolo: bool = True,
 ) -> Dict[str, Any]:
     """Computes bright non-ad window + YuNet/YOLO framing plan before parallel FFmpeg rendering."""
-    main_dur = beat.audio_dur + 0.14
+    main_dur = beat.audio_dur + 0.04
     cta_dur = (beat.cta_audio_dur + 0.45) if (beat.is_cliffhanger and beat.cta_audio_dur > 0) else 0.0
     total_dur = main_dur + cta_dur
 
@@ -3648,7 +4075,24 @@ def _render_single_recap_clip(
             [clip_out_path],
         )
     else:
-        fc_std = f"{base_vf};[composed]format=yuv420p[vout]"
+        # Dynamic multi-cut pacing inside long (>=4.2s) beats so viewers get snappy ~2.4s-3.0s cuts instead of staring at one static shot
+        if clip_dur >= 4.2:
+            cut_t1 = round(clip_dur * 0.48, 3)
+            punch_expr = (
+                f"if(lt(t,{cut_t1}),({crop_expr}),"
+                f"max(0,min({src_w - int(crop_w * 0.90)},({crop_expr})+{int(crop_w * 0.05)})))"
+            )
+            w_expr = f"if(lt(t,{cut_t1}),{crop_w},{max(64, int(crop_w * 0.90) // 2 * 2)})"
+            fc_std = (
+                f"[0:v]fps={fps},setpts=PTS-STARTPTS,split=2[bg][fg];"
+                f"[bg]scale=270:480:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+                f"crop=270:480,boxblur=6:2,scale={target_w}:{target_h}:flags=bilinear,eq=brightness={bg_bright}:saturation=0.88[bgf];"
+                f"[fg]crop=w='{w_expr}':h={src_h}:x='{punch_expr}':y=0,"
+                f"scale={target_w}:{fg_h}:flags=bilinear,{fg_grade}[fgf];"
+                f"[bgf][fgf]overlay=0:{fg_y}:shortest=1,format=yuv420p[vout]"
+            )
+        else:
+            fc_std = f"{base_vf};[composed]format=yuv420p[vout]"
         _run_enc(
             ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{clip_t0:.3f}", "-t", f"{raw_grab_dur + 0.5:.3f}", "-i", video_path, "-filter_complex", fc_std, "-map", "[vout]", "-an", "-t", f"{clip_dur:.3f}"],
             [clip_out_path],
@@ -3958,7 +4402,7 @@ def render_movie_recap_video(
         with open(concat_audio_txt, "w") as af:
             for i, b in enumerate(beats):
                 pad_wav = os.path.join(temp_dir, f"vo_slot_{i:02d}.wav")
-                slot_dur = b.audio_dur + 0.14
+                slot_dur = b.audio_dur + 0.04
                 run_ffmpeg(
                     [
                         "ffmpeg", "-y", "-i", b.audio_path,

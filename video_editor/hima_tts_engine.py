@@ -85,33 +85,33 @@ def synthesize_hima_telugu(
     text: str,
     out_audio_path: str,
     voice_name: str = "Srinivas",
-    rate: str = "+9%",
+    rate: str = "+13%",
 ) -> bool:
     """
     Synthesizes realistic human-sounding 24 kHz speech supporting mixed Telugu + English words.
-    Defaults to `+9%` brisk conversational recap speed so Telugu never sounds sluggish.
+    Defaults to `+13%` brisk conversational recap speed with tight inter-clause pauses.
     """
     from video_editor.runtime_paths import run_ffmpeg
 
     clean_txt = re.sub(r"\s+", " ", str(text or "")).strip()
     if not clean_txt:
         return False
-    # Clean stray ZWNJ so Hima tokenizer maps both Telugu script and English words naturally
+    # Clean stray ZWNJ so Hima tokenizer maps Telugu syllables smoothly
     clean_txt = re.sub(r"\u0c4d[\u200c\u200d]", "\u0c4d ", clean_txt)
     clean_txt = re.sub(r"[\u200c\u200d]", "", clean_txt)
     eff_voice = voice_name if voice_name in HIMA_VOICES else "Srinivas"
 
     with _HIMA_LOCK:
         tts = _get_hima_tts()
-        audio = tts.say(clean_txt, voice=eff_voice, seed=11)
+        audio = tts.say(clean_txt, voice=eff_voice, seed=11, pause=0.05)
         raw_wav = out_audio_path + ".hima24k.wav"
         os.makedirs(os.path.dirname(os.path.abspath(out_audio_path)), exist_ok=True)
         tts.save(audio, raw_wav)
 
-    m_r = re.match(r"([+-]?\d+)%", str(rate or "+9%"))
-    pct = int(m_r.group(1)) if m_r else 9
-    # Default `+9%` maps to natural conversational YouTube narration pace
-    tempo = max(0.95, min(1.18, 1.0 + (pct / 100.0)))
+    m_r = re.match(r"([+-]?\d+)%", str(rate or "+13%"))
+    pct = int(m_r.group(1)) if m_r else 13
+    # Crisp YouTube storytelling tempo (default 1.13x) without sounding rushed
+    tempo = max(0.95, min(1.20, 1.0 + (pct / 100.0)))
     # Studio-clean anti-echo chain: remove sub-85Hz rumble & >7.8kHz ONNX hiss, gentle spectral
     # denoise + noise-gate (prevents inter-syllable vocoder ringing), NO dynaudnorm pumping!
     af_parts = [
