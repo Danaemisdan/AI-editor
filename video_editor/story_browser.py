@@ -68,17 +68,54 @@ _STORY_CACHE: Dict[str, Dict[str, Any]] = {}
 _BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 _WIKI_UA = "CineCutStudio/1.0 (https://cinecut.app; support@cinecut.app)"
 
+_RELEASE_TAG_RE = re.compile(
+    r"(?:^|[\s._\-\[\(]+)(?:19\d\d|20\d\d|2160p|1080p|720p|480p|360p|4k|uhd|hdr\d*|hdrip|webrip|web[\-\s]?dl|bluray|blu[\-\s]?ray|brrip|dvdrip|camrip|predvd|hq|hd|x264|x265|hevc|h\.?264|h\.?265|10bit|aac|ac3|dd\+?\d*|ddp\d*|atmos|\d+kbps|\d+(?:\.\d+)?gb|\d+mb|esub|esubs|msub|subbed|dubbed|dual[\-\s]?audio|multi[\-\s]?audio|proper|uncut|unrated|extended|remastered|full[\-\s]?movie|telugu|tamil|hindi|malayalam|kannada|english)(?=$|[\s._\-\]\)]+)",
+    re.IGNORECASE,
+)
+
+
+def clean_movie_title(raw_title: str) -> Tuple[str, str]:
+    """
+    Strips release/filename metadata (e.g. 'John_Doe_2026_720p_Telugu_HQ_HDRip_-_x265...')
+    into `(clean_title, extracted_year)` for accurate web story lookup and crisp narration.
+    """
+    raw = str(raw_title or "").strip()
+    if not raw:
+        return "", ""
+    raw = re.sub(r"\.(?:mp4|mkv|mov|webm|avi|m4v)$", "", raw, flags=re.IGNORECASE)
+    # Strip internal cache prefixes like url_rev_1234abcd_
+    raw = re.sub(r"^url_[a-z]{3}_[0-9a-f]{6,16}_", "", raw, flags=re.IGNORECASE)
+    raw_sp = re.sub(r"[_\.]+", " ", raw)
+    raw_sp = re.sub(r"[\[\(\{][^\]\)\}]{2,40}[\]\)\}]", lambda m: (" " + m.group(0) + " ") if re.search(r"\b(?:19|20)\d\d\b", m.group(0)) else " ", raw_sp)
+    m_yr = re.search(r"\b((?:19|20)\d{2})\b", raw_sp)
+    extracted_year = m_yr.group(1) if m_yr else ""
+    m_cut = _RELEASE_TAG_RE.search(raw_sp)
+    core = raw_sp[:m_cut.start()] if (m_cut and m_cut.start() >= 2) else raw_sp
+    core = re.sub(r"[\-\|/:]+$", "", core).strip()
+    core = re.sub(r"\s+", " ", core).strip()
+    return (core or raw_sp.strip() or raw), extracted_year
+
+
 _BOILERPLATE_PATTERNS = (
-    "box office", "grossed", "collected", "starring", "directed by", "produced by",
-    "music was composed", "composed the music", "soundtrack album", "soundtrack", "audio launch",
-    "cinematography", "cinematographer", "edited by", "editing by", "special appearance",
-    "song sequence", "shot in", "filming ended", "working days", "principal photography",
-    "released theatrically", "released during", "worldwide on", "rotten tomatoes", "metacritic",
-    "critical acclaim", "mixed reviews", "positive reviews", "negative reviews",
-    "cookie policy", "privacy policy", "subscribe to", "sign up for",
-    "read more", "click here", "advertisement", "all rights reserved",
-    "cast includes", "ensemble cast", "remake of", "remade in", "dubbed in",
-    "budget of", "highest-grossing", "film festival", "nominated for",
+    "box office", "grossed", "collected", "starring", "stars ", "playing supporting roles",
+    "supporting role", "directed by", "produced by", "written by", "tentative title",
+    "officially announced", "official title was announced", "released in theatres",
+    "released on ", "theatrical release", "principal photography", "filming began",
+    "filming ended", "shot in", "working days", "marks the ", "tamil debut",
+    "telugu debut", "hindi debut", "directorial debut", "cast as", "was cast",
+    "portrays a ", "described the character", "comfort zone", "experiment outside",
+    "feel-good", "sync sound", "learned the language", "covid-19 lockdown",
+    "music was composed", "composed the music", "soundtrack album", "soundtrack",
+    "audio launch", "cinematography", "cinematographer", "edited by", "editing by",
+    "special appearance", "song sequence", "released theatrically", "released during",
+    "worldwide on", "rotten tomatoes", "metacritic", "critical acclaim", "mixed reviews",
+    "positive reviews", "negative reviews", "cookie policy", "privacy policy",
+    "subscribe to", "sign up for", "read more", "click here", "advertisement",
+    "all rights reserved", "cast includes", "ensemble cast", "cast and crew",
+    "find out how and where to watch", "watch ", "on netflix", "on prime video",
+    "on disney+", "remake of", "remade in", "dubbed in", "budget of",
+    "highest-grossing", "film festival", "nominated for", "arka media works",
+    "bilingual ", "initially titled ", "main actor",
 )
 
 
@@ -126,13 +163,15 @@ def _http_get_text(url: str, timeout: float = 4.5, headers: Optional[Dict[str, s
 def _clean_story_sentences(paragraphs: List[str], max_sentences: int = 55) -> List[str]:
     out: List[str] = []
     seen: set[str] = set()
-    _abbr_re = re.compile(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr|St|No)\.\s+", re.IGNORECASE)
+    _abbr_re = re.compile(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr|St|No|SI|DSP|ASP|CI|ACP|DCP|[A-Z])\.\s+", re.IGNORECASE)
     for raw_p in paragraphs:
         p = re.sub(r"\[[^\]]{1,16}\]", "", str(raw_p or ""))
         p = re.sub(r"\s+", " ", p).strip()
         if not p or len(p) < 28:
             continue
-        p_safe = _abbr_re.sub(r"\1<DOT> ", p)
+        # Protect single-letter initials case-sensitively ("A. Rao") & standard honorifics
+        p_safe = re.sub(r"\b([A-Z])\.\s+", r"\1<DOT> ", p)
+        p_safe = re.sub(r"\b(Mr|Mrs|Ms|Dr|Sr|Jr|St|No)\.\s+", r"\1<DOT> ", p_safe, flags=re.IGNORECASE)
         raw_sents = re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", p_safe)
         expanded: List[str] = []
         for s in raw_sents:
@@ -213,9 +252,35 @@ def _extract_story_characters(sentences: List[str], movie_name: str = "") -> Lis
     return ranked[:14]
 
 
+def _extract_wiki_cast(raw_ext: str) -> List[str]:
+    """Extracts clean `Actor as Role` / Cast list strictly from Wikipedia Cast section or Lead without polluting Plot."""
+    cast_out: List[str] = []
+    m_cast = re.search(r"==+\s*Cast\s*==+\s*(.*?)(?:\n==[^=]|\Z)", raw_ext or "", re.DOTALL | re.IGNORECASE)
+    if m_cast:
+        for ln in m_cast.group(1).splitlines():
+            clean_ln = re.sub(r"^[\*\-\•\s]+", "", ln).strip()
+            clean_ln = re.sub(r"\s*\[[^\]]+\]", "", clean_ln).strip()
+            if 4 <= len(clean_ln) <= 95 and "=" not in clean_ln and not clean_ln.lower().startswith(("the following", "in addition")):
+                cast_out.append(clean_ln)
+                if len(cast_out) >= 12:
+                    break
+    if not cast_out and raw_ext:
+        lead = raw_ext.split("\n==")[0]
+        m_st = re.search(r"\bstars\s+([^.]{10,220})\.", lead, re.IGNORECASE)
+        if m_st:
+            for item in re.split(r",\s*(?:and\s+)?|\band\b|\bwhile\b", m_st.group(1)):
+                it = re.sub(r"\bplaying supporting roles?\b|\bplay supporting roles?\b|\bin supporting roles?\b", "", item, flags=re.IGNORECASE).strip(" ,.")
+                if 3 <= len(it) <= 45:
+                    cast_out.append(it)
+                    if len(cast_out) >= 12:
+                        break
+    return cast_out
+
+
 def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
-    """Fetches Plot/Synopsis/Episodes section ONLY from English Wikipedia (with typo resolution)."""
-    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    """Fetches Plot/Synopsis/Episodes section ONLY from English Wikipedia (with cast metadata extracted separately)."""
+    clean_name, yr_hint = clean_movie_title(movie_name)
+    release_year = (str(release_year or "").strip() or yr_hint)
     if not clean_name:
         return {}
     candidate_titles: List[str] = []
@@ -291,8 +356,10 @@ def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) ->
                 raw_ext = str(p.get("extract") or "").strip()
                 if len(raw_ext) < 160:
                     continue
+                # Match ONLY Plot/Premise/Synopsis/Story/Episodes and STOP strictly at the next top-level `== Heading ==`
+                # so Production / Development / Casting / Release / Reception never bleed into narration!
                 m_plot = re.search(
-                    r"==+\s*(?:Plot|Premise|Synopsis|Storyline|Story|Episodes|Season\s+\d+)\s*==+\s*(.*?)(?:\n==\s*(?:Cast|Production|Release|Reception|Music|Soundtrack|References|External)|\Z)",
+                    r"==+\s*(?:Plot|Premise|Synopsis|Storyline|Story|Episodes|Season\s+\d+)\s*==+\s*(.*?)(?:\n==[^=]|\Z)",
                     raw_ext,
                     re.DOTALL | re.IGNORECASE,
                 )
@@ -303,11 +370,13 @@ def _fetch_wikipedia_story(movie_name: str, release_year: str, industry: str) ->
                 if len(sents) >= 3:
                     is_tv = "series" in title.lower() or "episodes" in m_plot.group(0).lower()
                     poster_u = str((p.get("thumbnail") or {}).get("source") or (p.get("original") or {}).get("source") or "").strip()
+                    cast_list = _extract_wiki_cast(raw_ext)
                     return {
                         "source": "Wikipedia",
                         "title_resolved": re.sub(r"\s*\([^)]*\)\s*", "", title).strip(),
                         "media_type": "tv_show" if is_tv else "movie",
                         "poster_url": poster_u,
+                        "cast": cast_list,
                         "story_beats": sents,
                     }
         except Exception:
@@ -416,8 +485,9 @@ def _fetch_imdb_story(movie_name: str, release_year: str) -> Dict[str, Any]:
 
 
 def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) -> Dict[str, Any]:
-    """Browses movie/TV plot & recap resource websites via DuckDuckGo (`ddgs`) + article parser."""
-    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    """Browses movie/TV plot & recap resource websites via DuckDuckGo (`ddgs`) + clean HTML Plot extractor."""
+    clean_name, yr_hint = clean_movie_title(movie_name)
+    release_year = (str(release_year or "").strip() or yr_hint)
     if not clean_name:
         return {}
     try:
@@ -452,8 +522,12 @@ def _fetch_web_recap_story(movie_name: str, release_year: str, industry: str) ->
 
         collected_paras: List[str] = []
         sources_hit: List[str] = []
-        for u in urls[:2]:
+        for u in urls[:3]:
             try:
+                # Never scrape raw HTML <p> tags of Wikipedia articles (that mixes Lead/Production/Casting/Release);
+                # _fetch_wikipedia_story already extracts ONLY the clean Plot section via Wikipedia API!
+                if "wikipedia.org" in u.lower():
+                    continue
                 html_txt = _http_get_text(u, timeout=3.5)
                 parser = _ParagraphHTMLParser()
                 parser.feed(html_txt)
@@ -521,7 +595,8 @@ def browse_story_knowledge(
     Concurrently queries Wikipedia, IMDb, TVMaze, curated recap sites (`ddgs`), and iTunes
     to build a verified chronological story outline + character names for any movie or TV show.
     """
-    clean_name = re.sub(r"\s+", " ", (movie_name or "").strip())
+    clean_name, yr_hint = clean_movie_title(movie_name)
+    release_year = (str(release_year or "").strip() or yr_hint)
     if not clean_name or clean_name.lower() in ("movie", "test", "video", "clip", "sample"):
         return {
             "found": False,
@@ -529,6 +604,8 @@ def browse_story_knowledge(
             "media_type": "movie",
             "sources_used": [],
             "characters": [],
+            "cast": [],
+            "cast_summary": "",
             "story_beats": [],
             "opening_premise": "",
             "full_story_arc": "",
@@ -585,9 +662,9 @@ def browse_story_knowledge(
 
     merged_beats: List[str] = list(primary.get("story_beats") or [])
     seen_sigs = {re.sub(r"[^a-z0-9]+", "", s.lower())[:40] for s in merged_beats}
-    # Preserve pure chronological order when primary source (e.g. Wikipedia Plot) already
-    # provides a complete timeline; appending IMDb/web blurbs at the end breaks sequence!
-    if len(merged_beats) < 10:
+    # Preserve pure chronological order whenever primary source (e.g. Wikipedia Plot / TVMaze)
+    # already provides a solid plot timeline (>= 6 beats); only backfill very short synopses!
+    if len(merged_beats) < 6:
         for extra in results[1:]:
             if len(merged_beats) >= 55:
                 break
@@ -603,6 +680,12 @@ def browse_story_knowledge(
         if src and src not in sources_used:
             sources_used.append(src)
 
+    cast_list: List[str] = []
+    for r in results:
+        for c_item in (r.get("cast") or []):
+            if c_item and c_item not in cast_list:
+                cast_list.append(str(c_item))
+    cast_summary = "; ".join(cast_list[:10])
     chars = _extract_story_characters(merged_beats, clean_name)
     opening_premise = " ".join(merged_beats[:2])[:320]
     full_arc = " ".join(merged_beats[:28])[:3600]
@@ -618,6 +701,8 @@ def browse_story_knowledge(
         "media_type": str(primary.get("media_type") or "movie"),
         "sources_used": sources_used,
         "characters": chars,
+        "cast": cast_list[:12],
+        "cast_summary": cast_summary,
         "story_beats": merged_beats,
         "opening_premise": opening_premise,
         "full_story_arc": full_arc,

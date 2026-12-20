@@ -667,7 +667,7 @@ def _fetch_public_plot_sentences(movie_name: str, release_year: str = "", indust
                     continue
                 body = m_plot.group(1)
                 body = re.sub(r"\s+", " ", re.sub(r"==+[^=]+==+", " ", body)).strip()
-                raw_sents = re.split(r"(?<!\b[A-Z])(?<=[.!?])\s+", body)
+                raw_sents = re.split(r"(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<=[.!?])\s+", body)
                 sents: List[str] = []
                 for rs in raw_sents:
                     rs_c = re.sub(r"\s+", " ", rs).strip()
@@ -917,6 +917,20 @@ def _naturalize_indic_conversational(s: str, language: str = "te", lang_mix: str
             ("ఆత్మహత్యకు పాల్పడ్డారు", "సూసైడ్ చేసుకున్నారు"),
             ("పాల్పడ్డారు", "చేశారు"),
             ("తృటిలో చంపబడిన", "దాదాపు చనిపోయేంత పని అయిన"),
+            ("చుక్కలను కనెక్ట్", "క్లూస్ ని కనెక్ట్"),
+            ("చుక్కలను కలిపి", "క్లూస్ ని కలిపి"),
+            ("మృతదేహాన్ని", "డెడ్ బాడీని"),
+            ("మృతదేహం", "డెడ్ బాడీ"),
+            ("దుర్వినియోగమైన", "టార్చర్ పెట్టిన"),
+            ("లోతైన గాయం", "పాత ట్రామా"),
+            ("స్వీయ సందేహాన్ని", "తనమీద తనకు ఉన్న డౌట్ ని"),
+            ("గుర్తుతెలియని", "ఎవరో తెలియని"),
+            ("మకాం మార్చింది", "షిఫ్ట్ అయింది"),
+            ("సరిహద్దు దాటి", "బోర్డర్ దాటి"),
+            ("అదృశ్యమైనప్పుడు", "కనిపించకుండా పోయినప్పుడు"),
+            ("బస్సులో", "బస్సులో"),
+            ("తప్పిపోయిన పిల్లవాడిని", "మిస్ అయిన ఒక బాబుని"),
+            ("తప్పిపోయారని", "మిస్ అయ్యారని"),
             ("ఆ అవకాశాన్ని వాడుకుని", "ఆ ఛాన్స్ వాడుకుని"),
             ("బంధం పెంచుకున్నప్పటికీ", "దగ్గరవుతున్న టైమ్ లో"),
             ("బంధం పెంచుకుంటాడు", "దగ్గరవుతాడు"),
@@ -1334,6 +1348,11 @@ def _transliterate_indic_to_roman(text: str, language: str = "te") -> str:
         ("taim lo", "time lo"),
         ("brek", "break"),
         ("shutout", "shootout"),
+        ("shipht", "shift"),
+        ("bordar", "border"),
+        ("daut", "doubt"),
+        ("kanpharm", "confirm"),
+        ("kamand", "command"),
         ("phul", "full"),
         ("schul", "school"),
         ("kloj", "close"),
@@ -1513,6 +1532,12 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("Physical Training", "ఫిజికల్ ట్రైనింగ్"),
         ("boarding school", "బోర్డింగ్ స్కూల్"),
         ("Police Inspector", "పోలీస్ ఇన్‌స్పెక్టర్"),
+        ("inspector", "ఇన్‌స్పెక్టర్"),
+        ("SI", "ఎస్ ఐ"),
+        ("CI", "సీ ఐ"),
+        ("DSP", "డీ ఎస్ పీ"),
+        ("ACP", "ఏ సీ పీ"),
+        ("DCP", "డీ సీ పీ"),
         ("Central Government", "సెంట్రల్ గవర్నమెంట్"),
         ("criminal activities", "క్రిమినల్ యాక్టివిటీస్"),
         ("local people", "లోకల్ పీపుల్"),
@@ -1564,6 +1589,10 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("ruthless", "రూత్‌లెస్"),
         ("evidence", "ఎవిడెన్స్"),
         ("marriage", "మ్యారేజ్"),
+        ("Dubai", "దుబాయ్"),
+        ("Kerala", "కేరళ"),
+        ("Tamil Nadu", "తమిళనాడు"),
+        ("missing", "మిస్సింగ్"),
         ("hospital", "హాస్పిటల్"),
         ("election", "ఎలక్షన్"),
         ("daughter", "డాటర్"),
@@ -1592,6 +1621,14 @@ def _to_telugu_tts_phonetic(text: str, eng_to_native_map: Optional[Dict[str, str
         ("members", "మెంబర్స్"),
         ("mystery", "మిస్టరీ"),
         ("climax", "క్లైమాక్స్"),
+        ("command", "కమాండ్"),
+        ("confirm", "కన్ఫర్మ్"),
+        ("border", "బోర్డర్"),
+        ("photos", "ఫోటోస్"),
+        ("shift", "షిఫ్ట్"),
+        ("doubt", "డౌట్"),
+        ("trauma", "ట్రామా"),
+        ("phone", "ఫోన్"),
         ("branch", "బ్రాంచ్"),
         ("copies", "కాపీస్"),
         ("copy", "కాపీ"),
@@ -1799,7 +1836,10 @@ def _simplify_plot_for_narration(text: str, max_words: int = 24) -> str:
 _CHAR_TRANSLIT_CACHE: Dict[Tuple[str, str], str] = {}
 
 
-def _build_name_restore_map(names: List[str], lang_norm: str) -> Dict[str, str]:
+_SENT_SPLIT_RE = re.compile(r"(?<!\b[A-Z]\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bDr\.)(?<=[.!?])\s+")
+
+
+def _build_name_restore_map(names: List[str], lang_norm: str, include_suffix_variants: bool = True) -> Dict[str, str]:
     """Maps native-script transliterations of story character/city names back to crisp English spelling."""
     out: Dict[str, str] = {}
     _COMMON_INDIC_COLLISIONS = {"vara", "garu", "mana", "katha", "part", "hero", "zero", "city", "maya", "rama", "gita", "nila", "kala", "pelli", "prema"}
@@ -1824,6 +1864,11 @@ def _build_name_restore_map(names: List[str], lang_norm: str) -> Dict[str, str]:
             _CHAR_TRANSLIT_CACHE[ck] = tr_n
         if tr_n and any(ord(c) > 255 for c in tr_n):
             out[tr_n] = clean_n
+            # Handle Telugu nominative inflections of names ending in -u (e.g. 'Chandru' -> 'చంద్రు' / 'చంద్రుడు')
+            if include_suffix_variants and lang_norm == "te" and clean_n.lower().endswith("u") and len(clean_n) >= 4:
+                stem_u = tr_n[:-1] if tr_n.endswith("డు") else tr_n
+                for suf_v in ("డు", "ని", "డిని", "డికి", "డితో", "ను"):
+                    out.setdefault(stem_u + suf_v, clean_n)
     return out
 
 
@@ -2267,13 +2312,18 @@ def generate_recap_beat_plan_from_cues(
     monotonic DP scene alignment (SmolVLM + YuNet + YOLOv8n + filtered dialogue)
     to craft gripping, non-repetitive storytelling narration synced to footage.
     """
-    from .story_browser import allocate_story_slices_for_chapters, browse_story_knowledge
+    from .story_browser import allocate_story_slices_for_chapters, browse_story_knowledge, clean_movie_title
 
+    cleaned_title, inferred_yr = clean_movie_title(movie_name)
+    if cleaned_title:
+        movie_name = cleaned_title
+    if not str(release_year or "").strip() and inferred_yr:
+        release_year = inferred_yr
     if story_info is None:
         try:
             story_info = browse_story_knowledge(movie_name, release_year=release_year, industry=industry)
         except Exception:
-            story_info = {"found": False, "story_beats": [], "characters": [], "opening_premise": ""}
+            story_info = {"found": False, "story_beats": [], "characters": [], "cast": [], "cast_summary": "", "opening_premise": ""}
     has_ready_llm = bool(
         llm_director is not None
         and (llm_director.ensure_loaded() if hasattr(llm_director, "ensure_loaded") else getattr(llm_director, "has_llm", False))
@@ -2403,18 +2453,21 @@ def generate_recap_beat_plan_from_cues(
             max_tokens=50,
         )
         if raw_hk:
-            cand_hk = _clean_english_plot_line(re.split(r"(?<=[.!?])\s+", raw_hk)[0])
+            cand_hk = _clean_english_plot_line(_SENT_SPLIT_RE.split(raw_hk)[0])
             prem_toks = {w for w in re.findall(r"[a-z]{3,}", raw_premise.lower()) if w not in ("the", "and", "his", "her", "with")}
             hk_toks = {w for w in re.findall(r"[a-z]{3,}", cand_hk.lower()) if w not in ("the", "and", "his", "her", "with")}
             bad_inv = any(w in cand_hk.lower() for w in ("empire", "loyalty", "devotion", "happy union", "secret agent"))
             if not bad_inv and len(cand_hk.split()) >= 7 and not cand_hk.rstrip().endswith("?") and len(prem_toks & hk_toks) >= 2:
                 intro_hook_en = cand_hk
         if not intro_hook_en:
-            premise_first = _simplify_plot_for_narration(re.split(r"(?<=[.!?])\s+", raw_premise)[0], max_words=20)
+            premise_first = _simplify_plot_for_narration(_SENT_SPLIT_RE.split(raw_premise)[0], max_words=20)
             if len(premise_first.split()) >= 6 and not premise_first.rstrip().endswith("?"):
                 intro_hook_en = premise_first
     char_glossary = ", ".join(story_chars[:6])
-    name_restore_intro = _build_name_restore_map(story_chars + [movie_name], language[:2]) if language == "te" else {}
+    cast_summary = str((story_info or {}).get("cast_summary") or "").strip()
+    if cast_summary and len(char_glossary) < 180:
+        char_glossary = f"{char_glossary} | Cast: {cast_summary[:220]}".strip(" |")
+    name_restore_intro = _build_name_restore_map(story_chars + [movie_name], language[:2], include_suffix_variants=False) if language == "te" else {}
     eng_to_te_intro = {v: k for k, v in name_restore_intro.items()}
     if intro_hook_en:
         hook_loc = _translate_texts_batch([intro_hook_en], language=language, llm_director=llm_director, movie_name=movie_name, lang_mix=mix_norm, keep_names=story_chars)[0]
@@ -2654,7 +2707,7 @@ def generate_recap_beat_plan_from_cues(
                         elif re.search(r"\b(?:he|his|man|protagonist|hero|minister|commissioner|gangster|ally|rival|boss|father|son)\b", desc_l):
                             male_names.append(ch_n)
     if story_chars and story_bible:
-        bible_sents = re.split(r"(?<=[.!?])\s+", story_bible)
+        bible_sents = _SENT_SPLIT_RE.split(story_bible)
         for ch_n in story_chars:
             if ch_n in male_names or ch_n in female_names:
                 continue
@@ -2732,7 +2785,7 @@ def generate_recap_beat_plan_from_cues(
                 txt_v = str(m_ln.group(3) or "").strip()
                 if not txt_v or set(txt_v) <= {".", " ", '"', "'"}:
                     continue
-                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt_v) if s.strip()]
+                sents = [s.strip() for s in _SENT_SPLIT_RE.split(txt_v) if s.strip()]
                 merged_s = sents[0] if sents else txt_v
                 # Reject multi-sentence summaries echoing previous scenes; allow complete causal sentences up to 28 words
                 if len(sents) >= 3 or len(merged_s.split()) > 28:
@@ -2753,7 +2806,7 @@ def generate_recap_beat_plan_from_cues(
                             if isinstance(item, dict) and "i" in item:
                                 raw_t = str(item.get("text") or "").strip()
                                 if raw_t and set(raw_t) > {".", " "}:
-                                    first_sent = re.split(r"(?<=[.!?])\s+", raw_t)[0]
+                                    first_sent = _SENT_SPLIT_RE.split(raw_t)[0]
                                     txt_clean = _simplify_plot_for_narration(first_sent, max_words=22)
                                     if txt_clean:
                                         narrations[int(item["i"])] = txt_clean
@@ -2838,7 +2891,7 @@ def generate_recap_beat_plan_from_cues(
                 max_tokens=60,
             )
             if alt_out:
-                alt_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", (alt_out.splitlines() or [""])[0]) if s.strip()]
+                alt_sents = [s.strip() for s in _SENT_SPLIT_RE.split((alt_out.splitlines() or [""])[0]) if s.strip()]
                 alt_first = alt_sents[0] if alt_sents else ""
                 alt_ln = _simplify_plot_for_narration(alt_first, max_words=28)
                 if alt_ln and len(alt_sents) <= 2 and len(alt_ln.split()) <= 28 and _is_clean_story_narration(alt_ln) and not _is_repetitive(alt_ln, seen_en):
@@ -2849,7 +2902,7 @@ def generate_recap_beat_plan_from_cues(
                         cand = alt_ln
         # 3. Direct simplified chronological story slice (NEVER discard a grounded Plot beat into generic bridges!)
         if not cand and sp.get("story_slice"):
-            for st_s in re.split(r"(?<=[.!?])\s+", str(sp["story_slice"])):
+            for st_s in _SENT_SPLIT_RE.split(str(sp["story_slice"])):
                 ss_c = _simplify_plot_for_narration(st_s, max_words=28)
                 if ss_c and _is_clean_story_narration(ss_c):
                     # Keep unique plot event even if characters overlap; skip only near-exact >78% copies
@@ -3015,7 +3068,7 @@ def generate_recap_beat_plan_from_cues(
         ("kn", "natural_mix"): "Next ಏನಾಗುತ್ತೆ ಅಂತ ನೋಡೋಕೆ, Part 2 ಗಾಗಿ ಈಗಲೇ subscribe ಮಾಡಿ bell icon click ಮಾಡಿ.",
         ("kn", "pure_native"): "ಮುಂದೆ ಏನಾಗುತ್ತದೆ ಎಂದು ತಿಳಿಯಲು ಈಗಲೇ ಚಂದಾದಾರರಾಗಿ.",
     }
-    eng_to_te_script = {v: k for k, v in _build_name_restore_map(dynamic_names + [movie_name], "te").items()} if language == "te" else {}
+    eng_to_te_script = {v: k for k, v in _build_name_restore_map(dynamic_names + [movie_name], "te", include_suffix_variants=False).items()} if language == "te" else {}
     for pos, sp in enumerate(chapter_specs):
         raw_loc = final_lines[pos] if pos < len(final_lines) else raw_en_lines[pos]
         clean_loc = _prepare_tts_pronunciation(raw_loc, language=language, lang_mix=mix_norm)
@@ -3440,8 +3493,13 @@ def generate_recap_script_only(
     script_style: str = "native",
 ) -> Dict[str, Any]:
     """Runs Step 2 script generation (multi-source story browse + Whisper + OCR + DP-synced Qwen2.5-1.5B recap)."""
-    from .story_browser import browse_story_knowledge, download_title_poster
+    from .story_browser import browse_story_knowledge, clean_movie_title, download_title_poster
 
+    cleaned_title, inferred_yr = clean_movie_title(movie_name)
+    if cleaned_title:
+        movie_name = cleaned_title
+    if not str(release_year or "").strip() and inferred_yr:
+        release_year = inferred_yr
     os.makedirs(temp_dir, exist_ok=True)
     if progress_cb:
         progress_cb(6, f"Browsing film & TV story sources for '{movie_name}'...")
@@ -3493,7 +3551,11 @@ def generate_recap_script_only(
         ms = int(round((t - int(t)) * 1000)) % 1000
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-    lines_txt = [f"{movie_name} ({release_year} {industry}) — Viral Chronological Narration Script ({script_tone})", "=" * 72, ""]
+    cast_summary = str(story_info.get("cast_summary") or "").strip()
+    lines_txt = [f"{movie_name} ({release_year} {industry}) — Viral Chronological Narration Script ({script_tone})", "=" * 72]
+    if cast_summary:
+        lines_txt.append(f"Cast & Characters: {cast_summary}")
+    lines_txt.append("")
     srt_lines: List[str] = []
     for b in beats:
         ts_str = f"[{int(b.scene_start // 60):02d}:{int(b.scene_start % 60):02d} - {int(b.scene_end // 60):02d}:{int(b.scene_end % 60):02d}]"
@@ -3511,6 +3573,9 @@ def generate_recap_script_only(
         "title_card_hit": title_hit,
         "story_sources": list(story_info.get("sources_used") or []),
         "resolved_title": str(story_info.get("title_resolved") or movie_name),
+        "movie_name": movie_name,
+        "cast": list(story_info.get("cast") or []),
+        "cast_summary": cast_summary,
     }
 
 
@@ -4226,7 +4291,13 @@ def render_movie_recap_video(
       6. Mixes serious thriller BGM cleanly ducked under voiceover & burns legible Kohinoor Telugu captions.
     """
     from video_editor.low_spec_optimizer import HardwareOptimizer
+    from .story_browser import clean_movie_title
 
+    cleaned_title, inferred_yr = clean_movie_title(movie_name)
+    if cleaned_title:
+        movie_name = cleaned_title
+    if not str(release_year or "").strip() and inferred_yr:
+        release_year = inferred_yr
     t0_wall = time.time()
     os.makedirs(temp_dir, exist_ok=True)
     os.makedirs(output_dir, exist_ok=True)
