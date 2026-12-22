@@ -19,6 +19,7 @@ ddgs>=9.0.0
 qrcode>=7.4.0
 cryptography>=42.0.0
 pywebview>=5.0.0
+playwright>=1.48.0
 requests>=2.31.0
 gdown>=5.2.0
 sentencepiece>=0.2.0

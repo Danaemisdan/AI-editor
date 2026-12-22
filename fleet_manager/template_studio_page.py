@@ -1112,6 +1112,71 @@ def get_template_studio_html() -> str:
             </div>
           </div>
 
+          <div id="visualizeTemplatePanel" style="display:none;">
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div class="grid-2" style="gap:10px;">
+                <div class="field">
+                  <label for="vizPresetSel">3D CAD Lesson or Custom Explainer</label>
+                  <select id="vizPresetSel" onchange="onVizPresetChanged()">
+                    <option value="turbofan-studio">Jet Engine (High-Bypass Turbofan 3D CAD)</option>
+                    <option value="raptor-engine">SpaceX Raptor Engine (Methalox 3D CAD)</option>
+                    <option value="asml-euv">ASML EUV Lithography (Tin Plasma 3D CAD)</option>
+                    <option value="mechazilla-catch">Mechazilla Rocket Catch (Chopsticks 3D CAD)</option>
+                    <option value="morphing-evtol">Morphing eVTOL Aircraft (Tilt-Rotor 3D CAD)</option>
+                    <option value="nvidia-rubin-nvl72">NVIDIA Rubin NVL72 Rack (Liquid Cooled 3D)</option>
+                    <option value="tesla-roadster-thrusters">Tesla Roadster Cold-Gas Thrusters (3D)</option>
+                    <option value="custom">Custom Topic (Engine C 2D Tactile Diagram)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="vizThemeSel">Drafting Theme</label>
+                  <select id="vizThemeSel" onchange="setVizTheme(this.value)">
+                    <option value="dark" selected>Dark Engineering Lab</option>
+                    <option value="light">Light Braun / Paper Studio</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="vizCustomTopicWrap">
+                <label for="vizPromptInput" style="display:block; font-size:12px; font-weight:600; color:var(--muted); margin-bottom:6px;">Custom Educational / Scientific Concept (Optional unless Custom selected)</label>
+                <textarea id="vizPromptInput" class="input" rows="2" placeholder="e.g., Explain how transformer self-attention works, or how Li-ion solid state batteries charge"></textarea>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                  <button type="button" class="btn btn-sm" onclick="applyVizCustomTopic('Explain how transformer self-attention works')">Transformer Attention</button>
+                  <button type="button" class="btn btn-sm" onclick="applyVizCustomTopic('How mRNA vaccines trigger cellular immunity')">mRNA Immunity</button>
+                  <button type="button" class="btn btn-sm" onclick="applyVizCustomTopic('How CRISPR-Cas9 edits DNA base pairs')">CRISPR Gene Editing</button>
+                  <button type="button" class="btn btn-sm" onclick="applyVizCustomTopic('How jet engine compressor blades work')">Compressor Physics</button>
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap:10px;">
+                <div class="field">
+                  <label for="vizAspect">Video Aspect Ratio</label>
+                  <select id="vizAspect">
+                    <option value="16:9" selected>16:9 Widescreen Educational (Recommended)</option>
+                    <option value="9:16">9:16 Vertical Shorts / Reels</option>
+                    <option value="1:1">1:1 Square Feed</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="vizDurVal">Video Timestamp Length</label>
+                  <div style="display:flex; gap:6px;">
+                    <input id="vizDurVal" class="input" type="number" min="4" step="any" value="18" style="width:74px;" />
+                    <select id="vizDurUnit" style="flex:1;">
+                      <option value="seconds" selected>Seconds</option>
+                      <option value="minutes">Minutes</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="button" class="btn" id="btnVizPreview" onclick="loadVisualizePreview()" style="flex:1;">Load Interactive Stage</button>
+                <button type="button" class="btn btn-primary" id="btnVizRenderMp4" onclick="renderVideo()" style="flex:1.25;">Render Educational Video (MP4)</button>
+              </div>
+              <div id="vizStatusMsg" style="font-size:12px; color:var(--muted);">Pick a 3D WebGL CAD model or enter any concept for Engine C, scrub steps live on the right stage, and export to MP4.</div>
+            </div>
+          </div>
+
           <div id="step2ValidationHint" style="display:none; margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.08); color:#fca5a5; font-size:12px;"></div>
 
           <div class="pane-footer" id="pane2Footer">
@@ -1273,6 +1338,21 @@ def get_template_studio_html() -> str:
           <div id="qsvgCodeWrap" style="display:none;">
             <pre id="qsvgCodePre" style="max-height:220px; overflow:auto; font-size:11px; line-height:1.45; padding:10px; border-radius:9px; border:1px solid var(--border); background:#050507; color:#d4d4d8; white-space:pre-wrap; word-break:break-word;"></pre>
           </div>
+        </div>
+
+        <div id="visualizeStageWrap" style="display:none; flex-direction:column; gap:11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:15px;">Interactive 3D &amp; Explainer Stage</strong>
+              <div id="vizMetaPill" style="font-size:11px; color:var(--dim); font-family:var(--font-mono);">turbofan-studio &bull; 3D WebGL ready</div>
+            </div>
+            <button type="button" class="btn btn-sm" onclick="loadVisualizePreview()">Reload Stage</button>
+          </div>
+          <div style="position:relative; width:100%; aspect-ratio:16/10; border-radius:12px; overflow:hidden; border:1px solid var(--border); background:#090b0f;">
+            <iframe id="vizPreviewFrame" title="Interactive Visualize Stage" sandbox="allow-scripts allow-same-origin" style="width:100%; height:100%; border:0; background:#090b0f;"></iframe>
+          </div>
+          <div id="vizStepScrubber" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+          <div id="vizSourcesBar" style="display:none; font-size:11px; color:var(--muted); font-family:var(--font-mono);"></div>
         </div>
 
         <div class="progress-wrap" id="progressWrap">
@@ -1626,6 +1706,14 @@ def get_template_studio_html() -> str:
         }
         return '';
       }
+      if (t && t.template_type === 'visualize') {
+        const vp = ((document.getElementById('vizPresetSel') || {}).value || 'turbofan-studio').trim();
+        const vt = ((document.getElementById('vizPromptInput') || {}).value || '').trim();
+        if (vp === 'custom' && !vt) {
+          return 'Enter a custom educational concept or switch to a 3D CAD preset.';
+        }
+        return '';
+      }
       const isRecap = Boolean(t && t.template_type === 'movie_recap');
 
       if (isRecap) {
@@ -1677,7 +1765,7 @@ def get_template_studio_html() -> str:
       }
       if (hintEl) {
         const t = templates.find(x => x.id === activeTplId);
-        const isSvg = Boolean(t && t.template_type === 'qwen_svg');
+        const isSvg = Boolean(t && (t.template_type === 'qwen_svg' || t.template_type === 'visualize'));
         if (err && !isSvg && (showWarning || selectedClips.size > 0 || _parseInputLinks().length > 0 || ((document.getElementById('movieTitleInput') || {}).value || '').trim())) {
           hintEl.style.display = 'block';
           hintEl.textContent = err;
@@ -2005,6 +2093,14 @@ def get_template_studio_html() -> str:
     }
 
     function _ffPocketArtwork(kind) {
+      if (kind === 'visualize') {
+        return `
+          <div class="ff-pocket">
+            <div class="ff-art ff-art-l"><svg width="56" height="56" viewBox="0 0 64 64"><circle cx="32" cy="32" r="20" fill="none" stroke="#38bdf8" stroke-width="2"/><ellipse cx="32" cy="32" rx="20" ry="8" fill="none" stroke="#38bdf8" stroke-width="1.5" opacity="0.7"/></svg></div>
+            <div class="ff-art ff-art-c"><svg width="58" height="58" viewBox="0 0 64 64"><polygon points="32,12 52,24 52,44 32,54 12,44 12,24" fill="none" stroke="#f97316" stroke-width="2.5"/><line x1="32" y1="33" x2="32" y2="54" stroke="#f97316" stroke-width="2"/><line x1="32" y1="33" x2="52" y2="24" stroke="#f97316" stroke-width="2"/><line x1="32" y1="33" x2="12" y2="24" stroke="#f97316" stroke-width="2"/></svg></div>
+            <div class="ff-art ff-art-r"><svg width="56" height="56" viewBox="0 0 64 64"><path d="M12 40 L24 28 L38 36 L52 18" fill="none" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/><circle cx="52" cy="18" r="3.5" fill="#34d399"/></svg></div>
+          </div>`;
+      }
       if (kind === 'qwen_svg') {
         return `
           <div class="ff-pocket">
@@ -2038,7 +2134,7 @@ def get_template_studio_html() -> str:
       grid.innerHTML = items.map((p, idx) => {
         const owned = (p.template_ids || []).every(id => unlockedIds.has(id));
         const cnt = (p.template_ids || []).length || 1;
-        const artKind = (p.template_ids || []).includes('tpl_qwen_svg_studio') ? 'qwen_svg' : ((p.template_ids || []).includes('tpl_movie_review_troll') ? 'movie_review' : 'movie_recap');
+        const artKind = (p.template_ids || []).includes('tpl_visualize_studio') ? 'visualize' : ((p.template_ids || []).includes('tpl_qwen_svg_studio') ? 'qwen_svg' : ((p.template_ids || []).includes('tpl_movie_review_troll') ? 'movie_review' : 'movie_recap'));
         return `
           <div class="ff-folder ${owned ? 'active' : ''}" onmousemove="ffTilt(event, this)" onmouseleave="ffReset(this)">
             <div class="ff-shell">
@@ -2602,6 +2698,8 @@ def get_template_studio_html() -> str:
       const t = templates.find(x => x.id === tid);
       if (t && t.template_type === 'qwen_svg') {
         initQwenSvgView();
+      } else if (t && t.template_type === 'visualize') {
+        initVisualizeView();
       } else {
         scheduleAutoPreview(true);
       }
@@ -2618,8 +2716,8 @@ def get_template_studio_html() -> str:
       const box = document.getElementById('tplCardsBox');
       box.innerHTML = templates.map((t, idx) => {
         const ttype = t.template_type || 'movie_recap';
-        const badgeTxt = ttype === 'qwen_svg' ? 'QWEN-SVG 1.5B' : (ttype === 'movie_recap' ? 'MOVIE RECAP' : 'MOVIE REVIEW');
-        const tabLabel = ttype === 'qwen_svg' ? `0${idx + 1} · SVG AI` : (ttype === 'movie_recap' ? `0${idx + 1} · RECAP` : `0${idx + 1} · TROLLS`);
+        const badgeTxt = ttype === 'visualize' ? 'VISUALIZE 3D' : (ttype === 'qwen_svg' ? 'QWEN-SVG 1.5B' : (ttype === 'movie_recap' ? 'MOVIE RECAP' : 'MOVIE REVIEW'));
+        const tabLabel = ttype === 'visualize' ? `0${idx + 1} · VISUALIZE` : (ttype === 'qwen_svg' ? `0${idx + 1} · SVG AI` : (ttype === 'movie_recap' ? `0${idx + 1} · RECAP` : `0${idx + 1} · TROLLS`));
         const activeCls = t.id === activeTplId ? 'active' : '';
         return `
           <button type="button" class="ff-folder ${activeCls}" onclick="openTemplateStudio('${t.id}')" onmousemove="ffTilt(event, this)" onmouseleave="ffReset(this)">
@@ -2656,10 +2754,12 @@ def get_template_studio_html() -> str:
       const ttype = t.template_type || 'movie_recap';
       const isRecap = (ttype === 'movie_recap');
       const isQwenSvg = (ttype === 'qwen_svg');
+      const isViz = (ttype === 'visualize');
+      const isStandalone = (isQwenSvg || isViz);
       const wbTitle = document.getElementById('wbTemplateTitle');
       const wbBadge = document.getElementById('wbTemplateBadge');
       if (wbTitle) wbTitle.textContent = t.name;
-      if (wbBadge) wbBadge.textContent = isQwenSvg ? 'QWEN-SVG 1.5B' : (isRecap ? 'RECAP ENGINE' : 'TROLL STUDIO');
+      if (wbBadge) wbBadge.textContent = isViz ? 'VISUALIZE 3D' : (isQwenSvg ? 'QWEN-SVG 1.5B' : (isRecap ? 'RECAP ENGINE' : 'TROLL STUDIO'));
       document.getElementById('tplExplainText').textContent = t.explanation || t.description || '';
 
       // Dynamically transform Step 2 & Right Preview Panel based on active template!
@@ -2667,30 +2767,42 @@ def get_template_studio_html() -> str:
         document.getElementById('recapSourceWrap').style.display = isRecap ? 'block' : 'none';
       }
       if (document.getElementById('trollDualDeck')) {
-        document.getElementById('trollDualDeck').style.display = (!isRecap && !isQwenSvg) ? 'grid' : 'none';
+        document.getElementById('trollDualDeck').style.display = (!isRecap && !isStandalone) ? 'grid' : 'none';
       }
       document.getElementById('recapOptionsPanel').style.display = isRecap ? 'block' : 'none';
-      document.getElementById('reviewOptionsPanel').style.display = (!isRecap && !isQwenSvg) ? 'block' : 'none';
+      document.getElementById('reviewOptionsPanel').style.display = (!isRecap && !isStandalone) ? 'block' : 'none';
       if (document.getElementById('wbStepper')) {
-        document.getElementById('wbStepper').style.display = isQwenSvg ? 'none' : 'grid';
+        document.getElementById('wbStepper').style.display = isStandalone ? 'none' : 'grid';
       }
       if (document.getElementById('pane2Footer')) {
-        document.getElementById('pane2Footer').style.display = isQwenSvg ? 'none' : 'flex';
+        document.getElementById('pane2Footer').style.display = isStandalone ? 'none' : 'flex';
       }
       if (document.getElementById('commonMovieMetaRow')) {
-        document.getElementById('commonMovieMetaRow').style.display = isQwenSvg ? 'none' : 'grid';
+        document.getElementById('commonMovieMetaRow').style.display = isStandalone ? 'none' : 'grid';
       }
       if (document.getElementById('qsvgTemplatePanel')) {
         document.getElementById('qsvgTemplatePanel').style.display = isQwenSvg ? 'block' : 'none';
       }
+      if (document.getElementById('visualizeTemplatePanel')) {
+        document.getElementById('visualizeTemplatePanel').style.display = isViz ? 'block' : 'none';
+      }
       if (document.getElementById('videoStageSection')) {
-        document.getElementById('videoStageSection').style.display = isQwenSvg ? 'none' : 'block';
+        document.getElementById('videoStageSection').style.display = isStandalone ? 'none' : 'block';
       }
       if (document.getElementById('qsvgLiveStageWrap')) {
         document.getElementById('qsvgLiveStageWrap').style.display = isQwenSvg ? 'flex' : 'none';
       }
+      if (document.getElementById('visualizeStageWrap')) {
+        document.getElementById('visualizeStageWrap').style.display = isViz ? 'flex' : 'none';
+      }
 
-      if (isQwenSvg) {
+      if (isViz) {
+        initVisualizeView();
+        document.getElementById('step2Heading').textContent = 'Visualize Interactive 3D & Explainer Studio';
+        document.getElementById('step2Sub').textContent = 'Interactive 3D WebGL CAD engineering models & custom Engine C diagrams exported directly as step-by-step MP4 lessons.';
+        if (document.getElementById('tab2Lbl')) document.getElementById('tab2Lbl').textContent = 'Model & Topic';
+        if (document.getElementById('tab3Lbl')) document.getElementById('tab3Lbl').textContent = 'Interactive Export';
+      } else if (isQwenSvg) {
         initQwenSvgView();
         document.getElementById('step2Heading').textContent = 'Qwen-SVG AI Studio';
         document.getElementById('step2Sub').textContent = 'Open-world visual research, live stroke-by-stroke SVG drawing, and video export at any timestamp length.';
@@ -2783,6 +2895,12 @@ def get_template_studio_html() -> str:
 
     function _getTargetDurationSeconds() {
       const t = templates.find(x => x.id === activeTplId);
+      if (t && t.template_type === 'visualize') {
+        const vVal = parseFloat((document.getElementById('vizDurVal') || {}).value || '18') || 18;
+        const vUnit = (document.getElementById('vizDurUnit') || {}).value || 'seconds';
+        const vMult = vUnit === 'minutes' ? 60 : 1;
+        return Math.max(4, Math.min(1800, Math.round(vVal * vMult)));
+      }
       if (t && t.template_type === 'qwen_svg') {
         const qVal = parseFloat((document.getElementById('qsvgDurVal') || {}).value || '10') || 10;
         const qUnit = (document.getElementById('qsvgDurUnit') || {}).value || 'seconds';
@@ -3603,8 +3721,9 @@ def get_template_studio_html() -> str:
       }
       const t = templates.find(x => x.id === activeTplId);
       const isQwenSvg = Boolean(t && t.template_type === 'qwen_svg');
+      const isViz = Boolean(t && t.template_type === 'visualize');
       const isRecap = t && t.template_type === 'movie_recap';
-      const effAspect = isQwenSvg ? ((document.getElementById('qsvgAspect') || {}).value || '9:16') : document.getElementById('cfgAspect').value;
+      const effAspect = isViz ? ((document.getElementById('vizAspect') || {}).value || '16:9') : (isQwenSvg ? ((document.getElementById('qsvgAspect') || {}).value || '9:16') : document.getElementById('cfgAspect').value);
       const trollAnnClip = ((document.getElementById('trollAnnouncerClipSel') || {}).value || '').trim();
       const trollAnnUrl = ((document.getElementById('trollAnnouncerUrlInput') || {}).value || '').trim();
       const trollMovClip = ((document.getElementById('trollMovieClipSel') || {}).value || '').trim();
@@ -3638,7 +3757,7 @@ def get_template_studio_html() -> str:
           body: JSON.stringify({
             template_id: activeTplId,
             template_overrides: {
-              caption_preset: isQwenSvg ? 'none' : (((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : document.getElementById('cfgPreset').value),
+              caption_preset: (isQwenSvg || isViz) ? 'none' : (((document.getElementById('cfgCaptionsToggle') || {}).value === 'off') ? 'none' : document.getElementById('cfgPreset').value),
               caption_scale: parseFloat(document.getElementById('cfgCapSize').value || '1.0'),
               caption_position: document.getElementById('cfgPos').value,
               aspect_ratio: effAspect,
@@ -3678,6 +3797,9 @@ def get_template_studio_html() -> str:
             svg_audio: ((document.getElementById('qsvgAudioEnable') || {}).value || '1') === '1',
             svg_research_web: ((document.getElementById('qsvgResearchWeb') || {}).value || '1') === '1',
             svg_mode: ((document.getElementById('qsvgAnimMode') || {}).value || 'storyboard'),
+            viz_preset: ((document.getElementById('vizPresetSel') || {}).value || 'turbofan-studio'),
+            viz_topic: ((document.getElementById('vizPromptInput') || {}).value || '').trim(),
+            viz_theme: ((document.getElementById('vizThemeSel') || {}).value || 'dark'),
             troll_prefs: isRecap ? null : collectTrollPrefs(),
             movie_name: movieNm,
             release_year: document.getElementById('movieYearInput').value.trim(),
@@ -4124,6 +4246,8 @@ def get_template_studio_html() -> str:
     let qsvgStylesCatalog = [];
     let qsvgActiveStyle = 'realistic_vector';
     let qsvgLastSvg = '';
+    let qsvgFramesSvg = [];
+    let qsvgSeqTimer = null;
     let qsvgLastMeta = {};
 
     async function initQwenSvgView() {
@@ -4187,7 +4311,20 @@ def get_template_studio_html() -> str:
 
     function replayQsvgLiveDraw() {
       const stage = document.getElementById('qsvgPreviewStage');
-      if (!stage || !qsvgLastSvg) return;
+      if (qsvgSeqTimer) { clearInterval(qsvgSeqTimer); qsvgSeqTimer = null; }
+      if (!stage) return;
+      if (qsvgFramesSvg && qsvgFramesSvg.length > 1) {
+        let fIdx = 0;
+        stage.innerHTML = qsvgFramesSvg[0];
+        qsvgSeqTimer = setInterval(() => {
+          const el = document.getElementById('qsvgPreviewStage');
+          if (!el || !qsvgFramesSvg.length) { clearInterval(qsvgSeqTimer); qsvgSeqTimer = null; return; }
+          fIdx = (fIdx + 1) % qsvgFramesSvg.length;
+          el.innerHTML = qsvgFramesSvg[fIdx];
+        }, 160);
+        return;
+      }
+      if (!qsvgLastSvg) return;
       stage.innerHTML = '';
       void stage.offsetWidth;
       stage.innerHTML = qsvgLastSvg;
@@ -4203,9 +4340,9 @@ def get_template_studio_html() -> str:
       const srcBar = document.getElementById('qsvgSourcesBar');
       if (btn) { btn.disabled = true; btn.textContent = 'Researching & Drawing...'; }
       const stages = [
-        '1/3 Decomposing prompt via Qwen2.5-1.5B...',
-        '2/3 Researching character & scene visual references...',
-        '3/3 Vectorizing cel layers & streaming live SVG strokes...'
+        '1/3 Breaking prompt into objects, joints & physics...',
+        '2/3 Querying Knowledge DB strokes & lighting shaders...',
+        '3/3 Generating live frame-by-frame SVG animation...'
       ];
       let stIdx = 0;
       if (liveProg) { liveProg.style.display = 'block'; liveProg.textContent = stages[0]; }
@@ -4231,6 +4368,7 @@ def get_template_studio_html() -> str:
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'SVG synthesis failed');
         qsvgLastSvg = data.svg || '';
+        qsvgFramesSvg = Array.isArray(data.frames_svg) ? data.frames_svg : [];
         qsvgLastMeta = data;
         replayQsvgLiveDraw();
         const codePre = document.getElementById('qsvgCodePre');
@@ -4244,9 +4382,13 @@ def get_template_studio_html() -> str:
         const srcs = data.research_sources || [];
         const rigLbl = data.rig || 'breath_tilt';
         const physLbl = data.physics || 'ambient_glow';
+        const cr = data.critique_report || (data.blueprint && data.blueprint.critique_report) || {};
+        const auditBadge = cr.passes_run
+          ? `Critique Audit: ${cr.passes_run} passes · Fidelity ${cr.fidelity_score || 0}/100 · Color ${cr.color_score || 0}/100 (${cr.reference_source || 'Reference'})`
+          : '';
         if (srcBar) {
           srcBar.style.display = 'block';
-          srcBar.textContent = (srcs.length ? 'Researched: ' + srcs.join(' • ') + '  |  ' : '') + `Rig: ${rigLbl} · Physics: ${physLbl}`;
+          srcBar.textContent = (auditBadge ? auditBadge + '  |  ' : '') + (srcs.length ? 'Sources: ' + srcs.join(' • ') + '  |  ' : '') + `Rig: ${rigLbl} · Physics: ${physLbl}`;
         }
         if (status) status.textContent = `Live drawing active (${Math.round(qsvgLastSvg.length / 1024)} KB SVG). Click "Render SVG Video (MP4)" for ${_getTargetDurationSeconds()}s export.`;
         refreshStep2Gate(false);
@@ -4352,6 +4494,109 @@ def get_template_studio_html() -> str:
         showToast('MP4 render failed');
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Render MP4 & Add to Clips'; }
+      }
+    }
+
+    let vizLoadedOnce = false;
+    function initVisualizeView() {
+      const frame = document.getElementById('vizPreviewFrame');
+      if (frame && (!vizLoadedOnce || !frame.getAttribute('src'))) {
+        vizLoadedOnce = true;
+        loadVisualizePreview();
+      }
+    }
+
+    function onVizPresetChanged() {
+      const sel = document.getElementById('vizPresetSel');
+      if (sel && sel.value !== 'custom') {
+        loadVisualizePreview();
+      }
+    }
+
+    function applyVizCustomTopic(txt) {
+      const sel = document.getElementById('vizPresetSel');
+      const inp = document.getElementById('vizPromptInput');
+      if (sel) sel.value = 'custom';
+      if (inp) inp.value = txt;
+      loadVisualizePreview();
+    }
+
+    function setVizTheme(th) {
+      const frame = document.getElementById('vizPreviewFrame');
+      try {
+        if (frame && frame.contentWindow && frame.contentWindow.__studio && typeof frame.contentWindow.__studio.setTheme === 'function') {
+          frame.contentWindow.__studio.setTheme(th);
+          return;
+        }
+      } catch (_) {}
+      loadVisualizePreview();
+    }
+
+    function seekVizStageStep(idx) {
+      const frame = document.getElementById('vizPreviewFrame');
+      try {
+        if (frame && frame.contentWindow && frame.contentWindow.__studio && typeof frame.contentWindow.__studio.seekStep === 'function') {
+          frame.contentWindow.__studio.seekStep(idx);
+          const btns = document.querySelectorAll('#vizStepScrubber button');
+          btns.forEach((b, i) => b.classList.toggle('btn-primary', i === idx));
+        }
+      } catch (_) {}
+    }
+
+    async function loadVisualizePreview() {
+      const preset = (document.getElementById('vizPresetSel') || {}).value || 'turbofan-studio';
+      const prompt = ((document.getElementById('vizPromptInput') || {}).value || '').trim();
+      const theme = (document.getElementById('vizThemeSel') || {}).value || 'dark';
+      const status = document.getElementById('vizStatusMsg');
+      const pill = document.getElementById('vizMetaPill');
+      const btn = document.getElementById('btnVizPreview');
+      const frame = document.getElementById('vizPreviewFrame');
+      const scrub = document.getElementById('vizStepScrubber');
+      const srcBar = document.getElementById('vizSourcesBar');
+      if (preset === 'custom' && !prompt) {
+        if (status) status.textContent = 'Enter a concept above (or click a topic pill) then click Load Interactive Stage.';
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = 'Loading 3D / Diagram...'; }
+      if (status) status.textContent = preset === 'custom' ? 'Synthesizing custom Engine C diagram via Wikipedia + Qwen2.5-1.5B...' : `Loading 3D CAD cutaway (${preset})...`;
+      try {
+        const res = await fetch('/api/studio/visualize/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ preset, prompt, theme }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Visualize preview failed');
+        if (frame && data.preview_url) {
+          frame.onload = () => {
+            try {
+              const st = frame.contentWindow && frame.contentWindow.__studio;
+              if (st && typeof st.setTheme === 'function') st.setTheme(theme);
+              if (st && Array.isArray(st.steps) && scrub) {
+                scrub.innerHTML = st.steps.map((s, i) =>
+                  `<button type="button" class="btn btn-sm ${i === 0 ? 'btn-primary' : ''}" onclick="seekVizStageStep(${i})">${i + 1}. ${(s.title || s.tab || ('Step ' + (i + 1))).slice(0, 22)}</button>`
+                ).join('');
+              }
+            } catch (_) {}
+          };
+          frame.src = data.preview_url;
+        }
+        if (pill) pill.textContent = `${data.slug || preset} · ${data.mode === 'custom' ? 'Engine C Diagram' : '3D WebGL CAD'} · ${theme}`;
+        if (srcBar) {
+          if (data.reality_context) {
+            srcBar.style.display = 'block';
+            srcBar.textContent = 'Reference Context: ' + data.reality_context;
+          } else {
+            srcBar.style.display = 'none';
+          }
+        }
+        if (status) status.textContent = `Interactive stage active (${data.title}). Scrub steps below preview or click Render Educational Video (MP4).`;
+        refreshStep2Gate(false);
+      } catch (err) {
+        if (status) status.textContent = 'Visualize error: ' + (err && err.message ? err.message : err);
+        showToast('Visualize error: ' + (err && err.message ? err.message : err));
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Load Interactive Stage'; }
       }
     }
 

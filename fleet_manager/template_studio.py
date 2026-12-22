@@ -146,6 +146,43 @@ DEFAULT_TEMPLATES: List[Dict[str, Any]] = [
         "variation_axes": ["caption_preset"],
         "is_builtin": True,
     },
+    {
+        "id": "tpl_visualize_studio",
+        "name": "Visualize Interactive 3D & Explainer Studio",
+        "explanation": "Builds step-by-step interactive 3D physical CAD cutaways and Braun/Rams tactile explanatory diagrams from engineering presets or any custom topic, and renders clean step-by-step educational videos (MP4).",
+        "description": "3D Physical CAD & 2D Braun/Rams Educational Explainer Videos (Turbofan, Raptor, EUV, AI & Custom Topics).",
+        "template_type": "visualize",
+        "language": "en",
+        "script_style": "native",
+        "aspect_ratio": "16:9",
+        "caption_preset": "none",
+        "caption_position": "bottom",
+        "caption_mode": "none",
+        "pacing_mode": "balanced",
+        "target_duration": 18,
+        "video_mood": "Interactive Visualize Studio",
+        "music_preference": "no_music",
+        "music_track": "none",
+        "bgm_volume": 0.0,
+        "enable_title_card": False,
+        "enable_end_credits": False,
+        "enable_blur_in": False,
+        "enable_fades": True,
+        "enable_watermark": False,
+        "watermark": "none",
+        "watermark_position": "top_right",
+        "title_accent": "amber",
+        "bg_removal_mode": "none",
+        "narrator_mode": "none",
+        "intro_style": "none",
+        "troll_frequency": "none",
+        "sequence_blocks": ["visualize_stage"],
+        "custom_intro_clip": "",
+        "custom_outro_clip": "",
+        "prompt_template": "Explain how transformer self-attention works",
+        "variation_axes": ["caption_preset"],
+        "is_builtin": True,
+    },
 ]
 
 UNLOCKABLE_TEMPLATES: Dict[str, Dict[str, Any]] = {
@@ -350,6 +387,10 @@ def _ensure_templates_file() -> List[Dict[str, Any]]:
             svg_tpl = UNLOCKABLE_TEMPLATES.get("tpl_qwen_svg_studio")
             if svg_tpl:
                 items.append(dict(svg_tpl))
+        if items and not any(t.get("id") == "tpl_visualize_studio" for t in items):
+            viz_tpl = UNLOCKABLE_TEMPLATES.get("tpl_visualize_studio")
+            if viz_tpl:
+                items.append(dict(viz_tpl))
         return items
 
     os.makedirs(os.path.dirname(TEMPLATES_FILE), exist_ok=True)
@@ -764,6 +805,10 @@ def build_variation_configs(
             "svg_audio": bool(mr_opts.get("svg_audio", True)),
             "svg_research_web": bool(mr_opts.get("svg_research_web", True)),
             "svg_mode": str(mr_opts.get("svg_mode") or "storyboard"),
+            # Visualize interactive CAD / educational explainer settings
+            "viz_preset": str(mr_opts.get("viz_preset") or template.get("viz_preset") or "turbofan-studio").strip(),
+            "viz_topic": str(mr_opts.get("viz_topic") or topic_prompt or "").strip(),
+            "viz_theme": str(mr_opts.get("viz_theme") or "dark").strip(),
         })
     return configs
 
@@ -906,6 +951,68 @@ async def run_batch_variation_job(
                 job["completed_variations"] += 1
                 continue
 
+            elif vcfg.get("template_type") == "visualize":
+                from video_editor.visualize_engine import resolve_visualize_html, render_visualize_lesson_to_mp4
+                from video_editor.llm_director import LLMDirector
+
+                dur = max(4.0, min(1800.0, float(vcfg.get("target_duration") or 18.0)))
+                ar = vcfg.get("aspect_ratio") or "16:9"
+                viz_preset = str(vcfg.get("viz_preset") or "turbofan-studio").strip()
+                viz_topic = str(vcfg.get("viz_topic") or "").strip()
+                viz_theme = str(vcfg.get("viz_theme") or "dark").strip()
+                out_name = f"viz_{job_id}_v{idx + 1}.mp4"
+                out_dir = os.path.abspath("output")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+
+                def _viz_prog(pct: int, msg: str) -> None:
+                    job["progress_pct"] = max(1, min(99, int(pct)))
+                    job["message"] = msg
+                    var_rec["stage"] = msg
+
+                _viz_prog(12, f"Building interactive 3D/Diagram Visualize stage ({viz_preset})...")
+                resolved = await asyncio.to_thread(
+                    resolve_visualize_html,
+                    viz_preset,
+                    viz_topic,
+                    viz_theme,
+                    LLMDirector(),
+                )
+                src_input = resolved.get("file_path") or resolved.get("html") or ""
+                _viz_prog(28, f"Capturing WebGL/SVG steps across {int(dur)}s...")
+                await asyncio.to_thread(
+                    render_visualize_lesson_to_mp4,
+                    src_input,
+                    out_path,
+                    dur,
+                    24,
+                    ar,
+                    viz_theme,
+                    _viz_prog,
+                )
+                saved_rec = export_and_register_saved_work(
+                    out_path,
+                    title=(resolved.get("title") or viz_topic or viz_preset or "Visualize Explainer")[:48],
+                    template_name="Visualize Interactive 3D & Explainer Studio",
+                    duration=dur,
+                )
+                var_rec.update({
+                    "status": "completed",
+                    "output_video": out_name,
+                    "video_url": f"/media/{out_name}",
+                    "download_url": f"/api/editor/download/{out_name}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
+                    "hook_text": resolved.get("title") or "Visualize Explainer",
+                    "caption": viz_topic or resolved.get("title") or "Interactive 3D Visualization",
+                    "hashtags": "#visualize #3d #educational #cinecut",
+                    "duration": dur,
+                    "trolls_inserted": 0,
+                    "music_track": "Visual Only",
+                })
+                job["completed_variations"] += 1
+                continue
+
             elif vcfg.get("template_type") == "movie_recap":
                 from video_editor.llm_director import LLMDirector
                 from video_editor.movie_recap_director import render_movie_recap_video, dicts_to_beats
@@ -1000,6 +1107,68 @@ async def run_batch_variation_job(
                 job["completed_variations"] += 1
                 continue
 
+            elif vcfg.get("template_type") == "visualize":
+                from video_editor.visualize_engine import resolve_visualize_html, render_visualize_lesson_to_mp4
+                from video_editor.llm_director import LLMDirector
+
+                dur = max(4.0, min(1800.0, float(vcfg.get("target_duration") or 18.0)))
+                ar = vcfg.get("aspect_ratio") or "16:9"
+                viz_preset = str(vcfg.get("viz_preset") or "turbofan-studio").strip()
+                viz_topic = str(vcfg.get("viz_topic") or "").strip()
+                viz_theme = str(vcfg.get("viz_theme") or "dark").strip()
+                out_name = f"viz_{job_id}_v{idx + 1}.mp4"
+                out_dir = os.path.abspath("output")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+
+                def _viz_prog(pct: int, msg: str) -> None:
+                    job["progress_pct"] = max(1, min(99, int(pct)))
+                    job["message"] = msg
+                    var_rec["stage"] = msg
+
+                _viz_prog(12, f"Building interactive 3D/Diagram Visualize stage ({viz_preset})...")
+                resolved = await asyncio.to_thread(
+                    resolve_visualize_html,
+                    viz_preset,
+                    viz_topic,
+                    viz_theme,
+                    LLMDirector(),
+                )
+                src_input = resolved.get("file_path") or resolved.get("html") or ""
+                _viz_prog(28, f"Capturing WebGL/SVG steps across {int(dur)}s...")
+                await asyncio.to_thread(
+                    render_visualize_lesson_to_mp4,
+                    src_input,
+                    out_path,
+                    dur,
+                    24,
+                    ar,
+                    viz_theme,
+                    _viz_prog,
+                )
+                saved_rec = export_and_register_saved_work(
+                    out_path,
+                    title=(resolved.get("title") or viz_topic or viz_preset or "Visualize Explainer")[:48],
+                    template_name="Visualize Interactive 3D & Explainer Studio",
+                    duration=dur,
+                )
+                var_rec.update({
+                    "status": "completed",
+                    "output_video": out_name,
+                    "video_url": f"/media/{out_name}",
+                    "download_url": f"/api/editor/download/{out_name}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
+                    "hook_text": resolved.get("title") or "Visualize Explainer",
+                    "caption": viz_topic or resolved.get("title") or "Interactive 3D Visualization",
+                    "hashtags": "#visualize #3d #educational #cinecut",
+                    "duration": dur,
+                    "trolls_inserted": 0,
+                    "music_track": "Visual Only",
+                })
+                job["completed_variations"] += 1
+                continue
+
             elif vcfg.get("template_type") == "qwen_svg":
                 from video_editor.llm_director import LLMDirector
                 from video_editor.qwen_svg_engine import QwenSVGHarness, render_svg_to_mp4, render_storyboard_to_mp4
@@ -1017,8 +1186,8 @@ async def run_batch_variation_job(
                 os.makedirs(out_dir, exist_ok=True)
                 out_path = os.path.join(out_dir, out_name)
 
-                if svg_mode == "storyboard" and dur > 3.8 and bool(vcfg.get("svg_research_web", True)):
-                    _svg_prog(12, "Grounding scene in reality context & planning animated beats...")
+                if svg_mode == "storyboard" and bool(vcfg.get("svg_research_web", True)):
+                    _svg_prog(12, "Decomposing prompt -> Knowledge DB objects, IK joints & physics...")
                     harness = QwenSVGHarness(llm_director=LLMDirector())
                     sb = await asyncio.to_thread(
                         harness.generate_video_storyboard,
@@ -1069,6 +1238,68 @@ async def run_batch_variation_job(
                     "duration": dur,
                     "trolls_inserted": 0,
                     "music_track": "CodeAudio C-DCT",
+                })
+                job["completed_variations"] += 1
+                continue
+
+            elif vcfg.get("template_type") == "visualize":
+                from video_editor.visualize_engine import resolve_visualize_html, render_visualize_lesson_to_mp4
+                from video_editor.llm_director import LLMDirector
+
+                dur = max(4.0, min(1800.0, float(vcfg.get("target_duration") or 18.0)))
+                ar = vcfg.get("aspect_ratio") or "16:9"
+                viz_preset = str(vcfg.get("viz_preset") or "turbofan-studio").strip()
+                viz_topic = str(vcfg.get("viz_topic") or "").strip()
+                viz_theme = str(vcfg.get("viz_theme") or "dark").strip()
+                out_name = f"viz_{job_id}_v{idx + 1}.mp4"
+                out_dir = os.path.abspath("output")
+                os.makedirs(out_dir, exist_ok=True)
+                out_path = os.path.join(out_dir, out_name)
+
+                def _viz_prog(pct: int, msg: str) -> None:
+                    job["progress_pct"] = max(1, min(99, int(pct)))
+                    job["message"] = msg
+                    var_rec["stage"] = msg
+
+                _viz_prog(12, f"Building interactive 3D/Diagram Visualize stage ({viz_preset})...")
+                resolved = await asyncio.to_thread(
+                    resolve_visualize_html,
+                    viz_preset,
+                    viz_topic,
+                    viz_theme,
+                    LLMDirector(),
+                )
+                src_input = resolved.get("file_path") or resolved.get("html") or ""
+                _viz_prog(28, f"Capturing WebGL/SVG steps across {int(dur)}s...")
+                await asyncio.to_thread(
+                    render_visualize_lesson_to_mp4,
+                    src_input,
+                    out_path,
+                    dur,
+                    24,
+                    ar,
+                    viz_theme,
+                    _viz_prog,
+                )
+                saved_rec = export_and_register_saved_work(
+                    out_path,
+                    title=(resolved.get("title") or viz_topic or viz_preset or "Visualize Explainer")[:48],
+                    template_name="Visualize Interactive 3D & Explainer Studio",
+                    duration=dur,
+                )
+                var_rec.update({
+                    "status": "completed",
+                    "output_video": out_name,
+                    "video_url": f"/media/{out_name}",
+                    "download_url": f"/api/editor/download/{out_name}",
+                    "saved_path": saved_rec["saved_path"],
+                    "export_dir": saved_rec["export_dir"],
+                    "hook_text": resolved.get("title") or "Visualize Explainer",
+                    "caption": viz_topic or resolved.get("title") or "Interactive 3D Visualization",
+                    "hashtags": "#visualize #3d #educational #cinecut",
+                    "duration": dur,
+                    "trolls_inserted": 0,
+                    "music_track": "Visual Only",
                 })
                 job["completed_variations"] += 1
                 continue

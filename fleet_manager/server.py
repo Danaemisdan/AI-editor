@@ -2238,6 +2238,15 @@ class BatchGenerateRequest(BaseModel):
     svg_audio: Optional[bool] = True
     svg_research_web: Optional[bool] = True
     svg_mode: Optional[str] = "storyboard"
+    viz_preset: Optional[str] = "turbofan-studio"
+    viz_topic: Optional[str] = ""
+    viz_theme: Optional[str] = "dark"
+
+
+class VisualizePreviewRequest(BaseModel):
+    preset: Optional[str] = "turbofan-studio"
+    prompt: Optional[str] = ""
+    theme: Optional[str] = "dark"
 
 
 class GenerateScriptRequest(BaseModel):
@@ -3249,7 +3258,7 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
     if req.template_overrides:
         base_tpl.update(req.template_overrides)
 
-    is_qwen_svg_tpl = (base_tpl.get("template_type") == "qwen_svg")
+    is_qwen_svg_tpl = (base_tpl.get("template_type") in ("qwen_svg", "visualize"))
     initial_clips = [c.strip() for c in (req.clips or []) if c and c.strip()]
     queued_links = [u.strip() for u in (req.review_urls or ([req.review_url] if req.review_url else [])) if u and u.strip()]
     has_any_link = bool(queued_links or (req.announcer_url or "").strip() or (req.trailer_url or "").strip() or (req.local_trailer_file or "").strip() or (req.movie_name or "").strip())
@@ -3417,6 +3426,9 @@ async def api_start_batch_generate(req: BatchGenerateRequest, request: Request):
                 "svg_audio": bool(req.svg_audio if req.svg_audio is not None else True),
                 "svg_research_web": bool(req.svg_research_web if req.svg_research_web is not None else (req.template_overrides or {}).get("svg_research_web", True)),
                 "svg_mode": str(req.svg_mode or (req.template_overrides or {}).get("svg_mode") or "storyboard"),
+                "viz_preset": str(req.viz_preset or (req.template_overrides or {}).get("viz_preset") or base_tpl.get("viz_preset") or "turbofan-studio"),
+                "viz_topic": str(req.viz_topic or req.topic_prompt or (req.template_overrides or {}).get("viz_topic") or ""),
+                "viz_theme": str(req.viz_theme or (req.template_overrides or {}).get("viz_theme") or "dark"),
             }
 
             job["progress_pct"] = max(int(job.get("progress_pct") or 0), 26)
@@ -3871,6 +3883,7 @@ async def api_qwen_svg_generate(req: QwenSVGRequest):
     return {
         "status": "success",
         "svg": res["svg"],
+        "frames_svg": res.get("frames_svg") or [],
         "svg_url": f"/media/{svg_name}",
         "svg_filename": svg_name,
         "style": res["style"],
@@ -3883,6 +3896,7 @@ async def api_qwen_svg_generate(req: QwenSVGRequest):
         "reality_context": (res.get("blueprint") or {}).get("reality_context") or "",
         "rig": (res.get("blueprint") or {}).get("rig") or "breath_tilt",
         "physics": (res.get("blueprint") or {}).get("physics") or "ambient_glow",
+        "critique_report": res.get("critique_report") or (res.get("blueprint") or {}).get("critique_report") or {},
         "moderation": res.get("moderation") or {},
     }
 
@@ -3916,6 +3930,52 @@ async def api_qwen_svg_export_video(req: QwenSVGExportVideoRequest):
         "width": info["width"],
         "height": info["height"],
     }
+
+
+@app.get("/api/studio/visualize/presets")
+async def api_visualize_presets():
+    from video_editor.visualize_engine import list_visualize_presets
+
+    return {"presets": list_visualize_presets()}
+
+
+@app.post("/api/studio/visualize/preview")
+async def api_visualize_preview(req: VisualizePreviewRequest):
+    from video_editor.visualize_engine import resolve_visualize_html
+
+    preset = str(req.preset or "turbofan-studio").strip()
+    topic = str(req.prompt or "").strip()
+    theme = str(req.theme or "dark").strip()
+    resolved = await asyncio.to_thread(resolve_visualize_html, preset, topic, theme, llm_director)
+    html_text = resolved.get("html") or ""
+    if not html_text:
+        raise HTTPException(status_code=500, detail="Unable to build interactive Visualize HTML.")
+    fname = f"vizprev_{int(time.time() * 1000)}.html"
+    fpath = os.path.join(TEMP_DIR, fname)
+    with open(fpath, "w", encoding="utf-8") as fh:
+        fh.write(html_text)
+    steps_meta = []
+    if isinstance(resolved.get("steps"), list):
+        steps_meta = [{"title": s.get("title") or s.get("tab") or f"Step {i + 1}"} for i, s in enumerate(resolved["steps"])]
+    return {
+        "status": "success",
+        "mode": resolved.get("mode", "preset"),
+        "slug": resolved.get("slug", preset),
+        "title": resolved.get("title") or "Interactive Visualize Lesson",
+        "preview_url": f"/api/studio/visualize/frame/{fname}",
+        "steps": steps_meta,
+        "reality_context": resolved.get("reality_context") or "",
+    }
+
+
+@app.get("/api/studio/visualize/frame/{fname}")
+async def api_visualize_frame(fname: str):
+    clean = re.sub(r"[^a-zA-Z0-9._-]", "", fname or "")
+    fpath = os.path.join(TEMP_DIR, clean)
+    if not clean.endswith(".html") or not os.path.isfile(fpath):
+        raise HTTPException(status_code=404, detail="Visualize frame not found.")
+    with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+        return HTMLResponse(content=fh.read())
 
 
 @app.post("/api/studio/preview-cutout")

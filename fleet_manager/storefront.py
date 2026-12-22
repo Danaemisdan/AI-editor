@@ -142,16 +142,39 @@ DEFAULT_CATALOG: List[Dict[str, Any]] = [
         "status": "available",
     },
     {
+        "id": "pack_visualize_studio",
+        "slug": "visualize-3d-explainer-studio",
+        "badge": "TEMPLATE 04",
+        "name": "Visualize Interactive 3D & Explainer Studio",
+        "tagline": "Step-by-step interactive 3D physical CAD & Braun/Rams explanatory videos for any topic.",
+        "description": (
+            "Explore 7 built-in 3D CAD cutaways (Turbofan, Raptor, EUV, Mechazilla, eVTOL, Rubin NVL72, Roadster) "
+            "or synthesize custom Engine C diagrams from any prompt and export synchronized MP4 lessons."
+        ),
+        "template_ids": ["tpl_visualize_studio"],
+        "price_usd": 19,
+        "price_inr": 799,
+        "languages": ["English", "Telugu", "Hindi", "Tamil"],
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "highlights": [
+            "7 interactive 3D WebGL CAD engineering lessons included offline",
+            "Custom topic Engine C tactile diagram synthesizer powered by Wikipedia + LLM",
+            "Automated step-by-step MP4 video capture in dark or light drafting themes",
+        ],
+        "is_bundle": False,
+        "status": "available",
+    },
+    {
         "id": "pack_creator_bundle",
         "slug": "cinecut-creator-bundle",
         "badge": "ALL-ACCESS BUNDLE",
         "name": "CineCut Pro All-Template Bundle",
-        "tagline": "Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG AI Motion Graphics.",
+        "tagline": "Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG + Visualize 3D Studio.",
         "description": (
             "Includes full commercial template packs for all flagship workflows plus future seasonal template drops and "
             "offline desktop rendering for macOS, Windows, and Linux."
         ),
-        "template_ids": ["tpl_movie_review_troll", "tpl_movie_recap_telugu", "tpl_qwen_svg_studio"],
+        "template_ids": ["tpl_movie_review_troll", "tpl_movie_recap_telugu", "tpl_qwen_svg_studio", "tpl_visualize_studio"],
         "price_usd": 39,
         "price_inr": 1499,
         "languages": ["Telugu", "Hindi", "Tamil", "English"],

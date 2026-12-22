@@ -48,6 +48,20 @@ const TEMPLATE_VAULT = {
     bg_removal_mode: 'none', narrator_mode: 'none', intro_style: 'none', troll_frequency: 'none',
     sequence_blocks: ['svg_stage'], custom_intro_clip: '', custom_outro_clip: '',
     prompt_template: 'Creative animated vector artwork'
+  },
+  tpl_visualize_studio: {
+    id: 'tpl_visualize_studio',
+    name: 'Visualize Interactive 3D & Explainer Studio',
+    explanation: 'Builds step-by-step interactive 3D physical CAD cutaways and Braun/Rams tactile explanatory diagrams from engineering presets or any custom topic, and renders clean educational videos (MP4).',
+    description: '3D Physical CAD & 2D Braun/Rams Educational Explainer Videos (Turbofan, Raptor, EUV, AI & Custom Topics).',
+    template_type: 'visualize', language: 'en', script_style: 'native', aspect_ratio: '16:9',
+    caption_preset: 'none', caption_position: 'bottom', caption_mode: 'none', pacing_mode: 'balanced',
+    target_duration: 18, video_mood: 'Interactive Visualize Studio', music_preference: 'no_music', music_track: 'none',
+    bgm_volume: 0.0, enable_title_card: false, enable_end_credits: false, enable_blur_in: false, enable_fades: true,
+    enable_watermark: false, watermark: 'none', watermark_position: 'top_right', title_accent: 'amber',
+    bg_removal_mode: 'none', narrator_mode: 'none', intro_style: 'none', troll_frequency: 'none',
+    sequence_blocks: ['visualize_stage'], custom_intro_clip: '', custom_outro_clip: '',
+    prompt_template: 'Explain how transformer self-attention works'
   }
 };
 
@@ -122,11 +136,27 @@ const STORE_CATALOG = [
     is_bundle: false
   },
   {
+    id: 'pack_visualize_studio',
+    badge: 'TEMPLATE 04',
+    name: 'Visualize Interactive 3D & Explainer Studio',
+    tagline: 'Interactive 3D physical CAD engineering cutaways & custom educational diagram MP4 export.',
+    template_ids: ['tpl_visualize_studio'],
+    price_usd: 19,
+    price_inr: 799,
+    languages: ['English', 'Telugu', 'Hindi', 'Tamil'],
+    highlights: [
+      '7 built-in 3D WebGL CAD engineering lessons (Turbofan, Raptor, ASML EUV, Mechazilla)',
+      'Custom topic Braun/Rams Engine C educational diagram generator',
+      'Automated step-by-step WebGL/SVG to MP4 export in dark or light mode'
+    ],
+    is_bundle: false
+  },
+  {
     id: 'pack_creator_bundle',
     badge: 'ALL-ACCESS BUNDLE',
     name: 'CineCut Pro All-Template Bundle',
-    tagline: 'Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG AI Motion Graphics.',
-    template_ids: ['tpl_movie_review_troll', 'tpl_movie_recap_telugu', 'tpl_qwen_svg_studio'],
+    tagline: 'Unlock Troll Movie Review Pro + Serious Movie Recap Studio + Qwen-SVG + Visualize 3D Studio.',
+    template_ids: ['tpl_movie_review_troll', 'tpl_movie_recap_telugu', 'tpl_qwen_svg_studio', 'tpl_visualize_studio'],
     price_usd: 39,
     price_inr: 1499,
     languages: ['Telugu', 'Hindi', 'Tamil', 'English'],
